@@ -102,14 +102,13 @@ export function kpiCards({runLevel, comparisons, baseline, slo}: KpiInput): KpiC
   const cards = [
     build('throughput', 'Throughput', 'load.achieved_rps', 'requests_per_second', 'higher', group => achievedValues(runLevel, group.id).values, (_, group) => {const share = ratio(group); return share === undefined ? undefined : share < .8 ? 'critical' : share < .95 || share > 1.05 ? 'warning' : 'ok'}, entry => {
       const target = mean(offered(entry.group))
-      const share = ratio(entry.group)
-      return target === undefined ? undefined : `of ${Math.round(target).toLocaleString('en-US')} req/s ${offeredLabel}${share === undefined ? '' : ` (${Math.round(share * 100)} %)`}`
+      return target === undefined ? undefined : `of ${Math.round(target).toLocaleString('en-US')} req/s ${offeredLabel}`
     }, ['load.achieved_rps', 'load.successful_rps']),
     build('latency', 'Latency P95', 'load.p95_response_time', 'milliseconds', 'lower', group => valuesOf(runLevel, 'load.p95_response_time', group.id).values, value => slo === undefined ? undefined : value > slo ? 'warning' : 'ok', entry => {
       const parts = [['P50', percentile('load.p50_response_time', entry.group)], ['P99', percentile('load.p99_response_time', entry.group)]].filter((item): item is [string, number] => item[1] !== undefined)
       return parts.length ? parts.map(([label, value]) => `${label} ${formatShortMs(value)}`).join(', ') : slo !== undefined ? `${entry.value !== undefined && entry.value > slo ? 'above' : 'within'} SLO ${formatShortMs(slo)}` : 'mean of window P95s'
     }),
-    build('errors', 'Error rate', 'load.failure_percentage', 'percent', 'lower', group => valuesOf(runLevel, 'load.failure_percentage', group.id).values, value => value >= 5 ? 'critical' : value >= 1 ? 'warning' : 'ok', () => 'of all requests failed'),
+    build('errors', 'Error rate', 'load.failure_percentage', 'percent', 'lower', group => valuesOf(runLevel, 'load.failure_percentage', group.id).values, value => value >= 5 ? 'critical' : value >= 1 ? 'warning' : 'ok', () => undefined),
     build('slo', 'SLO compliance', 'load.slo_violation_percentage', 'percent', 'higher', group => valuesOf(runLevel, 'load.slo_violation_percentage', group.id).values.map(value => 100 - value), value => value < 50 ? 'critical' : value < 95 ? 'warning' : 'ok', () => slo === undefined ? 'of windows met the P95 objective' : `of windows kept P95 under ${formatShortMs(slo)}`)
   ]
   return cards.filter((card): card is KpiCard => Boolean(card))

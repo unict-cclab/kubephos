@@ -8,7 +8,7 @@ import {ResourceStatus} from './ResourceConnectivity'
 import {resourceStatus} from '../connectivity'
 import {ResourceListAction, ResourceListHeading, ResourceListPage} from './ResourceListHeading'
 import {ActionIcon} from './ActionIcon'
-import {useEffect, useState} from 'react'
+import {lazy, Suspense, useEffect, useState} from 'react'
 import {formatDate, formatRelativeTime} from '../lib'
 import {useDetailRoute} from '../detailRoute'
 import type {AdminRequest, Application, Artifact, AuditEvent, CatalogStrategy, ClusterUserAssignment, Connection, Credential, Experiment, ExperimentConfiguration, InfrastructureResource, ManagedResource, Operation, Pipeline, PipelineRun, Plugin, PluginImportJob, PluginPackage, PluginRuntimeStatus, Session, SystemStatus, User, View, Workspace} from '../types'
@@ -25,7 +25,7 @@ import {SetupJourney, setupSteps} from './SetupJourney'
 import {ResourceAction} from './ResourceAction'
 import {UsersView} from './UsersView'
 import {RequestsView} from './RequestsView'
-import {TelegramAdministration} from './TelegramSettings'
+const TelegramAdministration = lazy(() => import('./TelegramSettings').then(module => ({default: module.TelegramAdministration})))
 import {AdministrationView} from './AdministrationView'
 
 interface ViewProps {
@@ -97,7 +97,7 @@ export function Views(props: ViewProps) {
     {props.view === 'experiments' && <section className="view active">
       <ExperimentConfigurationsView items={props.experimentConfigurations} experiments={props.experiments} artifacts={props.artifacts} operations={props.operations} clusters={props.kubernetesClusters} workspaces={props.workspaces} applications={props.applications} plugins={props.plugins} strategies={props.strategies} session={props.session} isAdmin={props.isAdmin} changed={props.changed} openOperation={props.openOperation} openExperiment={id => {window.location.hash = `results/instance/${encodeURIComponent(id)}`} } />
     </section>}
-    {props.view === 'notifications' && props.isAdmin && <section className="view active"><TelegramAdministration session={props.session}/></section>}
+    {props.view === 'notifications' && props.isAdmin && <section className="view active"><Suspense fallback={<p role="status">Loading notifications…</p>}><TelegramAdministration session={props.session}/></Suspense></section>}
     {props.view === 'administration' && props.isAdmin && <section className="view active"><AdministrationView session={props.session} changed={props.changed} /></section>}
     {props.view === 'requests' && <section className="view active"><RequestsView requests={props.adminRequests} isAdmin={props.isAdmin} session={props.session} changed={props.changed} /></section>}
     {props.view === 'users' && <section className="view active">

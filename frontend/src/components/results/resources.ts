@@ -124,8 +124,8 @@ function scalingEntry(summary: ResourceSummary): Omit<ResourceEntry, 'group'> {
   const range = summary.replicas
   if (!range) return {value: '—', unit: '', detail: 'ready replicas not recorded'}
   const per = summary.runs > 1 ? ' per execution' : ''
-  if (summary.autoscaled) return {value: range.min === range.max ? whole(range.min) : `${whole(range.min)}–${whole(range.max)}`, unit: 'replicas', detail: `autoscaled · ${plural(range.events, 'scaling event')}${per}`}
-  return {value: Math.round(range.start) === range.max ? whole(range.max) : `${whole(range.start)} → ${whole(range.max)}`, unit: 'replicas', detail: range.events ? `${plural(range.events, 'scaling event')}${per}` : 'no scaling events'}
+  if (summary.autoscaled) return {value: range.min === range.max ? whole(range.min) : `${whole(range.min)}–${whole(range.max)}`, unit: 'replicas', detail: `autoscaled · ${plural(range.events, 'readiness change')}${per}`}
+  return {value: Math.round(range.start) === range.max ? whole(range.max) : `${whole(range.start)} → ${whole(range.max)}`, unit: 'replicas', detail: `initial → peak${range.events ? ` · ${plural(range.events, 'readiness change')}${per}` : ''}`}
 }
 
 function usageEntry(value: ResourceSummary['cpu'], unit: 'cores' | 'bytes', missing: string): Omit<ResourceEntry, 'group'> {
@@ -141,9 +141,9 @@ export function resourceCards(groups: OverviewGroup[], summaries: ResourceSummar
   if (!groups.some(group => {const item = of(group); return item.replicas || item.cpu || item.memory || item.restarts !== undefined})) return []
   const card = (id: ResourceId, title: string, entry: (summary: ResourceSummary) => Omit<ResourceEntry, 'group'>): ResourceCard => ({id, title, entries: groups.map(group => ({group, ...entry(of(group))}))})
   return [
-    card('scaling', 'Scaling', scalingEntry),
+    card('scaling', 'Ready replicas', scalingEntry),
     card('cpu', 'CPU usage', summary => usageEntry(summary.cpu, 'cores', 'CPU usage not recorded')),
     card('memory', 'Memory', summary => usageEntry(summary.memory, 'bytes', 'memory not recorded')),
-    card('restarts', 'Pod restarts', summary => summary.restarts === undefined ? {value: '—', unit: '', detail: 'restarts not recorded'} : {value: count(summary.restarts), unit: '', detail: summary.runs > 1 ? 'per execution, measured window' : 'during the measured window', tone: summary.restarts > 0 ? 'warning' : undefined})
+    card('restarts', 'Pod restarts', summary => summary.restarts === undefined ? {value: '—', unit: '', detail: 'restarts not recorded'} : {value: count(summary.restarts), unit: '', detail: summary.runs > 1 ? 'per execution' : '', tone: summary.restarts > 0 ? 'warning' : undefined})
   ]
 }

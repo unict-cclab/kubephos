@@ -1,3 +1,4 @@
+import {PaginatedTable} from './PaginatedTable'
 import {ValidatedInput} from './ValidatedInput'
 import {ErrorFeedback, useErrorState} from './ToastRegion'
 import {useCallback, useEffect, useRef, useState, type FormEvent} from 'react'
@@ -146,11 +147,11 @@ export function AdministrationView({session, changed}: {session: Session; change
         </form>
         {summary && <div className="state-transfer-review">
           <h4 ref={reviewHeading} tabIndex={-1}>Archive contents</h4>
-          <table className="readout-table readout-field-value" aria-label="Archive contents"><tbody>
+          <PaginatedTable className="readout-table readout-field-value" aria-label="Archive contents"><tbody>
             <tr><th scope="row">Source version</th><td>{summary.version}</td></tr>
             <tr><th scope="row">Exported</th><td>{formatDate(summary.createdAt)}</td></tr>
             {Object.entries(countLabels).map(([key, label]) => <tr key={key}><th scope="row">{label}</th><td>{summary.counts[key] ?? 0}</td></tr>)}
-          </tbody></table>
+          </tbody></PaginatedTable>
           <button className={`button ${replacing ? 'danger' : 'primary'}`} type="button" disabled={pending !== null} onClick={() => void importState()}>{pending === 'import' ? 'Importing…' : replacing ? 'Overwrite and import…' : 'Import state'}</button>
         </div>}
       </section>}

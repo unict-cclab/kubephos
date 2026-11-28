@@ -1,5 +1,4 @@
 import {useEffect, useRef, useState, type ReactNode} from 'react'
-import './LoadGeneratorAdvice.css'
 
 // Sizing guidance for the Locust load generator of a configured profile.
 //
@@ -90,14 +89,7 @@ export function LoadGeneratorSettings({prefix, samples, values = {}, children}: 
     setCurrent(readSettings(container.current, prefix, values))
   }
   return <div ref={container} className="form-stack" onChange={() => setCurrent(readSettings(container.current, prefix, values))}>
-    {advice && <section className={`generator-advice${advice.issues.length ? ' needs-attention' : ''}`} aria-label="Generator sizing">
-      <h4>Generator sizing</h4>
-      <p>Peak {round(advice.peakRps)} RPS · {round(advice.perWorkerPeakRps)} RPS per worker. Locust users follow the observed latency automatically; these settings bound how far they can.</p>
-      <table className="generator-advice-table"><thead><tr><th scope="col">Setting</th><th scope="col">Current</th><th scope="col">Recommended</th></tr></thead>
-        <tbody>{fields.map(({key, label}) => <tr key={key} className={advice.issues.some(issue => issue.field === key) ? 'needs-attention' : undefined}><th scope="row">{label}</th><td>{current[key].toLocaleString('en-US')}</td><td>{advice.recommended[key].toLocaleString('en-US')}</td></tr>)}</tbody></table>
-      {advice.issues.length ? <><ul>{advice.issues.map(issue => <li key={issue.field}>{issue.message}</li>)}</ul><button type="button" className="button secondary compact" onClick={apply}>Apply recommended values</button></> : <p role="status">The generator settings can sustain this profile.</p>}
-      <p className="field-help">Confirm on a short pilot run: in the results, the Load generator tab must show the achieved rate at least 95% of the offered rate, no late requests and no CPU saturation warning.</p>
-    </section>}
+    {advice && <div><button type="button" className="button secondary compact" onClick={apply}>Apply recommended values</button></div>}
     {children}
   </div>
 }

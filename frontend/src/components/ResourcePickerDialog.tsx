@@ -36,9 +36,9 @@ export function ResourcePickerDialog({resource, items, selectedIds, session, clo
     return () => {window.clearTimeout(timer); controller.abort()}
   }, [load, query, owner, offset, revision])
   const local = useMemo(() => items.filter(item => (!owner || item.ownerUserId === owner) && item.name.toLowerCase().includes(query.trim().toLowerCase())), [items, owner, query])
-  const visible = (load ? remote.items : local.slice(0, offset + pageSize)).filter(item => !excluded.has(item.id))
+  const visible = (load ? remote.items : local).filter(item => !excluded.has(item.id))
   const total = load ? remote.total : local.length
-  const loadedCount = load ? remote.items.length : Math.min(local.length, offset + pageSize)
+  const loadedCount = load ? remote.items.length : local.length
   const owners = [...items, ...remote.owners.map(owner => ({ownerUserId: owner.id, ownerUsername: owner.username})), ...(session.user ? [{ownerUserId: session.user.id, ownerUsername: session.user.username}] : [])]
   const toggle = (item: PickerResource) => {
     if (excluded.has(item.id)) return

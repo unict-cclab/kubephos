@@ -1,3 +1,4 @@
+import {PaginatedTable} from '../PaginatedTable'
 import {useMemo} from 'react'
 import type {LoadedDataset} from '../../resultsData'
 import type {Experiment} from '../../types'
@@ -61,7 +62,7 @@ export function LocustSummaryTable({group}: {group: LocustGroup}) {
     <div className="locust-summary-head"><h3>{group.label}</h3><p className="table-lead">{repeated ? `${group.runs} executions: mean ± half-width of the 95% CI across executions (exact t).` : 'Exact statistics over the measured window, merged from all Locust workers.'}{group.workers ? ` ${group.workers} Locust worker${group.workers === 1 ? '' : 's'}.` : ''}</p>
       {group.cpuWarnings.length > 0 && <span className="quality-badge warning" title={group.cpuWarnings.map(item => `${item.run}: ${item.worker} reached ${item.maxPercent.toFixed(0)}% CPU (${item.warnings} warning${item.warnings === 1 ? '' : 's'})`).join('\n')}>{cpuWarning}</span>}
     </div>
-    <TableScroll label={`Endpoints of ${group.label}, scrollable`}><table className="report-table locust-table sticky-first" aria-label={`Locust endpoints for ${group.label}`}>
+    <TableScroll label={`Endpoints of ${group.label}, scrollable`}><PaginatedTable className="report-table locust-table sticky-first" aria-label={`Locust endpoints for ${group.label}`}>
       <thead><tr>
         <SortHeader id="endpoint" label="Endpoint" sort={sort} onSort={toggle} />
         <SortHeader id="requests" label="Requests" numeric sort={sort} onSort={toggle} />
@@ -71,12 +72,12 @@ export function LocustSummaryTable({group}: {group: LocustGroup}) {
       </tr></thead>
       <tbody>{sorted.map(row => <tr key={row.key}><th scope="row"><EndpointName row={row} /></th><EndpointCells row={row} repeated={repeated} worst={isWorst(row)} /></tr>)}</tbody>
       {total && <tfoot><tr className="aggregated-row"><th scope="row"><EndpointName row={total} /></th><EndpointCells row={total} repeated={repeated} worst={() => false} /></tr></tfoot>}
-    </table></TableScroll>
+    </PaginatedTable></TableScroll>
     <p className="table-footnote">Latencies in milliseconds, three significant digits.{anyWorst ? ' Bold: the highest value of a column, when one or two endpoints stand out.' : ''} — not recorded.</p>
-    {group.errors.length > 0 && <TableScroll label={`Errors of ${group.label}, scrollable`}><table className="report-table locust-errors" aria-label={`Locust errors for ${group.label}`}>
+    {group.errors.length > 0 && <TableScroll label={`Errors of ${group.label}, scrollable`}><PaginatedTable className="report-table locust-errors" aria-label={`Locust errors for ${group.label}`}>
       <thead><tr><th scope="col">Endpoint</th><th scope="col">Error</th><th scope="col" className="numeric">Occurrences</th>{repeated && <th scope="col" className="numeric">Executions</th>}</tr></thead>
       <tbody>{group.errors.map(error => <tr key={`${error.method} ${error.name} ${error.error}`}><td><span className="endpoint-name"><span className="http-method">{error.method}</span> <span className="endpoint-path">{error.name}</span></span></td><td className="error-text"><code>{error.error}</code></td><td className="numeric">{formatCount(error.occurrences)}</td>{repeated && <td className="numeric">{error.runs}</td>}</tr>)}</tbody>
-    </table></TableScroll>}
+    </PaginatedTable></TableScroll>}
   </section>
 }
 
@@ -88,7 +89,7 @@ export function LocustSummaryPanel({groups}: {groups: LocustGroup[]}) {
 export function FidelitySummaryTable({rows}: {rows: Array<{label: string; fidelity: LoadFidelity}>}) {
   const shown = rows.filter(row => row.fidelity.ratio !== undefined || row.fidelity.schedule)
   if (!shown.length) return null
-  return <><TableScroll label="Load fidelity, scrollable"><table className="report-table sticky-first" aria-label="Load fidelity per execution">
+  return <><TableScroll label="Load fidelity, scrollable"><PaginatedTable className="report-table sticky-first" aria-label="Load fidelity per execution">
     <thead><tr><th scope="col">Execution</th><th scope="col" className="numeric">Offered (req/s)</th><th scope="col" className="numeric">Achieved (req/s)</th><th scope="col" className="numeric">Achieved / offered (%)</th><th scope="col" className="numeric">Late requests</th><th scope="col" className="numeric">Mean lag (ms)</th><th scope="col" className="numeric">Max lag (ms)</th></tr></thead>
     <tbody>{shown.map(({label, fidelity}) => <tr key={label} className={fidelity.warnings.length ? 'fidelity-warning' : undefined}>
       <th scope="row">{label}</th>
@@ -99,7 +100,7 @@ export function FidelitySummaryTable({rows}: {rows: Array<{label: string; fideli
       <td className="numeric">{fidelity.schedule?.meanLagSeconds === undefined ? '—' : formatSignificant(fidelity.schedule.meanLagSeconds * 1000)}</td>
       <td className="numeric">{fidelity.schedule?.maxLagSeconds === undefined ? '—' : formatSignificant(fidelity.schedule.maxLagSeconds * 1000)}</td>
     </tr>)}</tbody>
-  </table></TableScroll><p className="table-footnote">Bold: achieved rate below the threshold. — not recorded. Warning thresholds: achieved rate below {fidelityThresholds.achievedRatio * 100}% of the offered rate over the measured window; ≥ {fidelityThresholds.lateShare * 100}% of requests issued late; or mean schedule lag ≥ {fidelityThresholds.meanLagSeconds * 1000} ms. A request is late when it is issued more than max(50 ms, 0.5/target rate) after its scheduled slot.</p></>
+  </PaginatedTable></TableScroll><p className="table-footnote">Bold: achieved rate below the threshold. — not recorded. Warning thresholds: achieved rate below {fidelityThresholds.achievedRatio * 100}% of the offered rate over the measured window; ≥ {fidelityThresholds.lateShare * 100}% of requests issued late; or mean schedule lag ≥ {fidelityThresholds.meanLagSeconds * 1000} ms. A request is late when it is issued more than max(50 ms, 0.5/target rate) after its scheduled slot.</p></>
 }
 
 export function fidelityRows(datasets: LoadedDataset[]) {

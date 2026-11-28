@@ -11,7 +11,7 @@ describe('service override picker', () => {
     fireEvent.click(screen.getByRole('button', {name: 'Add service override'}))
     const dialog = within(screen.getByRole('dialog', {name: 'Choose a service'}))
     expect(dialog.getByRole('button', {name: /api/})).toBeDisabled()
-    expect(dialog.getByText('Already overridden')).toBeInTheDocument()
+    expect(dialog.queryByText('Already overridden')).not.toBeInTheDocument()
     fireEvent.click(dialog.getByRole('button', {name: 'db'}))
     expect(onAdd).toHaveBeenCalledWith('db')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()

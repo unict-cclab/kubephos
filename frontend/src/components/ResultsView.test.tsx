@@ -11,8 +11,8 @@ vi.mock('../api', () => ({request: vi.fn(async () => ({items: []}))}))
 
 // Secondary sections are collapsed disclosures; publication figures live in KubeStudio.
 async function openSection(name: string) {
-  const button = await screen.findByRole('button', {name: new RegExp(`^${name}`)})
-  if (button.getAttribute('aria-expanded') !== 'true') fireEvent.click(button)
+  const button = await screen.findByRole('tab', {name: name === 'Environment & methods' ? 'Environment' : new RegExp(`^${name}`)})
+  fireEvent.click(button)
 }
 async function openStudio(kind?: FigureKind, metric?: string) {
   if (!screen.queryByRole('dialog', {name: 'KubeStudio'})) fireEvent.click(await screen.findByRole('button', {name: 'Create figure'}))
@@ -205,10 +205,7 @@ describe('focused experiment results', () => {
     expect(line).toHaveTextContent('Execution completed in 5m · input load 3m, 2 steps')
     expect(screen.queryByText('Input load progress')).not.toBeInTheDocument()
     expect(document.querySelector('.run-diagnostics')).toBeNull()
-    // The profile is there, closed until asked for.
-    const details = line.querySelector('details')!
-    expect(details).not.toHaveAttribute('open')
-    expect(within(details.querySelector('summary')!).getByText('Input load profile')).toBeInTheDocument()
+    expect(line.querySelector('details')).toBeNull()
     fireEvent.click(within(line as HTMLElement).getByRole('button', {name: 'Process logs'}))
     expect(openPipelineRun).toHaveBeenCalledWith('run_done')
   })
@@ -331,7 +328,7 @@ describe('focused experiment results', () => {
     expect(within(across).getByRole('columnheader', {name: 'Mean'})).toHaveAttribute('title', 'Mean across executions')
     const acrossCells = within(across).getAllByRole('cell').map(cell => cell.textContent)
     expect(acrossCells.slice(1)).toEqual(['ms', expect.stringMatching(/^Locust · client side/), '2', '3.00', '1.41', '2.00', '3.00', '4.00', '47.1%', expect.stringMatching(/^−?\d+\.\d\d–\d+\.\d\d$/)])
-    expect(within(document.getElementById('section-statistics-body')!).queryByText(/±/)).not.toBeInTheDocument()
+    expect(within(document.getElementById('section-statistics')!).queryByText(/±/)).not.toBeInTheDocument()
     await openStudio('timeseries', 'load.p95_response_time')
     const chart = within(screen.getByRole('dialog', {name: 'KubeStudio'})).getByRole('img', {name: 'P95 latency — client (Locust) comparison chart'})
     expect(within(chart).getByText('Paper label')).toBeInTheDocument()
@@ -388,10 +385,12 @@ describe('focused experiment results', () => {
     vi.mocked(request).mockImplementation(async path => path.endsWith('/figures') ? {items: []} as never : result.dataset as never)
     const experiment = {id: 'exp_outcomes', name: 'Autoscaler run', status: 'succeeded', variants: [{id: 'variant_outcomes', name: 'Autoscaler', configuration: {components: [{capability: 'metrics.timeseries.collect', configuration: {sloMilliseconds: 250}}]}, trials: [{id: 'trial_outcomes', position: 1, status: 'succeeded', resultArtifactId: result.artifact.id, operationId: 'op_outcomes'}]}]} as unknown as Experiment
     render(<ResultsView artifacts={[result.artifact]} experiments={[experiment]} operations={[]} workspaces={[]} session={{authenticated: true} as Session} changed={async () => {}} openOperation={() => {}} focusedExperiment={experiment} />)
+    await openSection('Summary')
     expect(await screen.findByRole('listitem', {name: 'SLO compliance'})).toHaveTextContent('50 %')
     await openSection('Statistics')
     expect(within(await screen.findByRole('table', {name: /^Statistics for /})).getByText('SLO violation windows').closest('tr')).toHaveTextContent(/%.*50\.0/)
     expect(within(screen.getByRole('table', {name: /^Statistics for /})).getByText('Ready replicas').closest('tr')).toHaveTextContent('4')
+    await openSection('Load and latency')
     expect(screen.getByRole('img', {name: /^Request rate, ready pods and client latency/}).textContent).toContain('SLO 250 ms')
     const studio = await openStudio('timeseries', 'load.p95_response_time')
     expect(studio.querySelector('svg.pub-figure .annotation-slo')).toHaveTextContent('SLO 250 ms')
@@ -428,6 +427,7 @@ describe('focused experiment results', () => {
     const experiment = {id: 'exp_throughput', name: 'Throughput run', status: 'succeeded', variants: [{id: 'variant_throughput', name: 'Default', configuration: {components: []}, trials: [{id: 'trial_throughput', position: 1, status: 'succeeded', resultArtifactId: result.artifact.id, operationId: 'op_throughput'}]}]} as unknown as Experiment
     render(<ResultsView artifacts={[result.artifact]} experiments={[experiment]} operations={[]} workspaces={[]} session={{authenticated: true} as Session} changed={async () => {}} openOperation={() => {}} focusedExperiment={experiment} />)
 
+    await openSection('Summary')
     expect(await screen.findByRole('listitem', {name: 'Throughput'})).toHaveTextContent('10 req/s')
     await openSection('Statistics')
     expect(await screen.findByText('Throughput', {selector: 'td'})).toBeInTheDocument()

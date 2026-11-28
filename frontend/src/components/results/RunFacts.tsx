@@ -7,8 +7,6 @@ import {fidelityThresholds, loadFidelity} from './loadFidelity'
 // the warm-up and drain around it, the load generator and offered vs achieved load.
 
 const dateTime = (value: number) => new Date(value).toLocaleString('en-US', {month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false})
-const timeOnly = (value: number) => new Date(value).toLocaleTimeString('en-US', {hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false})
-const sameDay = (left: number, right: number) => new Date(left).toDateString() === new Date(right).toDateString()
 const seconds = (value: number) => value >= 120 && value % 60 === 0 ? `${value / 60} min` : `${value} s`
 
 export interface RunFact {label: string; value: string; detail?: string; tone?: 'critical'}
@@ -21,7 +19,7 @@ export function runFacts(item: LoadedDataset): RunFact[] {
   const to = Date.parse(summary?.measuredTo ?? spec.end)
   const facts: RunFact[] = []
   if (Number.isFinite(from)) facts.push({label: 'Started', value: dateTime(from)})
-  if (Number.isFinite(to)) facts.push({label: 'Ended', value: Number.isFinite(from) && sameDay(from, to) ? timeOnly(to) : dateTime(to)})
+  if (Number.isFinite(to)) facts.push({label: 'Ended', value: dateTime(to)})
   const measured = measuredSeconds(item)
   if (measured !== undefined) facts.push({label: 'Measured window', value: formatSpan(measured * 1000)})
   if (session?.warmupSeconds !== undefined || session?.drainSeconds !== undefined) facts.push({label: 'Warm-up / drain', value: `${session?.warmupSeconds !== undefined ? seconds(session.warmupSeconds) : '—'} / ${session?.drainSeconds !== undefined ? seconds(session.drainSeconds) : '—'}`})
@@ -30,7 +28,7 @@ export function runFacts(item: LoadedDataset): RunFact[] {
   const fidelity = loadFidelity(item)
   if (fidelity.offeredMean !== undefined && fidelity.achievedMean !== undefined) {
     const short = fidelity.ratio !== undefined && fidelity.ratio < fidelityThresholds.achievedRatio
-    facts.push({label: fidelity.offeredSource === 'configured' ? 'Configured → achieved' : 'Offered → achieved', value: `${formatSignificant(fidelity.offeredMean)} → ${formatSignificant(fidelity.achievedMean)} req/s`, detail: fidelity.ratio === undefined ? undefined : `${formatSignificant(fidelity.ratio * 100)} % achieved`, tone: short ? 'critical' : undefined})
+    facts.push({label: fidelity.offeredSource === 'configured' ? 'Configured → achieved' : 'Offered → achieved', value: `${formatSignificant(fidelity.offeredMean)} → ${formatSignificant(fidelity.achievedMean)} req/s`, tone: short ? 'critical' : undefined})
   }
   return facts
 }

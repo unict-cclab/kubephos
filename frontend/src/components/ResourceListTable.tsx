@@ -1,3 +1,4 @@
+import {PaginatedTable} from './PaginatedTable'
 import {createdByLabel, modifiedByLabel} from './ResourceAttribution'
 import type {ResourceAttributionFields} from '../types'
 import {ActionIcon} from './ActionIcon'
@@ -164,7 +165,7 @@ export function ResourceListTable<T extends DatedResource>({items, label, column
       </div>
     </div>}
     <div className="resource-list-table-wrap adaptive-resource-list">
-      <table className="resource-list-table" aria-label={label}>
+      <PaginatedTable className="resource-list-table" aria-label={label}>
         <thead>
           <tr>
             {selection && <th scope="col" className="resource-list-select"><SelectAll label={`Select all ${label.toLowerCase()}`} checked={selectableRows.length > 0 && selectedRows.length === selectableRows.length} indeterminate={selectedRows.length > 0 && selectedRows.length < selectableRows.length} disabled={!selectableRows.length} onChange={selectAll} /></th>}
@@ -199,7 +200,7 @@ export function ResourceListTable<T extends DatedResource>({items, label, column
             </td>
           </tr>}
         </tbody>
-      </table>
+      </PaginatedTable>
     </div>
   </>
 }

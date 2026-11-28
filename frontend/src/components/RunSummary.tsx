@@ -139,7 +139,6 @@ export function RunSummary() {
       {!plan.strategies.length && plan.load && <div><dt>Scheduling and scaling</dt><dd>Default Kubernetes scheduler, no descheduler, fixed replica counts.</dd></div>}
       {plan.network !== undefined && <div><dt>Network injection</dt><dd>{plan.network ? 'On, as configured in Monitoring → Network' : 'Off'}</dd></div>}
       {plan.manualStart && <div><dt>Manual start</dt><dd>{manualStartText(plan.manualStart)}</dd></div>}
-      <div><dt>Repetitions</dt><dd>Chosen when you start a run, together with the rest between repetitions and an optional warm-up repetition.</dd></div>
     </dl>}
   </section>
 }
@@ -155,7 +154,7 @@ export function RunEstimate({configuration, runs, restSeconds, pilot, manualStar
     <dl>
       <div><dt>Repetitions</dt><dd><strong>{repetitions}</strong>{pilot ? ` (1 warm-up + ${Math.floor(runs)} measured)` : ' measured'}</dd></div>
       <div><dt>Each repetition</dt><dd><strong>{formatDuration(timing.total)}</strong> of traffic<Timeline timing={timing} /></dd></div>
-      <div><dt>Whole run</dt><dd>≈ <strong>{formatDuration(series)}</strong> of traffic and rest, plus application setup and cleanup.</dd></div>
+      <div><dt>Whole run</dt><dd><strong>{formatDuration(series)}</strong></dd></div>
       {manualStart && <div><dt>Manual start</dt><dd>{manualStartText(manualStart, repetitions)}</dd></div>}
     </dl>
   </section>

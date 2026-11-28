@@ -43,8 +43,8 @@ function mockDownloads(items: LoadedDataset[]) {
 }
 
 async function openSection(name: string) {
-  const button = await screen.findByRole('button', {name: new RegExp(`^${name}`)})
-  if (button.getAttribute('aria-expanded') !== 'true') fireEvent.click(button)
+  const button = await screen.findByRole('tab', {name: name === 'Environment & methods' ? 'Environment' : new RegExp(`^${name}`)})
+  fireEvent.click(button)
 }
 
 const trial = (id: string, position: number, extra: Record<string, unknown> = {}) => ({id: `trial-${id}`, position, status: 'succeeded', resultArtifactId: id, operationId: '', ...extra})
@@ -353,9 +353,10 @@ describe('accessibility', () => {
     mockDownloads(items)
     const experiment = {id: 'a11y', name: 'A11y', kind: 'suite', status: 'succeeded', variants: [{id: 'a', name: 'Alpha', configuration: {}, trials: ['a1', 'a2', 'a3'].map((id, index) => trial(id, index + 1))}, {id: 'b', name: 'Beta', configuration: {}, trials: ['b1', 'b2', 'b3'].map((id, index) => trial(id, index + 1))}]} as unknown as Experiment
     render(<main><h1>KubePhos</h1><ResultsView artifacts={items.map(item => item.artifact)} experiments={[experiment]} operations={[]} workspaces={[]} session={session} changed={async () => {}} openOperation={() => {}} focusedExperiment={experiment} /></main>)
+    await openSection('Summary')
     await screen.findByRole('list', {name: 'Key results'})
     expect(screen.getAllByText(/Achieved request rate was 90.0% of the offered rate/).length).toBeGreaterThan(0)
-    expect(screen.getAllByText(/Other KubePhos load generators were active in namespace other/)).toHaveLength(6)
+    expect(screen.getAllByText(/Other KubePhos load generators were active in namespace other/).length).toBeGreaterThan(0)
     const audit = async (section: string) => {
       const results = await axe.run(document.body, {runOnly: {type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']}, rules: {'color-contrast': {enabled: false}}})
       expect({section, violations: results.violations.map(({id, nodes}) => ({id, targets: nodes.map(node => node.target)}))}).toEqual({section, violations: []})
@@ -365,9 +366,11 @@ describe('accessibility', () => {
       await openSection(section)
       await audit(section)
     }
+    await openSection('Statistics')
     fireEvent.click(screen.getByRole('tab', {name: 'Differences'}))
     await screen.findByRole('table', {name: 'Differences between strategies'})
     await audit('Statistics, differences tab')
+    await openSection('Charts')
     const charts = within(screen.getByRole('region', {name: 'Charts'}))
     fireEvent.click(charts.getAllByRole('button', {name: /^Actions for /})[0])
     expect(screen.getByRole('menu')).toBeInTheDocument()

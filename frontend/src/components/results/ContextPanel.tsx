@@ -1,3 +1,4 @@
+import {PaginatedTable} from '../PaginatedTable'
 import {useState} from 'react'
 import {copyText} from '../../clipboard'
 import {TableScroll} from './DataTable'
@@ -13,10 +14,10 @@ const nodeColumns = [['zone', 'Zone'], ['region', 'Region'], ['instanceType', 'I
 function NodesTable({nodes}: {nodes: RunContextSummary['nodes']}) {
   const present = nodeColumns.filter(([key]) => nodes.some(node => node[key]))
   const missing = nodeColumns.filter(([key]) => !nodes.some(node => node[key])).map(([, label]) => label.toLowerCase())
-  return <><TableScroll label="Cluster nodes, scrollable"><table className="report-table text-table sticky-first" aria-label="Cluster nodes">
+  return <><TableScroll label="Cluster nodes, scrollable"><PaginatedTable className="report-table text-table sticky-first" aria-label="Cluster nodes">
     <thead><tr><th scope="col">Node</th>{present.map(([key, label]) => <th key={key} scope="col">{label}</th>)}</tr></thead>
     <tbody>{nodes.map(node => <tr key={node.name}><th scope="row">{node.name}</th>{present.map(([key]) => <td key={key}>{node[key] ?? '—'}</td>)}</tr>)}</tbody>
-  </table></TableScroll>
+  </PaginatedTable></TableScroll>
   <p className="table-footnote">{nodes.length} node{nodes.length === 1 ? '' : 's'}. — not reported by that node.{missing.length ? ` Not reported by any node: ${missing.join(', ')}.` : ''}</p></>
 }
 

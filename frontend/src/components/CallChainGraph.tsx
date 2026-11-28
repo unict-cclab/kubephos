@@ -1,3 +1,4 @@
+import {PaginatedTable} from './PaginatedTable'
 import {buildApplicationTopology, edgePath} from './applicationTopology'
 import type {ReactNode} from 'react'
 import type {ApplicationComponent} from '../types'
@@ -55,7 +56,7 @@ export interface RankingRow {service: string; rps: number; replicas?: number; pe
 
 export function ServiceRankingTable({rows, label, measured = false}: {rows: RankingRow[]; label: string; measured?: boolean}) {
   const total = rows.filter(row => !row.proxy).reduce((sum, row) => sum + row.rps, 0)
-  return <div className="statistics-table-wrap"><table className="call-chain-ranking request-mix-table" aria-label={label}>
+  return <div className="statistics-table-wrap"><PaginatedTable className="call-chain-ranking request-mix-table" aria-label={label}>
     <thead><tr><th scope="col">#</th><th scope="col">Service</th><th scope="col">Requests / s</th><th scope="col">Share</th><th scope="col">Replicas</th><th scope="col">Per replica (req/s)</th><th scope="col">Calls per task execution</th>{measured && <th scope="col">Measured (req/s)</th>}{measured && <th scope="col">Measured / predicted</th>}</tr></thead>
     <tbody>{rows.map((row, index) => <tr key={row.service}>
       <td>{index + 1}</td>
@@ -68,5 +69,5 @@ export function ServiceRankingTable({rows, label, measured = false}: {rows: Rank
       {measured && <td>{formatRate(row.measured)}</td>}
       {measured && <td>{row.measured === undefined || !(row.rps > 0) ? '—' : `${(row.measured / row.rps * 100).toFixed(0)}%`}</td>}
     </tr>)}</tbody>
-  </table></div>
+  </PaginatedTable></div>
 }

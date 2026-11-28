@@ -31,10 +31,10 @@ export function SectionsMenu({available, shown, onToggle, onShowAll, details = {
     {label: 'Show all', icon: 'view', separated: true, disabled: !hidden.length, run: onShowAll}
   ]
   return <>
-    <button type="button" className="button secondary display-menu" aria-haspopup="menu" aria-expanded={Boolean(menu)} title={`Choose what this page shows (${count} of ${available.length + 1} sections shown)`} onClick={event => setMenu(anchorAtButton(event.currentTarget))}>
+    <button type="button" className="button secondary display-menu" aria-haspopup="menu" aria-expanded={Boolean(menu)} title={`Choose visible tabs (${count} of ${available.length + 1} tabs shown)`} onClick={event => setMenu(anchorAtButton(event.currentTarget))}>
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></svg>
-      <span className="display-menu-label">Display</span><span className="visually-hidden">: {count} of {available.length + 1} sections shown</span>
+      <span className="display-menu-label">Display</span><span className="visually-hidden">: {count} of {available.length + 1} tabs shown</span>
     </button>
-    {menu && <ContextMenu at={menu} label="Sections of this page" className="sections-menu" title="Shown on this page" items={items} onClose={() => setMenu(undefined)} />}
+    {menu && <ContextMenu at={menu} label="Result tabs" className="sections-menu" title="Visible tabs" items={items} onClose={() => setMenu(undefined)} />}
   </>
 }

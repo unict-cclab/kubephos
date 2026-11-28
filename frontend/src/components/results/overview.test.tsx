@@ -27,7 +27,7 @@ describe('KPI model', () => {
     expect(cards.map(card => card.id)).toEqual(['throughput', 'latency', 'errors', 'slo'])
     const [throughput, latency, errors, slo] = cards
     expect(throughput.entries[0]).toMatchObject({value: 163, tone: 'critical'})
-    expect(throughput.detail(throughput.entries[0])).toBe('of 250 req/s offered (65 %)')
+    expect(throughput.detail(throughput.entries[0])).toBe('of 250 req/s offered')
     expect(latency.entries[0].tone).toBe('warning')
     expect(latency.detail(latency.entries[0])).toBe('P50 1.63 s')
     expect(errors.entries[0].tone).toBe('ok')
@@ -39,7 +39,7 @@ describe('KPI model', () => {
     const [throughput] = kpiCards({runLevel: legacy, comparisons: []})
     expect(throughput.entries[0].value).toBe(312)
     expect(throughput.entries[0].tone).toBe('warning')
-    expect(throughput.detail(throughput.entries[0])).toContain('configured (178 %)')
+    expect(throughput.detail(throughput.entries[0])).toContain('configured')
   })
 
   it('computes the change vs the baseline and attaches the Holm-adjusted test of that pair', () => {
@@ -104,7 +104,7 @@ describe('services table', () => {
     render(<ServicesTable services={services} detail={detail} trend={() => curve('x', [1, 2, 3])} />)
     const table = screen.getByRole('table', {name: 'Services ranked by bottleneck score'})
     const rows = within(table).getAllByRole('row').slice(1)
-    expect(rows).toHaveLength(8)
+    expect(rows).toHaveLength(10)
     expect(rows[0]).toHaveClass('bottleneck')
     expect(rows[0]).toHaveTextContent('Bottleneck')
     expect(rows[0]).toHaveTextContent('2,310')
@@ -113,7 +113,6 @@ describe('services table', () => {
     expect(detail).toHaveBeenCalledWith('recommendationservice')
     expect(screen.getByText(/^Server P95 2\.3 s × 87 %; CPU flat at 0\.20 cores\.$/)).toHaveClass('service-detail-reasons')
     expect(screen.getByRole('img', {name: 'recommendationservice: Server P95 over time'})).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', {name: 'All 10 services'}))
     expect(within(table).getAllByRole('row').filter(row => !row.classList.contains('service-detail-row'))).toHaveLength(11)
   })
 

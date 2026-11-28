@@ -1,3 +1,4 @@
+import {PaginatedTable} from './PaginatedTable'
 import {useEffect, useId, useMemo, useRef, useState} from 'react'
 import {loadScenarioPreview} from '../scenarioScripts'
 import type {ScenarioContext} from './useRateEquivalents'
@@ -129,7 +130,15 @@ export function RequestMixEditor({prefix, values = {}, samples, context}: {prefi
   const requestWeight = tasks.reduce((sum, task) => sum + (shares.get(task.name) ?? 0) * perExecution(task), 0)
   const activeTasks = tasks.filter(task => (shares.get(task.name) ?? 0) > 0).length
   const extraSeconds = activeTasks * secondsPerTask
-  const set = (name: string, value: number) => {setWeights(current => ({...current, [name]: Math.max(0, value)})); setDirty(true)}
+  const set = (name: string, value: number) => {
+    const share = Math.min(100, Math.max(0, value))
+    setWeights(current => {
+      const others = tasks.filter(task => task.name !== name)
+      const remaining = others.reduce((sum, task) => sum + (current[task.name] ?? 0), 0)
+      return {...Object.fromEntries(others.map(task => [task.name, remaining > 0 ? (current[task.name] ?? 0) * (100 - share) / remaining : (100 - share) / Math.max(1, others.length)])), [name]: others.length ? share : share > 0 ? 100 : 0}
+    })
+    setDirty(true)
+  }
   const reset = () => {setWeights(defaults); setDirty(true)}
 
   const prediction = found && tasks.length && valid ? predictChain(tasks.map(task => ({name: task.name, share: shares.get(task.name) ?? 0, parsedRequests: requestsPerExecution(task)})), found.model, peak) : undefined
@@ -154,14 +163,14 @@ export function RequestMixEditor({prefix, values = {}, samples, context}: {prefi
     <input type="hidden" name={`${prefix}.taskWeights`} value={serialized} data-review-title="Request mix" data-review-table={reviewTable} readOnly />
     <section className="request-mix-section" aria-labelledby={`${id}-mix`}>
       <h4 id={`${id}-mix`}>Request mix</h4>
-      <p className="field-help">Locust picks the next task of each user at random in proportion to these weights; the profile's rate counts HTTP requests, so tasks that send several requests weigh more in the traffic.</p>
+      <p className="field-help">Task shares total 100%. Tasks with several HTTP calls contribute more requests.</p>
       {script.status === 'loading' && <p role="status">Reading the Locust file…</p>}
       {script.status === 'error' && <div className="request-mix-notice warning" role="alert">{script.message} The load generator keeps the mix defined in the Locust file{saved ? ' and the saved weights are kept unchanged' : ''}. <button type="button" className="button secondary compact" onClick={() => setRevision(value => value + 1)}>Retry</button></div>}
       {script.status === 'ready' && script.result.status === 'failed' && <div className="request-mix-notice warning" role="alert">The tasks of this Locust file could not be read: {script.result.warnings.join(' ')} The load generator uses the mix defined in the file{saved ? '; the saved weights are kept unchanged' : ''}.</div>}
       {script.status === 'ready' && script.result.status === 'partial' && <div className="request-mix-notice warning"><strong>Partly read Locust file.</strong><ul>{script.result.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul></div>}
       {tasks.length > 0 && <>
-        <div className="statistics-table-wrap" data-review-skip="true"><table className="request-mix-table" aria-label="Request mix by Locust task">
-          <thead><tr><th scope="col">Task</th><th scope="col">HTTP calls per execution</th><th scope="col">Default</th><th scope="col">Weight (%)</th><th scope="col">Task share</th><th scope="col">Share of HTTP requests</th></tr></thead>
+        <div className="statistics-table-wrap" data-review-skip="true"><PaginatedTable className="request-mix-table" aria-label="Request mix by Locust task">
+          <thead><tr><th scope="col">Task</th><th scope="col">HTTP calls per execution</th><th scope="col">Default</th><th scope="col">Task share (%)</th><th scope="col">Share of HTTP requests</th></tr></thead>
           <tbody>{tasks.map((task, index) => {
             const share = shares.get(task.name) ?? 0
             const weight = weights[task.name] ?? 0
@@ -170,17 +179,16 @@ export function RequestMixEditor({prefix, values = {}, samples, context}: {prefi
               <td>{task.calls.length ? <ul className="request-mix-calls">{task.calls.map((call, position) => <li key={position}><code>{call.method} {call.path || '…'}{call.dynamic && call.path ? '…' : ''}</code></li>)}</ul> : <span className="field-help">unknown</span>}{measuredTask(task.name) && modelRequestsPerExecution(measuredTask(task.name)) !== undefined && <small className="field-help"> measured {modelRequestsPerExecution(measuredTask(task.name))!.toLocaleString('en-US', {maximumFractionDigits: 2})} requests per execution</small>}</td>
               <td>{percent(task.share)}</td>
               <td><div className="request-mix-weight">
-                <NumericInput aria-label={`Weight of ${task.name} (%)`} value={round(weight, 2)} min={0} max={10000} step="any" required validationMessage={index === 0 && !valid ? 'At least one task needs a positive weight.' : undefined} onValueChange={value => set(task.name, value)} />
-                <input type="range" aria-label={`Weight of ${task.name} slider`} min={0} max={Math.max(100, Math.ceil(weight))} step={.5} value={weight} onChange={event => set(task.name, event.currentTarget.valueAsNumber)} />
+                <NumericInput aria-label={`Task share of ${task.name} (%)`} value={round(weight, 2)} min={0} max={100} step="any" required validationMessage={index === 0 && !valid ? 'At least one task needs a positive weight.' : undefined} onValueChange={value => set(task.name, value)} />
+                <input type="range" aria-label={`Task share of ${task.name} slider`} min={0} max={100} step={.5} value={weight} onChange={event => set(task.name, event.currentTarget.valueAsNumber)} />
               </div></td>
-              <td>{percent(share)}</td>
               <td>{requestWeight > 0 ? percent(share * perExecution(task) / requestWeight) : '—'}</td>
             </tr>
           })}</tbody>
-          <tfoot><tr><th scope="row">Total</th><td /><td>100%</td><td>{round(total, 2).toLocaleString('en-US')}</td><td>{valid ? '100%' : '—'}</td><td>{valid ? '100%' : '—'}</td></tr></tfoot>
-        </table></div>
+          <tfoot><tr><th scope="row">Total</th><td /><td>100%</td><td>{valid ? '100%' : '—'}</td><td>{valid ? '100%' : '—'}</td></tr></tfoot>
+        </PaginatedTable></div>
         <div className="request-mix-summary">
-          <span>Weights are normalized: a total of {round(total, 2).toLocaleString('en-US')} counts as 100%.</span>
+          <span>Changing a task share adjusts the other tasks proportionally.</span>
           <span>HTTP methods: {methodSummary(tasks, shares)}</span>
           <span role="status">{!valid ? 'At least one task needs a positive weight.' : serialized ? 'Custom mix: applied by the load generator.' : 'Locust file defaults.'}</span>
           <button type="button" className="button secondary compact" disabled={!changed} onClick={reset}>Reset to Locust file defaults</button>

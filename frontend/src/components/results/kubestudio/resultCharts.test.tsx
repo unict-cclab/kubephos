@@ -235,7 +235,7 @@ describe('Charts', () => {
     const second = section().getAllByRole('figure')[1]
     expect(second).toHaveAttribute('tabindex', '0')
     expect(second).toHaveAttribute('aria-keyshortcuts', 'Enter F Shift+F10')
-    expect(second).toHaveAccessibleDescription(/Click for full screen, double-click to edit in KubeStudio, right-click for more/)
+    expect(second).not.toHaveAccessibleDescription(/Click for full screen/)
     fireEvent.keyDown(second, {key: 'Enter'})
     expect(onEdit).toHaveBeenLastCalledWith(expect.objectContaining({name: 'Achieved request rate'}))
     fireEvent.keyDown(within(second).getByRole('button', {name: /^Actions for/}), {key: 'Enter'})
@@ -352,10 +352,10 @@ describe('the rest of the page', () => {
     render(<Page />)
     await waitFor(() => expect(names()).toHaveLength(2))
     const button = () => screen.getByRole('button', {name: /^Display/})
-    expect(button()).toHaveAccessibleName('Display: 1 of 4 sections shown')
-    expect(button()).toHaveAttribute('title', 'Choose what this page shows (1 of 4 sections shown)')
+    expect(button()).toHaveAccessibleName('Display: 1 of 4 tabs shown')
+    expect(button()).toHaveAttribute('title', 'Choose visible tabs (1 of 4 tabs shown)')
     fireEvent.click(button())
-    const menu = () => within(screen.getByRole('menu', {name: 'Sections of this page'}))
+    const menu = () => within(screen.getByRole('menu', {name: 'Result tabs'}))
     const switches = () => menu().getAllByRole('menuitemcheckbox').map(item => [item.querySelector('strong')!.textContent, item.getAttribute('aria-checked'), item.querySelector('small')!.textContent])
     expect(switches()).toEqual([['Charts', 'true', 'Always shown'], ['Summary', 'false', 'Verdict and key numbers'], ['Load and latency', 'false', 'Request rate and latency over time'], ['Statistics', 'false', 'Tables per metric and comparisons']])
     expect(menu().getByRole('menuitemcheckbox', {name: /^Charts/})).toBeDisabled()
@@ -365,7 +365,7 @@ describe('the rest of the page', () => {
     expect(menu().getByRole('menuitemcheckbox', {name: /^Load and latency/})).toHaveAttribute('aria-checked', 'true')
     fireEvent.click(menu().getByRole('menuitemcheckbox', {name: /^Summary/}))
     expect(savedLayout().sections).toEqual(['summary', 'timeline'])
-    expect(button()).toHaveAccessibleName('Display: 3 of 4 sections shown')
+    expect(button()).toHaveAccessibleName('Display: 3 of 4 tabs shown')
     fireEvent.click(menu().getByRole('menuitem', {name: /^Show all/}))
     expect(savedLayout().sections).toEqual(['summary', 'timeline', 'statistics'])
     fireEvent.click(button())
@@ -380,6 +380,11 @@ describe('the rest of the page', () => {
 })
 
 describe('default charts', () => {
+  it('puts the input profile first and draws it with the standard timeseries controls', () => {
+    const input: StudioData = {...data, metrics:['cpu.cores','load.configured_rps'],serviceMetrics:[],placement:<svg/>,plot:()=>[curve('Alpha','requests_per_second',[10,10])]}
+    expect(defaultCharts(input).map(item=>item.id)).toEqual(['timeseries:load.configured_rps','placement','timeseries:cpu.cores'])
+    expect(defaultCharts(input)[0].name).toBe('Input load profile')
+  })
   it('put the placement heatmap first, then each metric over time followed by its services', () => {
     const services: StudioData = {...data, metrics: ['cpu.cores', 'application.p95_response_time', ...data.metrics], serviceMetrics: ['cpu.cores', 'application.p95_response_time'], placement: <svg />,
       plot: metric => plots[metric] ?? [curve('Alpha', 'cores', [1, 2])]}

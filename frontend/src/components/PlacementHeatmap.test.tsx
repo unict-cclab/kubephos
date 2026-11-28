@@ -95,3 +95,9 @@ it('renders a bare, scalable heatmap with scheduled replica counts, omitting una
  view.rerender(<PlacementHeatmap dataset={{...dataset,spec:{...dataset.spec,placement:undefined}}}/>)
  expect(screen.queryByRole('img')).not.toBeInTheDocument()
 })
+
+it('uses the same 4:3 canvas as the other report figures',()=>{
+ const {container}=render(<PlacementHeatmap dataset={{spec:{start:new Date(start).toISOString(),end:new Date(start+60000).toISOString(),placement:fixture()}} as TimeSeriesDataset}/> )
+ const box=container.querySelector('svg')!.getAttribute('viewBox')!.split(' ').map(Number)
+ expect(box[2]/box[3]).toBeCloseTo(4/3)
+})

@@ -58,15 +58,16 @@ describe('Request mix editor', () => {
     expect(hidden(container).value).toBe('')
     await audit()
 
-    const browse = screen.getByRole('spinbutton', {name: 'Weight of browseProduct (%)'})
+    const browse = screen.getByRole('spinbutton', {name: 'Task share of browseProduct (%)'})
     expect(browse).toHaveValue(52.63)
     await user.clear(browse)
     await user.type(browse, '0')
-    expect(JSON.parse(hidden(container).value)).toMatchObject({browseProduct: 0, checkout: 5.2632})
+    expect(JSON.parse(hidden(container).value)).toMatchObject({browseProduct: 0})
+    expect(JSON.parse(hidden(container).value).checkout).toBeCloseTo(11.1111, 3)
     expect(screen.getByText('Custom mix: applied by the load generator.')).toBeInTheDocument()
 
     // Keyboard on the slider.
-    const slider = screen.getByRole('slider', {name: 'Weight of checkout slider'})
+    const slider = screen.getByRole('slider', {name: 'Task share of checkout slider'})
     slider.focus()
     fireEvent.change(slider, {target: {value: '20'}})
     expect(JSON.parse(hidden(container).value).checkout).toBe(20)
@@ -75,21 +76,22 @@ describe('Request mix editor', () => {
     expect(hidden(container).value).toBe('')
   })
 
-  it('rejects a mix without positive weights', async () => {
+  it('redistributes task shares when the only active task is disabled', async () => {
     stubApi({withModel: false})
     const {container} = render(<form><RequestMixEditor prefix="load" samples={samples} context={context} values={{taskWeights: {index: 0, setCurrency: 0, browseProduct: 0, addToCart: 0, viewCart: 0}}} /></form>)
-    const checkout = await screen.findByRole('spinbutton', {name: 'Weight of checkout (%)'})
+    const checkout = await screen.findByRole('spinbutton', {name: 'Task share of checkout (%)'})
     // A direct change: simulated keystrokes on a number field are unreliable under load.
     fireEvent.change(checkout, {target: {value: '0'}})
-    expect(screen.getAllByText('At least one task needs a positive weight.').length).toBeGreaterThan(0)
-    expect(container.querySelector('form')!.checkValidity()).toBe(false)
+    expect(screen.queryByText('At least one task needs a positive weight.')).not.toBeInTheDocument()
+    expect(JSON.parse(hidden(container).value).checkout).toBe(0)
+    expect(container.querySelector('form')!.checkValidity()).toBe(true)
   })
 
   it('restores saved weights and keeps them unchanged until edited', async () => {
     stubApi({withModel: false})
     const {container} = render(<form><RequestMixEditor prefix="load" samples={samples} context={context} values={{scenarioId: 'storefront-journey', taskWeights: {browseProduct: 0}}} /></form>)
-    expect(await screen.findByRole('spinbutton', {name: 'Weight of browseProduct (%)'})).toHaveValue(0)
-    expect(screen.getByRole('spinbutton', {name: 'Weight of checkout (%)'})).toHaveValue(11.11)
+    expect(await screen.findByRole('spinbutton', {name: 'Task share of browseProduct (%)'})).toHaveValue(0)
+    expect(screen.getByRole('spinbutton', {name: 'Task share of checkout (%)'})).toHaveValue(11.11)
     expect(JSON.parse(hidden(container).value)).toEqual({browseProduct: 0})
   })
 
@@ -145,7 +147,7 @@ describe('Request mix editor', () => {
     render(<form><LoadProfileEditor prefix="load" zones={[]} values={{steps: [{type: 'constant', durationSeconds: 600, rps: 300}]}} requestMix={{...context, redirects}} /></form>)
     // between(1, 10) waits 5.5 s per task of 23/19 requests: 300 x 5.5 x 19 / 23 users;
     // five of those 23 requests are redirected: 300 x 28 / 23 at the server.
-    expect(await screen.findByText('≈ 1,363 virtual users · ≈ 365 req/s server side', {exact: false})).toHaveTextContent('Rate 300 req/s: ≈ 1,363 virtual users · ≈ 365 req/s server side')
+    expect(screen.queryByText(/virtual users/)).not.toBeInTheDocument()
     expect(screen.getByLabelText('Requests / second')).toBeInTheDocument()
     await audit()
   })

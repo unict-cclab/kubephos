@@ -645,7 +645,6 @@ input[type="file"]:disabled::file-selector-button { background: var(--muted); co
 .service-override-option:hover:not(:disabled) { border-color: var(--foreground); }
 .service-override-option:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .service-override-option:disabled { color: var(--muted-foreground); background: var(--muted); cursor: not-allowed; }
-.service-override-used { font-size: 12px; }
 
 /* Sidebar counter for items that need attention. */
 .app-nav-badge { min-width: 20px; margin-left: auto; padding: 1px 7px; border-radius: var(--radius-full); background: var(--primary); color: var(--primary-foreground); font: 600 11px/18px var(--font-mono); text-align: center; }

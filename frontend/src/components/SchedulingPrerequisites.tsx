@@ -42,7 +42,7 @@ export function SchedulingPrerequisites({kind, plugins, cluster, clusters = [], 
   else if (cluster) for (const plugin of plugins) {
     const missing = missingPluginComponents(plugin, cluster)
     if (missing.length) notes.push(componentNote(<strong>{name(plugin)}</strong>, missing, cluster, title, clusters))
-    else if (!hasImage(plugin)) notes.push(<><strong>{name(plugin)}</strong> runs a strategy image, and none is ready in this workspace. Add one in <a href="#catalog">Catalog</a> → Strategies.</>)
+    else if (!hasImage(plugin)) notes.push(<><strong>{name(plugin)}</strong> runs a strategy image, and none is ready in this workspace. Add one in <a href="#catalog">Catalog</a> → {kind === 'autoscaler' ? 'Autoscalers' : kind === 'scheduler' ? 'Schedulers' : 'Deschedulers'}.</>)
   }
   return <Prerequisites notes={notes} />
 }

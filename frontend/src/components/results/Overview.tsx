@@ -1,3 +1,4 @@
+import {PaginatedTable} from '../PaginatedTable'
 import {Fragment, useId, useRef, useState, type ReactNode} from 'react'
 import type {AggregateSeries} from '../../resultsData'
 import {displayValue, formatChange, formatCount, formatSignificant} from './display'
@@ -32,7 +33,7 @@ export function VerdictStrip({insights, notices, onNavigate, empty, brief = fals
   const [open, setOpen] = useState(!brief)
   const more = insights.some(insight => insight.detail) || notices.length > 0
   return <section className="summary" aria-label="Verdict">
-    <div className="summary-head"><h3>Summary</h3>{brief && more && <button type="button" className="link-button" aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? 'Hide details' : 'Show details'}</button>}</div>
+    <div className="summary-head"><h3 className="visually-hidden">Summary</h3>{brief && more && <button type="button" className="link-button" aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? 'Hide details' : 'Show details'}</button>}</div>
     {insights.length ? <ul className="summary-list">{insights.map(insight => <li key={insight.id} className={`summary-item ${insight.severity}`}>
       <p><span className="visually-hidden">{severityLabel[insight.severity]}: </span><strong>{sentence(insight.title)}</strong>
         {insight.target && <>{' '}<button type="button" className="link-button" aria-label={`Go to ${reference[insight.target]}`} onClick={() => onNavigate(insight.target!)}>{reference[insight.target]}</button></>}</p>
@@ -166,7 +167,7 @@ export function PrimaryChart({panels, subtitle}: {panels: ChartPanel[]; subtitle
   }
   return <section className="report-figure primary-chart" id="results-timeline" aria-labelledby="results-timeline-title">
     <header className="report-head report-head-actions">
-      <h3 id="results-timeline-title">{primaryTitle}</h3>
+      <h3 className="visually-hidden" id="results-timeline-title">{primaryTitle}</h3>
       <p className="report-sub">{subtitle}</p>
       <div className="report-actions"><DownloadMenu download={download} /></div>
     </header>
@@ -189,25 +190,23 @@ export interface ServiceDetail {title: string; unit: string; series: AggregateSe
 
 export function ServicesTable({services, groups, group, onGroup, trend, detail, note}: {services: ServiceHealth[]; groups?: OverviewGroup[]; group?: string; onGroup?: (id: string) => void; trend?: (service: string) => AggregateSeries | undefined; detail?: (service: string) => ServiceDetail[]; note?: string}) {
   const [open, setOpen] = useState<string | undefined>()
-  const [all, setAll] = useState(false)
-  const limit = 8
   const ranked = services
   const {sorted, sort, toggle} = useSort(ranked, serviceAccessors)
-  const shown = all ? sorted : sorted.slice(0, limit)
+  const shown = sorted
   const columns = 2 + serviceColumns.length + (trend ? 1 : 0)
   return <section className="report-figure services-card" id="results-services" aria-labelledby="results-services-title">
     <header className="report-head">
-      <h3 id="results-services-title">Services</h3>
+      <h3 className="visually-hidden" id="results-services-title">Services</h3>
       {note && <p className="report-sub">{note}</p>}
       {groups && groups.length > 1 && onGroup && <div className="variant-tabs" role="group" aria-label="Variant">{groups.map(item => <button key={item.id} type="button" aria-pressed={item.id === group} onClick={() => onGroup(item.id)}><LegendKey color={item.color} />{item.label}</button>)}</div>}
     </header>
-    {!ranked.length ? <p className="empty-inline">No per-service metrics were collected for these runs.</p> : <TableScroll label="Services, scrollable" className="services-table-wrap"><table className="services-table sticky-first" aria-label="Services ranked by bottleneck score">
+    {!ranked.length ? <p className="empty-inline">No per-service metrics were collected for these runs.</p> : <TableScroll label="Services, scrollable" className="services-table-wrap"><PaginatedTable className="services-table sticky-first" aria-label="Services ranked by bottleneck score">
       <thead><tr><SortHeader id="service" label="Service" sort={sort} onSort={toggle} />{serviceColumns.map(column => <SortHeader key={column.key} id={column.key} label={column.label} title={column.title} numeric className={`col-${column.key}`} sort={sort} onSort={toggle} />)}{trend && <th scope="col" className="trend-cell">P95 over time</th>}</tr></thead>
-      <tbody>{shown.map(row => {
+      {shown.map(row => {
         const expanded = open === row.service
         const cpu = row.cpuCores === undefined ? '—' : `${row.cpuCores.toFixed(2)}${row.cpuLimitCores ? ` (${Math.round(row.cpuCores / row.cpuLimitCores * 100)} %)` : ''}`
         const points = trend?.(row.service)
-        return <Fragment key={row.service}>
+        return <tbody key={row.service}>
           <tr className={`${row.bottleneck ? 'bottleneck' : ''} ${expanded ? 'expanded' : ''}`}>
             <th scope="row">
               {detail ? <button type="button" className="service-toggle" aria-expanded={expanded} onClick={() => setOpen(expanded ? undefined : row.service)}><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="m3.5 2 3 3-3 3" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /></svg>{row.service}</button> : <span className="service-name">{row.service}</span>}
@@ -221,12 +220,10 @@ export function ServicesTable({services, groups, group, onGroup, trend, detail, 
             {trend && <td className="trend-cell">{points ? <Sparkline points={toChartPoints(points)} color={row.bottleneck ? 'var(--chart-1)' : 'var(--chart-quiet)'} width={88} height={20} /> : null}</td>}
           </tr>
           {expanded && detail && <tr className="service-detail-row"><td colSpan={columns}><ServiceDetailCharts service={row.service} reasons={row.reasons} charts={detail(row.service)} /></td></tr>}
-        </Fragment>
-      })}</tbody>
-    </table></TableScroll>}
-    {ranked.length > limit && <div className="services-foot">
-      <button type="button" className="link-button services-more" aria-expanded={all} onClick={() => setAll(value => !value)}>{all ? `Top ${limit} only` : `All ${ranked.length} services`}</button>
-    </div>}
+        </tbody>
+      })}
+    </PaginatedTable></TableScroll>}
+
   </section>
 }
 

@@ -31,9 +31,11 @@ it('shows req/s, restarts and per-service charts for each series of a saved comp
     {id: 'unlimited', name: 'Unlimited', alias: 'Unlimited', configuration: {}, trials: [{id: 't2', position: 1, status: 'succeeded', resultArtifactId: 'b1'}]}
   ]} as unknown as Experiment
   render(<ResultsView artifacts={runs.map(item => item.artifact)} experiments={[]} operations={[]} workspaces={[]} session={{authenticated: true, user: {id: 'alice', role: 'user'}} as Session} changed={async () => {}} openOperation={() => {}} focusedExperiment={comparison} onBack={() => {}} comparison={{sourceConfigurations: {}}} />)
+  fireEvent.click(await screen.findByRole('tab', {name:'Summary'}))
+  expect(await screen.findByRole('region', {name:'Verdict'})).toHaveTextContent(/recommendation is the bottleneck/)
+  fireEvent.click(screen.getByRole('tab', {name:'Services'}))
   const table = await screen.findByRole('table', {name: 'Services ranked by bottleneck score'})
   // Experiment-grade summary: the bottleneck is named in a sentence.
-  expect(screen.getByRole('region', {name: 'Verdict'})).toHaveTextContent(/recommendation is the bottleneck/)
   const row = within(table).getByRole('button', {name: 'recommendation'}).closest('tr')!
   expect(row).toHaveTextContent('Bottleneck')
   const cells = within(row).getAllByRole('cell')

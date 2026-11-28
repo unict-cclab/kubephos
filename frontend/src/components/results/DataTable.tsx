@@ -1,4 +1,4 @@
-import {createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode} from 'react'
+import {createContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode} from 'react'
 
 // Shared pieces of the report tables (Endpoints, Services, Environment): a sortable column
 // header with aria-sort and a horizontally scrollable wrapper that keyboard users can scroll.
@@ -75,11 +75,6 @@ export function worstRows(values: Array<number | undefined>): Set<number> {
 export const ShowEverything = createContext(false)
 
 // Long tables show their first `limit` rows; a link reveals the rest.
-export function useRowLimit<T>(rows: T[], limit = 10, noun = 'rows') {
-  const everything = useContext(ShowEverything)
-  const [all, setAll] = useState(false)
-  const limited = rows.length > limit && !everything
-  const shown = limited && !all ? rows.slice(0, limit) : rows
-  const toggle = limited ? <button type="button" className="link-button show-all-rows" aria-expanded={all} onClick={() => setAll(value => !value)}>{all ? `Show first ${limit} only` : `Show all ${rows.length} ${noun}`}</button> : null
-  return {shown, toggle}
+export function useRowLimit<T>(rows: T[], _limit = 10, _noun = 'rows') {
+  return {shown: rows, toggle: null}
 }

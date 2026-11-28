@@ -36,7 +36,6 @@ interface Props {
   onEdit: (item: ChartItem) => void
 }
 
-const chartsHint = 'Click for full screen, double-click to edit in KubeStudio, right-click for more; drag to move, drag the corner to resize.'
 const sizeOf = (item: ChartItem): ChartSize => item.size ?? defaultSize
 const sizeLabel = (size: ChartSize) => chartSizes.find(entry => entry.id === size)!.label
 // Grid widths (px) below which charts show wider: two per row, then one.
@@ -134,8 +133,7 @@ export function ResultCharts({items, data, groups, settings, loading, error, onC
   const opened = fullscreen ? visible.find(item => item.id === fullscreen) : undefined
   return <section className="report-figure result-charts" aria-labelledby={`${id}-title`} id="results-charts">
     <header className="report-head">
-      <h3 id={`${id}-title`}>Charts</h3>
-      {visible.length > 0 && <p className="result-charts-hint" id={`${id}-hint`} title={chartsHint}>{chartsHint}</p>}
+      <h3 className="visually-hidden" id={`${id}-title`}>Charts</h3>
     </header>
     <span className="visually-hidden" role="status">{status}</span>
     {undo && <p className="result-charts-notice" role="status">{undo.text} <button type="button" className="link-button" onClick={() => {undo.revert(); setUndo(undefined)}}>Undo</button></p>}
@@ -146,7 +144,7 @@ export function ResultCharts({items, data, groups, settings, loading, error, onC
         {visible.map((item, index) => <li key={item.id} data-size={resizing?.id === item.id ? resizing.size : sizeOf(item)} data-drop-before={target && !target.swap && target.index === index || undefined}
           data-drop-after={target && !target.swap && target.index === visible.length && index === visible.length - 1 || undefined} data-drop-swap={target?.swap && target.index === index || undefined}
           onDragOver={event => dragOver(event, index)} onDrop={event => {event.preventDefault(); drop()}}>
-          <ChartCard item={item} position={index} grid={grid} hint={`${id}-hint`} data={data} groups={groups} settings={item.settings ?? settings} dragging={dragging === item.id} resizing={resizing?.id === item.id} actions={actions} />
+          <ChartCard item={item} position={index} grid={grid} hint={`${id}-title`} data={data} groups={groups} settings={item.settings ?? settings} dragging={dragging === item.id} resizing={resizing?.id === item.id} actions={actions} />
         </li>)}
       </ol>}
     {!loading && concealed.length > 0 && <div className="result-charts-hidden">

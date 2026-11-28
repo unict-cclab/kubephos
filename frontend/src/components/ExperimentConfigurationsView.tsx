@@ -428,20 +428,12 @@ export function ExperimentConfigurationDialog({open, close, clusters, workspaces
     })
     setSequence(value => value + 1)
   }
-  const setMonAgentEnabled = (enabled: boolean) => {
-    if (!enabled) {
-      setComponents(items => items.filter(item => !item.capability.startsWith('monitoring.')))
-      return
-    }
-    if (!monAgentPlugin || monAgentComponent) return
+  useEffect(() => {
+    if (readOnly || deploymentMode || destinationMode !== 'application' || !monAgentPlugin || !managedNetworkAvailable || monAgentComponent) return
     const capability = primaryCapabilities(monAgentPlugin).find(item => item.startsWith('monitoring.')) ?? ''
-    setComponents(items => {
-      const next = {key: sequence, pluginId: monAgentPlugin.id, capability}
-      const load = items.findIndex(item => item.capability.startsWith('load.'))
-      return load < 0 ? [...items, next] : [...items.slice(0, load), next, ...items.slice(load)]
-    })
+    setComponents(items => items.some(item => item.capability.startsWith('monitoring.')) ? items : [...items, {key: sequence, pluginId: monAgentPlugin.id, capability}])
     setSequence(value => value + 1)
-  }
+  }, [readOnly, deploymentMode, destinationMode, monAgentPlugin?.id, managedNetworkAvailable, Boolean(monAgentComponent)])
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (readOnly) return
@@ -551,7 +543,7 @@ export function ExperimentConfigurationDialog({open, close, clusters, workspaces
  ...(destinationMode==='application'?[{id:'network',title:'Network',content:<>      {destinationMode === 'application' && <section className="network-injection-settings form-stack"><div className="network-section-heading"><h4>{selectedCluster?.spec.mode==='multi'?'Network between clusters':'Network between zones'}</h4><label className="checkbox-field"><input type="checkbox" checked={Boolean(networkComponent)} disabled={!networkPlugin || !managedNetworkAvailable || zones.length < 2 || !networkComponent && !networkAvailable} onChange={event => setNetworkEnabled(event.target.checked)} /><span>Enable injection</span></label></div>
       {!networkComponent && !(networkAvailable && managedNetworkAvailable && zones.length > 1) && <Suspense fallback={null}><NetworkPrerequisites plugin={networkPlugin} cluster={selectedCluster} clusters={availableClusters} zones={zones.length} managed={managedNetworkAvailable} multi={selectedCluster?.spec.mode === 'multi'} componentTitle={id => clusterComponentTitle(componentCatalog, id)} /></Suspense>}
       {networkComponent && networkPlugin && <section className="experiment-component"><Suspense fallback={<p role="status">Loading network settings…</p>}><NetworkInjectionEditor durationSeconds={experimentDuration} onValidityChange={setNetworkTimelineValid} key={`${item?.id ?? 'new'}-${networkComponent.key}`} prefix={`component-${networkComponent.key}`} zones={zones} distribution={selectedCluster?.spec.mode === 'multi' ? 'cluster' : 'zone'} values={selectedCluster?.spec.mode === 'multi' ? {...networkComponent.configuration, nodeGroupLabel: 'kubephos.dev/cluster', networkInterface: 'cilium_vxlan', hostNetwork: false} : networkComponent.configuration} /></Suspense></section>}</section>}
-</>},{id:'agent',title:'Agent',content:<>      {destinationMode === 'application' && <><label className="checkbox-field"><input type="checkbox" checked={Boolean(monAgentComponent)} disabled={!monAgentPlugin || !managedNetworkAvailable} onChange={event => setMonAgentEnabled(event.target.checked)} /><span>Customize mon-agent for this experiment</span></label>
+</>},{id:'agent',title:'Agent',content:<>      {destinationMode === 'application' && <>
       {!monAgentComponent && <Suspense fallback={null}><AgentPrerequisites plugin={monAgentPlugin} cluster={selectedCluster} managed={managedNetworkAvailable} /></Suspense>}
       {monAgentComponent && monAgentPlugin && <section className="experiment-component"><SchemaFields schema={experimentSchema(monAgentPlugin.schema, monAgentComponent.capability)} prefix={`component-${monAgentComponent.key}`} values={monAgentComponent.configuration ?? {}} applications={applications} artifacts={[]} connections={[]} credentials={[]} /></section>}</>}
       </>}]:[])

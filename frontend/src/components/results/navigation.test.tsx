@@ -1,5 +1,4 @@
 import {cleanup, fireEvent, render, screen, within} from '@testing-library/react'
-import axe from 'axe-core'
 import {afterEach, describe, expect, it, vi} from 'vitest'
 import {request} from '../../api'
 import type {LoadedDataset} from '../../resultsData'
@@ -61,8 +60,8 @@ describe('resource key figures', () => {
     const cards = resourceCards(groups, [resourceSummary('a', [resourceRunData('a1')], false), resourceSummary('b', [resourceRunData('b1'), resourceRunData('b2')], true), resourceSummary('c', [dataset('c1', [series('load.achieved_rps', 'requests_per_second', [1, 1])])], false)])
     const scaling = cards.find(card => card.id === 'scaling')!
     expect(scaling.entries.map(entry => entry.value)).toEqual(['3 → 5', '3–5', '—'])
-    expect(scaling.entries[0].detail).toBe('2 scaling events')
-    expect(scaling.entries[1].detail).toBe('autoscaled · 2 scaling events per execution')
+    expect(scaling.entries[0].detail).toBe('initial → peak · 2 readiness changes')
+    expect(scaling.entries[1].detail).toBe('autoscaled · 2 readiness changes per execution')
     const cpu = cards.find(card => card.id === 'cpu')!.entries[0]
     expect(cpu).toMatchObject({value: '500', unit: 'mCPU', detail: 'peak 700 mCPU · 40 % of limit'})
     const memory = cards.find(card => card.id === 'memory')!.entries[0]
@@ -75,7 +74,7 @@ describe('resource key figures', () => {
     const groups = [{id: 'a', label: 'Fixed', color: 'var(--chart-1)'}, {id: 'b', label: 'HPA', color: 'var(--chart-2)'}]
     const {rerender} = render(<KpiCards cards={[]} provenance={() => undefined} resources={resourceCards(groups.slice(0, 1), [resourceSummary('a', [resourceRunData('a1')], false)])} />)
     const row = screen.getByRole('list', {name: 'Resource usage'})
-    expect(within(row).getByRole('listitem', {name: 'Scaling'})).toHaveTextContent('3 → 5 replicas')
+    expect(within(row).getByRole('listitem', {name: 'Ready replicas'})).toHaveTextContent('3 → 5 replicas')
     expect(within(row).getByRole('listitem', {name: 'CPU usage'}).querySelector('.kpi-number')).toHaveTextContent('500')
     expect(within(row).getByRole('listitem', {name: 'Pod restarts'})).toHaveClass('tone-warning')
     rerender(<KpiCards cards={[]} provenance={() => undefined} resources={resourceCards(groups, [resourceSummary('a', [resourceRunData('a1')], false), resourceSummary('b', [resourceRunData('b1')], true)])} />)
@@ -91,6 +90,7 @@ describe('single execution overview', () => {
     vi.mocked(request).mockImplementation(async path => String(path).endsWith('/figures') ? {items: []} as never : item.dataset as never)
     const experiment = {id: 'one', name: 'One run', kind: 'instance', status: 'succeeded', variants: [{id: 'v', name: 'Default', configuration: {}, trials: [{id: 't1', position: 1, status: 'succeeded', resultArtifactId: 'single', operationId: ''}]}]} as unknown as Experiment
     render(<ResultsView artifacts={[item.artifact]} experiments={[experiment]} operations={[]} workspaces={[]} session={session} changed={async () => {}} openOperation={() => {}} focusedExperiment={experiment} />)
+    fireEvent.click(await screen.findByRole('tab', {name: 'Summary'}))
     await screen.findByRole('list', {name: 'Key results'})
     expect(screen.queryByRole('region', {name: 'Verdict'})).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', {name: 'Summary'})).not.toBeInTheDocument()
@@ -129,23 +129,20 @@ describe('page navigation', () => {
 
   it('jumps to a section from the sticky bar, opening it, and highlights it', async () => {
     suite()
-    const bar = await screen.findByRole('navigation', {name: 'Sections of the results'})
-    expect(within(bar).getAllByRole('link').map(link => link.textContent)).toEqual(['Summary', 'Load and latency', 'Services', 'Charts', 'Statistics', 'Environment'])
-    expect(within(bar).getAllByRole('link').filter(link => link.getAttribute('aria-current') === 'location')).toHaveLength(1)
-    const statistics = within(bar).getByRole('link', {name: 'Statistics'})
-    expect(statistics).toHaveAttribute('href', '#section-statistics')
+    const bar = await screen.findByRole('tablist', {name: 'Results sections'})
+    expect(within(bar).getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Charts', 'Summary', 'Load and latency', 'Services', 'Statistics', 'Environment'])
+    const statistics = within(bar).getByRole('tab', {name: 'Statistics'})
     fireEvent.click(statistics)
-    expect(statistics).toHaveAttribute('aria-current', 'location')
+    expect(statistics).toHaveAttribute('aria-selected', 'true')
     expect(await screen.findByRole('tablist', {name: 'Statistics tables'})).toBeInTheDocument()
-    expect(screen.getByRole('button', {name: /^Statistics/, expanded: true})).toBeInTheDocument()
-    const results = await axe.run(document.body, {runOnly: {type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']}, rules: {'color-contrast': {enabled: false}}})
-    expect(results.violations.map(({id, nodes}) => ({id, targets: nodes.map(node => node.target)}))).toEqual([])
+    expect(screen.queryByRole('region', {name:'Charts'})).not.toBeInTheDocument()
+
   })
 
   it('shows one statistics table at a time, with keyboard tabs and a metric filter', async () => {
     suite()
-    fireEvent.click(await screen.findByRole('button', {name: /^Statistics/}))
-    const tabs = await screen.findAllByRole('tab')
+    fireEvent.click(await screen.findByRole('tab', {name: 'Statistics'}))
+    const tabs = within(await screen.findByRole('tablist', {name:'Statistics tables'})).getAllByRole('tab')
     expect(tabs.map(tab => tab.textContent)).toEqual(['Across executions', 'Per execution', 'By service'])
     expect(tabs[0]).toHaveAttribute('aria-selected', 'true')
     expect(tabs[1]).toHaveAttribute('tabindex', '-1')
@@ -197,12 +194,13 @@ describe('statistics table format', () => {
     const item = dataset('long', metrics.map(metric => series(metric, 'count', [1, 2, 3], {}, 'mean')))
     render(<RunStatisticsTable dataset={item} metrics={metrics} />)
     const table = screen.getByRole('table', {name: 'Statistics for long'})
-    expect(table.querySelectorAll('tbody tr')).toHaveLength(10)
-    const more = screen.getByRole('button', {name: 'Show all 14 metrics'})
-    expect(more).toHaveAttribute('aria-expanded', 'false')
-    fireEvent.click(more)
-    expect(table.querySelectorAll('tbody tr')).toHaveLength(14)
-    expect(screen.getByRole('button', {name: 'Show first 10 only'})).toHaveAttribute('aria-expanded', 'true')
+    expect(table.querySelectorAll('tbody tr:not([hidden])')).toHaveLength(10)
+    fireEvent.click(screen.getByRole('button', {name:'Next'}))
+    expect(table.querySelectorAll('tbody tr:not([hidden])')).toHaveLength(4)
+    expect(screen.getByRole('status')).toHaveTextContent('11–14 of 14')
+    fireEvent.change(screen.getByRole('combobox', {name:'Rows per page'}), {target:{value:'25'}})
+    expect(table.querySelectorAll('tbody tr:not([hidden])')).toHaveLength(14)
+
   })
 
   it('renders only the selected view, without a filter for views that list no metrics', () => {

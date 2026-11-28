@@ -44,7 +44,7 @@ it('summarises what one repetition does on the review step', async () => {
   expect(summary).toHaveTextContent('Measured profile 10m')
   expect(summary).toHaveTextContent('peak 100 req/s · mean 100 req/s · ≈ 60 k requests · 2 Locust workers')
   expect(summary).toHaveTextContent('Default Kubernetes scheduler, no descheduler, fixed replica counts.')
-  expect(summary).toHaveTextContent('Chosen when you start a run')
+  expect(summary).not.toHaveTextContent('Repetitions')
   const axe = (await import('axe-core')).default
   const results = await axe.run(summary, {runOnly: {type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']}, rules: {'color-contrast': {enabled: false}}})
   expect(results.violations).toEqual([])
@@ -64,4 +64,18 @@ it('says what an empty scheduling tab means', async () => {
   await open()
   fireEvent.click(screen.getByRole('button', {name: 'Scheduling and scaling'}))
   expect(await screen.findByText('Without a scheduler, pods are placed by the default Kubernetes scheduler.')).toBeInTheDocument()
+})
+
+it('shows editable agent defaults without an opt-in checkbox', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('{"items":[]}', {status:200})))
+  const agent = plugin('agent',['monitoring.mon-agent.configure'],{type:'object',properties:{scrapePeriodSeconds:{type:'integer',title:'Sampling period (seconds)',default:30,minimum:5},promQLRange:{type:'string',title:'PromQL range',enum:['1m','5m'],default:'5m'}}})
+  render(createElement(ExperimentConfigurationDialog,{open:true,item,close:()=>{},items:[item],experiments:[],clusters:[{...cluster,spec:{...cluster.spec,managedProfile:'k3s'}}],workspaces:[workspace],applications:[application],plugins:[loadPlugin,metricsPlugin,agent],strategies:[],session:{authenticated:true,csrfToken:'csrf'},isAdmin:true,changed:async()=>{},openOperation:()=>{}}))
+  fireEvent.click(screen.getByRole('button',{name:'Monitoring'}))
+  fireEvent.click(screen.getByRole('tab',{name:'Agent'}))
+  const period=await screen.findByRole('spinbutton',{name:'Sampling period (seconds)'})
+  expect(period).toHaveValue(30)
+  expect(screen.getByRole('combobox',{name:'PromQL range'})).toHaveValue('5m')
+  expect(screen.queryByRole('checkbox',{name:/Customize mon-agent/})).not.toBeInTheDocument()
+  fireEvent.change(period,{target:{value:'15'}})
+  expect(period).toHaveValue(15)
 })

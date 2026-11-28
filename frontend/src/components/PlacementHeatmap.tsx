@@ -99,7 +99,7 @@ export function PlacementHeatmap({dataset, datasets}: {dataset?: TimeSeriesDatas
   const start = 0, end = data.end
   const mean = (datasets?.length ?? 1) > 1
   const scale = placementColorScale(data.maximum)
-  const width = 860, height = Math.max(470, data.rows.length * 40 + 145)
+  const width = 860, height = 645
   const left = Math.min(290, Math.max(125, ...data.rows.map(r => r.label.length * 12 + 30)))
   const right = width - 55, top = 20, bottom = height - 125
   const rowHeight = (bottom - top) / data.rows.length
@@ -110,7 +110,7 @@ export function PlacementHeatmap({dataset, datasets}: {dataset?: TimeSeriesDatas
   return <svg id={id} className="placement-heatmap" viewBox={`0 0 ${width} ${height}`} xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Application placement by zone heatmap">
     <rect width={width} height={height} fill="#fff" />
     {data.rows.map((row, i) => <g key={row.id}>
-      <text {...font} x={left - 14} y={top + (i + .5) * rowHeight + 8} fontSize="23" textAnchor="end">{row.label}</text>
+      <text {...font} x={left - 14} y={top + (i + .5) * rowHeight + 8} fontSize={Math.min(23, rowHeight * .7)} textAnchor="end">{row.label}</text>
       <rect x={left} y={top + i * rowHeight} width={x(end) - left} height={rowHeight} fill="#d1d5db" shapeRendering="crispEdges" />
       {zoneColorBlocks(data.cells, row.id).map(s => {
         const count = s.count

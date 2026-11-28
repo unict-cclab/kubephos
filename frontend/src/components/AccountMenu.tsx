@@ -1,6 +1,6 @@
-import {useEffect, useRef, useState} from 'react'
+import {lazy, Suspense, useEffect, useRef, useState} from 'react'
 import {Dialog} from './Dialog'
-import {TelegramPreferences} from './TelegramSettings'
+const TelegramPreferences = lazy(() => import('./TelegramSettings').then(module => ({default: module.TelegramPreferences})))
 import type {Session} from '../types'
 import {ActionIcon} from './ActionIcon'
 import {useTheme} from './ThemeToggle'
@@ -36,7 +36,7 @@ export function AccountMenu({username, isAdmin, version, refreshing, refresh, si
   }
 
   return <div className="account-menu" ref={root} onKeyDown={event => {if (event.key === 'Escape' && open) {setOpen(false); trigger.current?.focus()}}}>
-    {notificationsOpen&&session&&<Dialog open title="Notifications" onClose={()=>setNotificationsOpen(false)}><TelegramPreferences session={session}/></Dialog>}
+    {notificationsOpen&&session&&<Dialog open title="Notifications" onClose={()=>setNotificationsOpen(false)}><Suspense fallback={<p role="status">Loading notifications…</p>}><TelegramPreferences session={session}/></Suspense></Dialog>}
     {open && <div id="account-menu-panel" className="account-menu-panel" role="group" aria-label="Account">
       {session&&<button type="button" className="account-menu-item" onClick={run(()=>setNotificationsOpen(true))}><ActionIcon name="bell"/><span>Notifications</span></button>}
       <button type="button" className="account-menu-item" aria-pressed={dark} onClick={toggle}><ActionIcon name="moon" /><span>Dark mode</span><span className="account-menu-switch" aria-hidden="true" /></button>

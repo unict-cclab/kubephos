@@ -40,21 +40,38 @@ func (s *Server) listAvailableArtifacts(response http.ResponseWriter, request *h
 	writeJSON(response, http.StatusOK, map[string]any{"items": items})
 }
 
-func (s *Server) downloadArtifact(response http.ResponseWriter, request *http.Request) {
+// Use the download authorization policy for direct metadata lookups as well.
+func (s *Server) browserArtifact(response http.ResponseWriter, request *http.Request) (domain.Artifact, bool) {
 	artifact, err := s.store.GetArtifact(request.Context(), request.PathValue("id"))
 	if errors.Is(err, storage.ErrNotFound) {
 		writeError(response, http.StatusNotFound, "not_found", "Artifact not found.")
-		return
+		return domain.Artifact{}, false
 	}
 	if err != nil {
 		writeError(response, http.StatusInternalServerError, "database_error", "Could not read artifact metadata.")
-		return
+		return domain.Artifact{}, false
 	}
 	if !s.comparisonRetainedArtifact(request, artifact.ID) && !s.authorizeOperation(response, request, artifact.OperationID) {
-		return
+		return domain.Artifact{}, false
 	}
 	if artifact.Sensitive {
 		writeError(response, http.StatusForbidden, "sensitive_artifact", "Sensitive artifacts cannot be downloaded from the browser.")
+		return domain.Artifact{}, false
+	}
+	return artifact, true
+}
+
+func (s *Server) getArtifact(response http.ResponseWriter, request *http.Request) {
+	artifact, ok := s.browserArtifact(response, request)
+	if !ok {
+		return
+	}
+	writeJSON(response, http.StatusOK, artifact)
+}
+
+func (s *Server) downloadArtifact(response http.ResponseWriter, request *http.Request) {
+	artifact, ok := s.browserArtifact(response, request)
+	if !ok {
 		return
 	}
 	value, err := s.readArtifactPayload(request.Context(), artifact)

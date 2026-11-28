@@ -1,3 +1,4 @@
+import {PaginatedTable} from './PaginatedTable'
 import {useLayoutEffect, useRef, type TableHTMLAttributes} from 'react'
 
 /** Keep one semantic table; expose its headers beside values when rows stack. */
@@ -16,5 +17,5 @@ export function ResponsiveTable({children, className = '', ...props}: TableHTMLA
       }
     }
   }, [children])
-  return <table {...props} ref={table} className={`responsive-data-table ${className}`}>{children}</table>
+  return <PaginatedTable {...props} ref={table} className={`responsive-data-table ${className}`}>{children}</PaginatedTable>
 }

@@ -75,3 +75,8 @@
 .result-fullscreen-head h2 { flex: 1 1 auto; min-width: 0; margin: 0; overflow: hidden; font-size: 17px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .result-fullscreen-image:not([style]) svg.pub-figure, .result-fullscreen-image svg.placement-heatmap { max-height: calc(100dvh - 140px); }
 @media (max-width: 640px) { .result-fullscreen { width: 100%; max-height: 100dvh; border-radius: 0; } .result-fullscreen-body { padding: 10px 12px 12px; } }
+/* Uniform preview frames; the SVG keeps its proportions and exports its own geometry. */
+.result-chart .result-chart-image:not([style]) { aspect-ratio: 4 / 3; }
+.result-chart .result-chart-image:not([style]) .result-chart-cell { height: 100%; display: flex; align-items: center; }
+.result-chart .result-chart-image:not([style]) svg.pub-figure,
+.result-chart .result-chart-image:not([style]) svg.placement-heatmap { width: 100%; height: 100%; min-width: 0; max-height: none; object-fit: contain; }

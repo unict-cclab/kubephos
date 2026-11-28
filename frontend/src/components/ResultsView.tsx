@@ -1,3 +1,5 @@
+import {SectionsMenu} from './results/SectionsMenu'
+import {useReferencedArtifacts} from '../hooks/useReferencedArtifacts'
 import {unpackSeries} from '../comparisonPreparation'
 import {usePreparedComparison} from '../usePreparedComparison'
 import {responseTimeSLO, addDerivedMetrics, aggregateMetric, aggregatePlotMetric, isControlMetric, comparisonCSV, compareRunValues, runLevelValues, serviceMetricStatistics, serviceStatisticsMetrics, serviceStatisticsRows, statisticsCSV, validateDataset, type AggregateSeries, type LoadedDataset, type RunLevelMetric, type VariantComparison} from '../resultsData'
@@ -18,7 +20,7 @@ import {experimentDeletionMessage, experimentDisplayStatus, formatBytes, formatD
 import type {Artifact, Experiment, ExperimentFigure, ExperimentTrial, ExperimentVariant, Operation, Session, TimeSeriesDataset, Workspace} from '../types'
 import {Dialog} from './Dialog'
 import {DetailBreadcrumb} from './DetailBreadcrumb'
-import {LoadProfilePreview, loadProfileSteps, type LoadProfileStep} from './LoadProfileEditor'
+import {LoadProfilePreview, loadProfileSteps, loadSamples, type LoadProfileStep} from './LoadProfileEditor'
 import {comparisonMetricCompatible, comparisonWarnings} from '../comparisons'
 import {ResourceAttribution} from './ResourceAttribution'
 import {trialLabel} from './ExperimentTrialNotes'
@@ -29,7 +31,7 @@ import {percentileLadder} from './results/percentiles'
 import {locustGroups, type LocustGroup} from './results/locust'
 import {comparisonMethodsSentence, concurrentLoadWarning, loadProfileOf, measuredSeconds, methodsParagraph, runContextSummary, type RunContextSummary} from './results/context'
 import {AcrossRunsTable, ComparisonTable, ServiceStatisticsTable, StatisticsTabs, StrategyComparison, WithinRunStatistics, type ProvenanceOf, type StatisticsView} from './results/StatisticsTables'
-import {SectionNav, scrollToElement, type SectionLink} from './results/SectionNav'
+import {scrollToElement, type SectionLink} from './results/SectionNav'
 import {hasAutoscaler, resourceCards, resourceSummary, type ResourceSummary} from './results/resources'
 import {ShowEverything} from './results/DataTable'
 import {cpuSaturationNotices, experimentCleanupNotices, FidelitySummaryTable, LocustSummaryPanel, type QualityNotice} from './results/LoadPanels'
@@ -38,9 +40,8 @@ import {CallChainPanel, hasCallChainData} from './results/CallChainPanel'
 import {formatDuration, metricTitle} from './results/format'
 import {runInsights, type Insight, type ServiceHealth} from './results/insights'
 import {comparisonVerdict, kpiCards, overviewGroups, overviewMetrics, paletteColor, primaryPanels, timelineSubtitle, rankServiceSummaries, serviceCurve, serviceDetailMetrics, type OverviewGroup} from './results/overview'
-import {Disclosure, KpiCards, PrimaryChart, QualityLine, ServicesTable, VerdictStrip, type InsightTarget, type ServiceDetail} from './results/Overview'
+import {KpiCards, PrimaryChart, QualityLine, ServicesTable, VerdictStrip, type InsightTarget, type ServiceDetail} from './results/Overview'
 import {HeaderMenu} from './results/HeaderMenu'
-import {SectionsMenu} from './results/SectionsMenu'
 import {anchorAtButton, ContextMenu, type MenuAnchor} from './results/kubestudio/ContextMenu'
 import {VisibilityDialog, VisibilityMenuItem, type Sharing} from './results/Visibility'
 import {RunFacts} from './results/RunFacts'
@@ -174,27 +175,34 @@ const sectionLabel: Record<PageSection, string> = {
 // The section a finding of the verdict points to.
 const insightSection: Partial<Record<InsightTarget, PageSection>> = {throughput: 'timeline', latency: 'timeline', services: 'services', endpoints: 'endpoints', quality: 'environment'}
 
-// The optional sections of a results page: hidden until the user adds them from the
-// charts' Sections menu; printing shows them all. Adding one opens it and scrolls to it,
-// and so does following a finding of the verdict to a hidden one.
+// Results sections are separate views. Printing includes all of them.
+function ResultSectionTabs({links, active, select}: {links: SectionLink[]; active: string; select: (id: string) => void}) {
+  return <div className="form-tab-list results-section-tabs" role="tablist" aria-label="Results sections">{links.map(link => <button type="button" role="tab" key={link.id} aria-selected={active === link.id} tabIndex={active === link.id ? 0 : -1} onClick={() => select(link.id)} onKeyDown={event => {const index = links.findIndex(item => item.id === link.id); const next = event.key === 'ArrowRight' ? (index + 1) % links.length : event.key === 'ArrowLeft' ? (index + links.length - 1) % links.length : event.key === 'Home' ? 0 : event.key === 'End' ? links.length - 1 : -1; if (next >= 0) {event.preventDefault(); select(links[next].id); (event.currentTarget.parentElement?.children[next] as HTMLElement)?.focus()}}}>{link.label}</button>)}</div>
+}
+function ResultSection({id, title, children}: {id: string; title: string; summary?: string; open: boolean; onToggle: (value: boolean) => void; children: ReactNode}) {
+  return <section id={`section-${id}`} aria-label={title} className="results-tab-content">{children}</section>
+}
+
 function usePageSections(layout: ReturnType<typeof useResultsLayout>, available: PageSection[], everything: boolean, {navigate, jump}: ReturnType<typeof useSections>) {
-  const show = (id: PageSection) => available.includes(id) && (everything || layout.sections.includes(id))
+  const [selected, setSelected] = useState('charts')
+  const shown = available.filter(id => !layout.hiddenSections.includes(id))
+  const active = selected === 'charts' || shown.includes(selected as PageSection) ? selected : 'charts'
+  const show = (id: PageSection) => available.includes(id) && (everything || active === id)
   const link = (id: PageSection): SectionLink => ({id, label: sectionLabel[id], target: sectionTarget[id]})
-  const shown = available.filter(show)
-  // Links of the section bar, in page order.
-  const links = [...shown.filter(id => ['summary', 'timeline', 'services'].includes(id)).map(link), {id: 'charts', label: 'Charts', target: 'results-charts'}, ...shown.filter(id => !['summary', 'timeline', 'services'].includes(id)).map(link)]
+  const links = [...shown.filter(id => id === 'sources').map(link), {id: 'charts', label: 'Charts', target: 'results-charts'}, ...shown.filter(id => id !== 'sources').map(link)]
   return {
-    show, shown, links,
-    toggle: (id: PageSection, visible: boolean) => {
-      layout.toggleSection(id, visible)
-      if (visible) jump(link(id))
-    },
+    show, shown, links, active, select: setSelected,
+    toggleTab: (id: PageSection, visible: boolean) => {layout.setHiddenSections(visible ? layout.hiddenSections.filter(item => item !== id) : [...layout.hiddenSections, id]); if (!visible && selected === id) setSelected('charts')},
+    showAll: () => layout.setHiddenSections([]),
+    charts: everything || active === 'charts',
+    toggle: (id: PageSection, visible: boolean) => {if (visible) setSelected(id)},
     navigate: (target: InsightTarget) => {
       const id = insightSection[target]
-      if (id && available.includes(id) && !show(id)) layout.toggleSection(id, true)
-      navigate(target)
+      if (id && available.includes(id)) {if (layout.hiddenSections.includes(id)) layout.setHiddenSections(layout.hiddenSections.filter(item => item !== id)); setSelected(id); jump(link(id))}
+      else navigate(target)
     }
   }
+
 }
 
 // "2 variants × 3 repetitions · 5 min measured · 19 Nov 2026".
@@ -262,7 +270,8 @@ function ResultsOverview({model, onNavigate, show, single = false, brief = false
 
 function ExperimentResultsView({artifacts, experiments, operations, workspaces, session, changed, openOperation, openPipelineRun, focusedExperiment, onBack, comparison}: ResultsViewProps) {
   const {confirmDelete, confirmAction, confirmationDialog} = useDeleteConfirmation()
-  const available = useMemo(() => artifacts.filter(item => !item.sensitive && item.type === 'TimeSeriesDataset' && item.version === 'v1alpha1').sort((left, right) => right.verifiedAt.localeCompare(left.verifiedAt)), [artifacts])
+  const referenced = useReferencedArtifacts(artifacts, focusedExperiment)
+  const available = useMemo(() => referenced.artifacts.filter(item => !item.sensitive && item.type === 'TimeSeriesDataset' && item.version === 'v1alpha1').sort((left, right) => right.verifiedAt.localeCompare(left.verifiedAt)), [referenced.artifacts])
   const datasetCache = useRef(new Map<string, TimeSeriesDataset>())
   const availableByID = useMemo(() => new Map(available.map(item => [item.id, item])), [available])
   const pilots = pilotArtifactIDs(focusedExperiment)
@@ -546,7 +555,7 @@ function ExperimentResultsView({artifacts, experiments, operations, workspaces, 
   const stopLabel = focusedExperiment?.kind === 'suite' ? 'suite' : 'experiment'
   const runLabels = Object.fromEntries([...experimentPresentation].map(([id, value]) => [id, value.label]))
   const pilotCount = activeRun ? 0 : executedPilotCount(experiment)
-  const methods = useMemo(() => sections.environment ? methodsParagraph({experiment: statsExperiment, datasets: displayed, metrics: statisticsMetrics, configurations: comparison?.sourceConfigurations, pilots: pilotCount, comparison: multipleVariants ? {familySize: comparisonRows[0]?.familySize ?? 0, mode: comparisonOptions.mode, baseline: statsExperiment?.variants.find(variant => variant.id === comparisonOptions.baseline)?.alias || statsExperiment?.variants.find(variant => variant.id === comparisonOptions.baseline)?.name} : undefined}) : '', [sections.environment, statsExperiment, displayed, statisticsMetrics, pilotCount, comparisonRows, comparisonOptions])
+  const methods = useMemo(() => methodsParagraph({experiment: statsExperiment, datasets: displayed, metrics: statisticsMetrics, configurations: comparison?.sourceConfigurations, pilots: pilotCount, comparison: multipleVariants ? {familySize: comparisonRows[0]?.familySize ?? 0, mode: comparisonOptions.mode, baseline: statsExperiment?.variants.find(variant => variant.id === comparisonOptions.baseline)?.alias || statsExperiment?.variants.find(variant => variant.id === comparisonOptions.baseline)?.name} : undefined}), [statsExperiment, displayed, statisticsMetrics, pilotCount, comparisonRows, comparisonOptions])
   const placementDatasets = viewRun ? displayed.filter(item => item.artifact.id === viewRun.trial.resultArtifactId) : displayed
   const heatmap = !comparison && focusedExperiment && (viewRun || focusedExperiment.kind !== 'suite') && placementDatasets.some(item => item.dataset.spec.placement) ? <PlacementHeatmap datasets={placementDatasets.map(item => item.dataset)} /> : undefined
   const locust = useMemo(() => locustGroups(displayed, variantOf), [displayed, statsExperiment])
@@ -556,8 +565,10 @@ function ExperimentResultsView({artifacts, experiments, operations, workspaces, 
     if (!displayed.length) return undefined
     const plotted = metrics.filter(metric => !['scheduler.pod_scheduling_latency', 'scheduler.cycle_duration', 'descheduler.cycle_duration', 'descheduler.evictions'].includes(metric))
     const serviceCache = new Map<string, {rows: ServiceRow[]}>()
+    const fallbackInput = plotted.includes('load.configured_rps') ? [] : configuredInputCurves(overviewExperiment, displayed[0].dataset.spec.start)
+    const chartMetrics = fallbackInput.length ? [...plotted, 'load.configured_rps'] : plotted
     return {
-      metrics: plotted, plot, provenance, omitSLO: Boolean(comparison) && new Set(displayed.map(item => item.dataset.spec.sloMilliseconds)).size > 1, runLabels,
+      metrics: chartMetrics, plot: metric => metric === 'load.configured_rps' && fallbackInput.length ? fallbackInput : plot(metric), provenance, omitSLO: Boolean(comparison) && new Set(displayed.map(item => item.dataset.spec.sloMilliseconds)).size > 1, runLabels,
       runLevel: overviewExperiment ? runLevelValues(overviewExperiment, displayed, plotted) : [],
       ladder: percentileLadder(displayed, overviewExperiment), fidelity: fidelityPlot(displayed, overviewExperiment),
       serviceMetrics: plotted.filter(metric => serviceStatisticsMetrics.includes(metric)),
@@ -585,7 +596,7 @@ function ExperimentResultsView({artifacts, experiments, operations, workspaces, 
   const page = usePageSections(charts, pageAvailable, printPending, sectionState)
   const resetPage = () => setLayoutUndo(() => charts.reset())
   const exportPanel = (close: () => void) => <ExportPanel experiment={statsExperiment} savedFigures={!comparison} datasets={displayed} csv={() => statisticsCSV(displayed, statisticsMetrics, statsExperiment)} comparisonRows={comparisonRows} onPrint={() => {close(); toggleSection('statistics', true); setPrintPending(true)}} />
-  const sectionsMenu = overview && <SectionsMenu available={pageAvailable} shown={page.shown} onToggle={(id, shown) => {charts.toggleSection(id, shown); if (shown) toggleSection(id as SectionID, true)}} onShowAll={() => charts.setSections(pageAvailable)} details={locust.length ? {endpoints: `${locust.reduce((total, group) => total + group.rows.filter(row => !row.aggregated).length, 0)} endpoints, Locust statistics`} : undefined} />
+
   return <ShowEverything.Provider value={printPending}><SeriesNotesContext.Provider value={seriesNotes}><div className="results-page">
     {confirmationDialog}
     <header className="page-header" id="results-top">{focusedExperiment && onBack && <DetailBreadcrumb parent={comparison ? 'Comparisons' : 'Experiments'} current={focusedExperiment.name} back={onBack} />}
@@ -600,7 +611,7 @@ function ExperimentResultsView({artifacts, experiments, operations, workspaces, 
           {liveDashboard &&<button type="button" className="button secondary live-dashboard-button" disabled={openingDashboard} onClick={() => void openDashboard()}><ActionIcon name="pulse" />{openingDashboard ? 'Opening…' : 'Live dashboard'}</button>}
           {!comparison && focusedExperiment?.status === 'initialized' && canManage && !stopRequested && <button className="button primary" disabled={startingTraffic} onClick={startTraffic}>{startingTraffic ? 'Starting…' : 'Start'}</button>}
           {!comparison && focusedExperiment && canManage && canStop && <button className="button danger" disabled={stopping || stopRequested} onClick={stopExperiment}>{stopping || stopRequested ? `Stopping ${stopLabel}…` : `Stop ${stopLabel}`}</button>}
-          {sectionsMenu}
+          {displayed.length > 0 && <SectionsMenu available={pageAvailable} shown={page.shown} onToggle={page.toggleTab} onShowAll={page.showAll} />}
           {displayed.length > 0 && <HeaderMenu label="Export" icon={<ActionIcon name="download" />} className="results-export">{close => exportPanel(close)}</HeaderMenu>}
           {displayed.length > 0 && <button type="button" className="button primary" title="Open KubeStudio to build a publication figure" onClick={() => setStudio({choose: true})}><KubeStudioMark size={18} className="kubestudio-entry" />Create figure</button>}
           {focusedExperiment && (displayed.length > 0 || (!comparison && (canManage || charts.customized))) && <PageMoreMenu>{close => <>
@@ -623,7 +634,7 @@ function ExperimentResultsView({artifacts, experiments, operations, workspaces, 
     {focusedExperiment && !comparison && focusedRuns.length > 1 && <div className="results-view-bar"><RunTabs runs={focusedRuns} active={runTab} select={setRunTab} /></div>}
     {experiment && (!viewRun ? <>{experiment.status !== 'succeeded' && <ExperimentProgress experiment={experiment} />}{liveRun && <RunLoadProgress name={`${liveRun.variant.name} · ${trialLabel(liveRun.trial)}`} trial={liveRun.trial} configuration={liveRun.variant.configuration} operation={operations.find(item => item.id === liveRun.trial.operationId)} />}</> : viewRun.trial.status === 'succeeded' && !viewRun.trial.error && !cleanupWarning(viewRun.trial) ? <CompletedRun trial={viewRun.trial} configuration={viewRun.variant.configuration} openPipelineRun={openPipelineRun} />
       : <><RunDiagnostics trial={viewRun.trial} openPipelineRun={openPipelineRun} openOperation={openOperation} /><RunLoadProgress trial={viewRun.trial} configuration={viewRun.variant.configuration} operation={operations.find(item => item.id === viewRun.trial.operationId)} /></>)}
-    {!selectable.length || activeRun && !viewSelected.length ? <EmptyResults experiment={experiment} runStatus={viewRun?.trial.status} /> : <div className={`results-layout ${focusedExperiment ? 'focused' : ''}`}>
+    {referenced.pending ? <div className="results-placeholder" role="status"><strong>{referenced.error || 'Loading saved results…'}</strong>{referenced.error && <button type="button" className="button secondary" onClick={referenced.retry}>Retry</button>}</div> : !selectable.length || activeRun && !viewSelected.length ? <EmptyResults experiment={experiment} runStatus={viewRun?.trial.status} /> : <div className={`results-layout ${focusedExperiment ? 'focused' : ''}`}>
       {!focusedExperiment ? <aside className="dataset-picker" aria-label="Available datasets">
         <div className="dataset-picker-title"><strong>Select executions</strong><span>{selected.length} selected</span></div>
         {selectable.map(artifact => {
@@ -647,24 +658,25 @@ function ExperimentResultsView({artifacts, experiments, operations, workspaces, 
             <div><h3>{experiment?.name ?? displayed[0].label}</h3><p>{displayed.length} execution{displayed.length === 1 ? '' : 's'} · {metrics.length} metric{metrics.length === 1 ? '' : 's'}</p></div>
             <div className="results-heading-actions"><button className="button primary" disabled={selected.length < 2} onClick={() => setSaving(true)}>Save comparison</button></div>
           </div>}
-          <SectionNav links={page.links} onJump={sectionState.jump} top="results-top" />
+          <ResultSectionTabs links={page.links} active={page.active} select={page.select} />
           <div id="results-overview" className="section-anchor" />
           {singleRun && page.show('summary') && <RunFacts item={singleRun.item} name={singleRun.name} />}
           {overview && <ResultsOverview key={activeRun?.trial.id ?? 'all'} model={overview} onNavigate={page.navigate} show={page.show} single={Boolean(singleRun)} />}
-          {overview && <ResultCharts items={charts.items} data={studioData} groups={groupsForStudio} settings={figureSettings} loading={charts.loading} error={charts.error}
+          {overview && page.charts && <ResultCharts items={charts.items} data={studioData} groups={groupsForStudio} settings={figureSettings} loading={charts.loading} error={charts.error}
             onChange={charts.change} onEdit={item => setStudio({figure: item})} />}
+
           <div className="results-sections" role="region" aria-label="Details">
-            {page.show('endpoints') && <Disclosure id="endpoints" title="Endpoints" summary={`${locust.reduce((total, group) => total + group.rows.filter(row => !row.aggregated).length, 0)} endpoints`} open={Boolean(sections.endpoints)} onToggle={open => toggleSection('endpoints', open)}><LocustSummaryPanel groups={locust} /></Disclosure>}
-            {page.show('callchain') && <Disclosure id="callchain" title="Call chain" open={Boolean(sections.callchain)} onToggle={open => toggleSection('callchain', open)}><CallChainPanel datasets={displayed} /></Disclosure>}
-            {page.show('statistics') && <Disclosure id="statistics" title="Statistics" open={Boolean(sections.statistics)} onToggle={open => toggleSection('statistics', open)}>
+            {page.show('endpoints') && <ResultSection id="endpoints" title="Endpoints" summary={`${locust.reduce((total, group) => total + group.rows.filter(row => !row.aggregated).length, 0)} endpoints`} open={Boolean(sections.endpoints)} onToggle={open => toggleSection('endpoints', open)}><LocustSummaryPanel groups={locust} /></ResultSection>}
+            {page.show('callchain') && <ResultSection id="callchain" title="Call chain" open={Boolean(sections.callchain)} onToggle={open => toggleSection('callchain', open)}><CallChainPanel datasets={displayed} /></ResultSection>}
+            {page.show('statistics') && <ResultSection id="statistics" title="Statistics" open={Boolean(sections.statistics)} onToggle={open => toggleSection('statistics', open)}>
               <ExperimentStatistics datasets={displayed} metrics={statisticsMetrics} experiment={statsExperiment} provenance={provenance} comparisonRows={comparisonRows} comparisonOptions={comparisonOptions} setComparisonOptions={setComparisonOptions} fidelityRows={fidelityRows} />
-            </Disclosure>}
-            {page.show('environment') && <Disclosure id="environment" title="Environment & methods" open={Boolean(sections.environment)} onToggle={open => toggleSection('environment', open)}>
+            </ResultSection>}
+            {page.show('environment') && <ResultSection id="environment" title="Environment & methods" open={Boolean(sections.environment)} onToggle={open => toggleSection('environment', open)}>
               <RunContextPanel context={runContextSummary(displayed)} /><MethodsPanel text={methods} />
-            </Disclosure>}
-            {page.show('placement') && <Disclosure id="placement" title="Placement" open={Boolean(sections.placement)} onToggle={open => toggleSection('placement', open)}>
+            </ResultSection>}
+            {page.show('placement') && <ResultSection id="placement" title="Placement" open={Boolean(sections.placement)} onToggle={open => toggleSection('placement', open)}>
               <PlacementReplay datasets={placementDatasets} />
-            </Disclosure>}
+            </ResultSection>}
           </div>
         </>}
       </div>
@@ -819,10 +831,7 @@ function CompletedRun({trial, configuration, openPipelineRun}: {trial: Experimen
   const ran = trial.startedAt && trial.completedAt ? Date.parse(trial.completedAt) - Date.parse(trial.startedAt) : undefined
   const text = `Execution completed${ran !== undefined && ran > 0 ? ` in ${formatDuration(ran)}` : ''}${steps.length ? ` · input load ${formatDuration(load)}, ${steps.length} step${steps.length === 1 ? '' : 's'}` : ''}`
   return <div className="run-completed">
-    {steps.length ? <details>
-      <summary><span className="status-dot succeeded" aria-hidden="true" />{text}<span className="run-completed-more">Input load profile</span></summary>
-      <LoadProfilePreview steps={steps} />
-    </details> : <p><span className="status-dot succeeded" aria-hidden="true" />{text}</p>}
+    <p><span className="status-dot succeeded" aria-hidden="true" />{text}</p>
     {trial.pipelineRunId && openPipelineRun && <button type="button" className="link-button" onClick={() => openPipelineRun(trial.pipelineRunId!)}>Process logs</button>}
   </div>
 }
@@ -881,6 +890,16 @@ export function loadLeadFromConfiguration(configuration: Record<string, unknown>
   // Listed weights may include TaskSet classes; then the count is only an upper bound.
   const tasks = weights.filter(value => typeof value === 'number' && value > 0).length
   return {warmupSeconds, profiling: true, profilingSeconds: tasks ? tasks * perTask : undefined}
+}
+
+export function configuredInputCurves(experiment: Experiment | undefined, start: string, configurations?: Record<string, Record<string, unknown>>): AggregateSeries[] {
+  const origin = Date.parse(start)
+  if (!Number.isFinite(origin)) return []
+  return (experiment?.variants ?? []).flatMap(variant => {
+    const configuration = configurations?.[variant.trials[0]?.resultArtifactId ?? ''] ?? variant.configuration
+    const steps = loadStepsFromConfiguration(configuration)
+    return steps.length ? [{artifactID: variant.id, label: variant.alias || variant.name, color: variant.color, unit: 'requests_per_second', points: loadSamples(steps).map(point => ({timestamp: new Date(origin + point.seconds * 1000).toISOString(), value: point.rps}))}] : []
+  })
 }
 
 function loadStepsFromConfiguration(configuration: Record<string, unknown> | undefined): LoadProfileStep[] {
@@ -1027,13 +1046,16 @@ function ComparisonResults({artifacts, experiment, comparison, onBack, session}:
     metrics: data.metrics.filter(metric => !isControlMetric(metric)), level: 'mean', provenance, services: () => undefined,
     runs: ({metric}) => plot(metric).map(series => ({runID: series.artifactID, runLabel: series.label, seriesID: series.artifactID, seriesLabel: series.label, color: series.color, series}))
   }, [data, plot, provenance])
-  const studioData = useMemo((): StudioData | undefined => !data?.complete ? undefined : {
-    metrics: data.metrics, plot, provenance, omitSLO: data.omitSLO,
+  const studioData = useMemo((): StudioData | undefined => {
+    if (!data?.complete) return undefined
+    const fallbackInput = data.metrics.includes('load.configured_rps') ? [] : configuredInputCurves(analysis, plot(data.metrics[0] ?? '')[0]?.points[0]?.timestamp ?? '', comparison?.sourceConfigurations)
+    return {
+    metrics: fallbackInput.length ? [...data.metrics, 'load.configured_rps'] : data.metrics, plot: metric => metric === 'load.configured_rps' && fallbackInput.length ? fallbackInput : plot(metric), provenance, omitSLO: data.omitSLO,
     runLevel: (data.runLevel ?? []).filter(entry => data.metrics.includes(entry.metric)), ladder: data.ladder ?? [], fidelity: data.fidelity ?? [],
     serviceMetrics: data.metrics.filter(metric => serviceStatisticsMetrics.includes(metric) && data.services?.[metric]?.rows.length),
     services: metric => data.services?.[metric], xy: xySource, profile: sharedLoadProfile(Object.values(comparison?.sourceConfigurations ?? {}) as Array<Record<string, unknown> | undefined>),
     guide: overview && {insights: overview.insights, services: overview.services(undefined), variants: overview.groups.length, repetitions: Math.max(0, ...(data.runLevel ?? []).flatMap(entry => entry.groups.map(group => group.values.length)))}
-  }, [data, plot, provenance, xySource, overview])
+  }}, [data, plot, provenance, xySource, overview, analysis, comparison?.sourceConfigurations])
   // A saved comparison's result carries the comparison id.
   const charts = useResultsLayout({kind: 'comparisons', id: experiment.id}, studioData, session.csrfToken)
   const rawData = artifacts.map(artifact => ({id: artifact.id, label: experiment.variants.find(variant => variant.trials.some(trial => trial.resultArtifactId === artifact.id))?.alias || artifact.name}))
@@ -1052,7 +1074,8 @@ function ComparisonResults({artifacts, experiment, comparison, onBack, session}:
         <div className="results-title"><h2 tabIndex={-1}>{experiment.name}</h2><ResultsMeta experiment={analysis} datasets={[]} /></div>
         <div className="results-detail-actions">
           {comparison?.actions}
-          {data && <SectionsMenu available={available} shown={page.shown} onToggle={(id, shown) => {charts.toggleSection(id, shown); if (shown) toggleSection(id as SectionID, true)}} onShowAll={() => charts.setSections(available)} />}
+
+          <SectionsMenu available={available} shown={page.shown} onToggle={page.toggleTab} onShowAll={page.showAll} />
           {data && <HeaderMenu label="Export" icon={<ActionIcon name="download" />} className="results-export">{close => exportPanel(close)}</HeaderMenu>}
           {data?.complete && <button type="button" className="button primary" title="Open KubeStudio to build a publication figure" onClick={() => setStudio({choose: true})}><KubeStudioMark size={18} className="kubestudio-entry" />Create figure</button>}
           {(data || charts.customized) && <PageMoreMenu>{close => <>
@@ -1066,20 +1089,20 @@ function ComparisonResults({artifacts, experiment, comparison, onBack, session}:
     {layoutUndo && <p className="result-charts-notice" role="status">Default charts and sections restored. <button type="button" className="link-button" onClick={() => {layoutUndo(); setLayoutUndo(undefined)}}>Undo</button></p>}
     <ResourceAttribution resource={experiment} editable compact />
     <ErrorFeedback message={state.error} />
-    {data && <SectionNav links={page.links} onJump={sectionState.jump} top="results-top" />}
+    <ResultSectionTabs links={page.links} active={page.active} select={page.select} />
     {state.error ? <div className="results-placeholder"><button className="button secondary" onClick={() => setRevision(value => value + 1)}>Retry loading results</button></div> : !data ? <div className="results-placeholder" role="status"><span className="results-spinner" /><strong>{state.progress}</strong></div> : <div className="results-content">
       <div id="results-overview" className="section-anchor" />
       {overview && <ResultsOverview model={overview} onNavigate={page.navigate} show={page.show} brief />}
-      {overview && (data.complete ? <ResultCharts items={charts.items} data={studioData} groups={overview.groups} settings={figureSettings} loading={charts.loading} error={charts.error}
+      {overview && page.charts && (data.complete ? <ResultCharts items={charts.items} data={studioData} groups={overview.groups} settings={figureSettings} loading={charts.loading} error={charts.error}
         onChange={charts.change} onEdit={item => setStudio({figure: item})} /> : <div className="results-placeholder" role="status"><span className="results-spinner" /><strong>{state.progress ?? 'Preparing plots…'}</strong></div>)}
     </div>}
     <div className="results-sections" role="region" aria-label="Details">
-      {comparison?.sources && page.show('sources') && <Disclosure id="sources" title="Sources" summary={`${experiment.variants.length} experiment${experiment.variants.length === 1 ? '' : 's'}`} open={Boolean(sections.sources)} onToggle={open => toggleSection('sources', open)}>{comparison.sources}</Disclosure>}
-      {data && page.show('endpoints') && <Disclosure id="endpoints" title="Endpoints" open={Boolean(sections.endpoints)} onToggle={open => toggleSection('endpoints', open)}><LocustSummaryPanel groups={data.locust as LocustGroup[]} /></Disclosure>}
-      {data && page.show('statistics') && <Disclosure id="statistics" title="Statistics" open={Boolean(sections.statistics)} onToggle={open => toggleSection('statistics', open)}>
+      {comparison?.sources && page.show('sources') && <ResultSection id="sources" title="Sources" summary={`${experiment.variants.length} experiment${experiment.variants.length === 1 ? '' : 's'}`} open={Boolean(sections.sources)} onToggle={open => toggleSection('sources', open)}>{comparison.sources}</ResultSection>}
+      {data && page.show('endpoints') && <ResultSection id="endpoints" title="Endpoints" open={Boolean(sections.endpoints)} onToggle={open => toggleSection('endpoints', open)}><LocustSummaryPanel groups={data.locust as LocustGroup[]} /></ResultSection>}
+      {data && page.show('statistics') && <ResultSection id="statistics" title="Statistics" open={Boolean(sections.statistics)} onToggle={open => toggleSection('statistics', open)}>
         <StatisticsTabs views={comparisonViews} />
-      </Disclosure>}
-      {data?.context && page.show('environment') && <Disclosure id="environment" title="Environment & methods" open={Boolean(sections.environment)} onToggle={open => toggleSection('environment', open)}><RunContextPanel context={data.context as RunContextSummary} /><MethodsPanel text={methods} /></Disclosure>}
+      </ResultSection>}
+      {data?.context && page.show('environment') && <ResultSection id="environment" title="Environment & methods" open={Boolean(sections.environment)} onToggle={open => toggleSection('environment', open)}><RunContextPanel context={data.context as RunContextSummary} /><MethodsPanel text={methods} /></ResultSection>}
     </div>
     {studio && <KubeStudio open onClose={() => setStudio(null)} request={studio} data={studioData} groups={overview?.groups ?? []} settings={figureSettings} onSettings={setFigureSettings} storageKey={`comparison:${experiment.id}`} onKeep={charts.keep} />}
   </div></SeriesNotesContext.Provider></ShowEverything.Provider>

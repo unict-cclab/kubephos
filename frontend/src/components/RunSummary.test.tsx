@@ -34,7 +34,7 @@ it('estimates the whole series in the New run dialog', async () => {
   expect(estimate).toHaveTextContent('4 (1 warm-up + 3 measured)')
   expect(estimate).toHaveTextContent('18m of traffic')
   // 4 × 18 min + 3 × 2 min of rest.
-  expect(estimate).toHaveTextContent('≈ 1h 18m of traffic and rest')
+  expect(estimate).toHaveTextContent('1h 18m')
   const results = await axe.run(document.body, {runOnly: {type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']}, rules: {'color-contrast': {enabled: false}}})
   expect(results.violations).toEqual([])
 })

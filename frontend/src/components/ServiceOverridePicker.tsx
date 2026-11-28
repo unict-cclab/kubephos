@@ -28,7 +28,7 @@ export function ServiceOverridePicker({services, taken, onAdd, label = 'Add serv
         ? <ul className="service-override-options" aria-label="Services">{visible.map(service => {
             const used = taken(service.id)
             return <li key={service.id}><button type="button" className="service-override-option" disabled={used} onClick={() => choose(service.id)}>
-              <span>{service.id}</span>{used && <span className="service-override-used">Already overridden</span>}
+              <span>{service.id}</span>
             </button></li>
           })}</ul>
         : <p className="details-copy">No service matches “{filter}”.</p>}

@@ -54,8 +54,8 @@ export const pageSections = [
 export type PageSection = (typeof pageSections)[number]['id']
 
 // items absent: the default charts, which follow the metrics of the results.
-interface PageLayout {items?: ChartItem[]; sections: PageSection[]}
-interface StoredLayout {version: 1; items?: ChartItem[]; sections?: PageSection[]}
+interface PageLayout {items?: ChartItem[]; sections: PageSection[]; hiddenSections?: PageSection[]}
+interface StoredLayout {version: 1; items?: ChartItem[]; sections?: PageSection[]; hiddenSections?: PageSection[]}
 
 // Shown by service only, as before the charts could be arranged.
 const servicesOnly = ['application.p95_response_time', 'redis.operation_rps', 'redis.operation_p95_response_time']
@@ -70,9 +70,10 @@ export function defaultCharts(data: StudioData): ChartItem[] {
   const time = timeMetrics(data).filter(metric => !servicesOnly.includes(metric))
   const metrics = [...groupMetrics([...new Set([...time, ...data.serviceMetrics])]).values()].flat()
   return [
+    ...(time.includes('load.configured_rps') ? [item('timeseries', 'load.configured_rps', 'Input load profile')] : []),
     ...(data.placement ? [item('placement', '', 'Placement heatmap')] : []),
     ...metrics.flatMap(metric => [
-      ...(time.includes(metric) ? [item('timeseries', metric, title(metric))] : []),
+      ...(time.includes(metric) && metric !== 'load.configured_rps' ? [item('timeseries', metric, title(metric))] : []),
       ...(data.serviceMetrics.includes(metric) ? [item('services', metric, `${title(metric)} by service`)] : [])
     ])
   ]
@@ -84,7 +85,7 @@ function storedLayout(value: unknown): PageLayout | undefined {
   const layout = value as Partial<StoredLayout> | null
   if (!layout || typeof layout !== 'object') return undefined
   const sections = Array.isArray(layout.sections) ? layout.sections.filter((id): id is PageSection => sectionIDs.includes(id)) : []
-  return {items: Array.isArray(layout.items) ? storedItems(layout.items) : undefined, sections}
+  return {items: Array.isArray(layout.items) ? storedItems(layout.items) : undefined, sections, hiddenSections: Array.isArray(layout.hiddenSections) ? layout.hiddenSections.filter((id): id is PageSection => sectionIDs.includes(id)) : []}
 }
 
 function storedItems(entries: ChartItem[]): ChartItem[] {
@@ -117,18 +118,32 @@ export function useResultsLayout(scope: LayoutScope | undefined, data: StudioDat
     return () => {active = false}
   }, [path])
   const save = (layout: PageLayout | null) => {
-    setStored(layout)
+    const next = layout ? {...layout, hiddenSections: layout.hiddenSections ?? stored?.hiddenSections} : null
+    setStored(next)
     setError('')
     if (!path) return
-    const pending = layout ? request(path, {method: 'PUT', body: JSON.stringify({layout: {version: 1, ...layout}})}, csrfToken) : request(path, {method: 'DELETE'}, csrfToken)
+    const pending = next ? request(path, {method: 'PUT', body: JSON.stringify({layout: {version: 1, ...next}})}, csrfToken) : request(path, {method: 'DELETE'}, csrfToken)
     pending.catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Could not save the page layout.'))
   }
   const defaults = useMemo(() => data ? defaultCharts(data) : [], [data])
-  const items = stored?.items ?? defaults
+  const items = useMemo(() => {
+    const saved = stored?.items ?? defaults
+    const isInput = (item: ChartItem) => item.charts.length === 1 && item.charts[0].kind === 'timeseries' && item.charts[0].metric === 'load.configured_rps'
+    const input = saved.find(isInput)
+    if (!input) {
+      const added = defaults.find(isInput)
+      return added ? [added, ...saved] : saved
+    }
+    // Migrate the old default once; later user rearrangements remain editable.
+    if (input.name === 'Configured input rate') return [{...input, name: 'Input load profile'}, ...saved.filter(item => item.id !== input.id)]
+    return saved
+  }, [stored?.items, defaults])
   const sections = stored?.sections ?? []
   return {
     items,
     sections,
+    hiddenSections: stored?.hiddenSections ?? [],
+    setHiddenSections: (ids: PageSection[]) => save({...stored, sections, hiddenSections: pageSections.map(section => section.id).filter(id => ids.includes(id))}),
     loading: stored === undefined,
     customized: Boolean(stored),
     error,

@@ -243,6 +243,7 @@ func NewServer(store *storage.Store, registry *plugins.Registry, artifactStore *
 	router.HandleFunc("GET /api/v1/operations/{id}/logs", server.listLogs)
 	router.HandleFunc("GET /api/v1/operations/{id}/events", server.operationEvents)
 	router.HandleFunc("GET /api/v1/artifacts", server.listAvailableArtifacts)
+	router.HandleFunc("GET /api/v1/artifacts/{id}", server.getArtifact)
 	router.HandleFunc("GET /api/v1/artifacts/{id}/download", server.downloadArtifact)
 	if identity != nil {
 		target, parseErr := url.Parse(identity.ProxyTarget())

@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest'
-import {fireEvent, render, screen, within} from '@testing-library/react'
+import {fireEvent, render, screen} from '@testing-library/react'
 import {loadGeneratorAdvice, LoadGeneratorSettings} from './LoadGeneratorAdvice'
 
 const constant = (rps: number, seconds = 600) => [{seconds: 0, rps}, {seconds, rps}]
@@ -35,13 +35,11 @@ describe('load generator sizing', () => {
       <input aria-label="Spawn rate" type="number" name="load.spawnRate" defaultValue="10" />
       <input aria-label="Warmup" type="number" name="load.warmupSeconds" defaultValue="0" />
     </LoadGeneratorSettings>)
-    const panel = screen.getByRole('region', {name: 'Generator sizing'})
-    expect(panel).toHaveTextContent('Peak 350 RPS · 350 RPS per worker')
-    fireEvent.click(within(panel).getByRole('button', {name: 'Apply recommended values'}))
+    expect(screen.queryByRole('region', {name: 'Generator sizing'})).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', {name: 'Apply recommended values'}))
     expect(screen.getByLabelText('Load workers')).toHaveValue(3)
     expect(screen.getByLabelText('Spawn rate')).toHaveValue(12)
     expect(screen.getByLabelText('Warmup')).toHaveValue(60)
     expect(screen.getByLabelText('Maximum users')).toHaveValue(1000)
-    expect(within(panel).getByRole('status')).toHaveTextContent('can sustain this profile')
   })
 })
