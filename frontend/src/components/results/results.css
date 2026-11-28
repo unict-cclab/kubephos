@@ -232,8 +232,12 @@
 .time-chart-note { margin: 6px 0 0; color: var(--muted-foreground); font-size: 12px; }
 .time-chart-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 2px; color: var(--muted-foreground); font-size: 12px; }
 .time-chart-foot .link-button { color: var(--muted-foreground); font-size: 12px; font-weight: 400; }
-.chart-table-wrap { max-height: 320px; margin-top: 12px; overflow: auto; border-top: 1px solid var(--line-strong); border-bottom: 1px solid var(--line-strong); }
-.chart-table-wrap table { font-variant-numeric: tabular-nums; }
+.chart-table-wrap { margin-top: 10px; overflow-x: auto; border-top: 1px solid var(--line-strong); border-bottom: 1px solid var(--line-strong); }
+.chart-table-wrap .form-tab-list { gap: 4px; margin-bottom: 8px; }
+.chart-table-wrap .form-tab-list button { font-size: 12px; min-height: 32px; padding: 5px 10px; }
+.chart-table-wrap .form-tab-panel { padding: 0; }
+.chart-table-wrap .table-pagination { padding: 8px 0; gap: 8px; font-size: 12px; }
+.chart-table-wrap .table-pagination label, .chart-table-wrap .table-pagination select { font-size: 12px; }
 .time-chart.compact .time-chart-panel + .time-chart-panel { margin-top: 4px; }
 
 /* Services: a printed table (top rule, header rule, bottom rule; no row lines, no fills) */

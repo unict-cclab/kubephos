@@ -9,3 +9,14 @@ table tr[hidden] {display:none!important;}
 @media print{.table-pagination{display:none!important;}table tr[hidden]{display:table-row!important;}}
 table tbody[hidden] {display:none!important;}
 @media print{table tbody[hidden]{display:table-row-group!important;}}
+
+/* Numeric report tables keep compact columns at every screen width. */
+.compact-data-table.responsive-data-table {display:table;width:100%;border-collapse:collapse;font-size:12px;line-height:1.4;font-variant-numeric:tabular-nums;}
+.compact-data-table.responsive-data-table thead {display:table-header-group;position:static;width:auto;height:auto;overflow:visible;clip-path:none;}
+.compact-data-table.responsive-data-table tbody {display:table-row-group;}
+.compact-data-table.responsive-data-table tr {display:table-row;padding:0;}
+.compact-data-table.responsive-data-table :is(th,td) {display:table-cell;padding:4px 8px;font-size:12px;line-height:1.4;text-align:right;vertical-align:middle;}
+.compact-data-table.responsive-data-table thead th {font-size:11px;font-weight:700;white-space:normal;}
+.compact-data-table.responsive-data-table td {white-space:nowrap;font-weight:400;}
+.compact-data-table.responsive-data-table :is(th,td):first-child {width:1%;padding-left:8px;font-size:12px;text-align:left;white-space:nowrap;}
+.compact-data-table.responsive-data-table td::before {display:none;content:none;}

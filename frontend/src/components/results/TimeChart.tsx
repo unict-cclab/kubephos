@@ -1,3 +1,4 @@
+import {FormTabs} from '../FormTabs'
 import {createContext, useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent} from 'react'
 import {ResponsiveTable} from '../ResponsiveTable'
 import {displayValue, formatClock} from './display'
@@ -234,11 +235,11 @@ export function TimeChart({panels, ariaLabel, panelHeight = 168, compact = false
 }
 
 function ChartTable({panels, times, step, label}: {panels: ChartPanel[]; times: number[]; step: number; label: string}) {
-  const columns = panels.flatMap(panel => panel.series.map(series => ({panel, series})))
-  return <div className="chart-table-wrap"><ResponsiveTable aria-label={`${label}: data table`}>
-    <thead><tr><th>Time</th>{columns.map(({panel, series}) => <th key={`${panel.id}-${series.id}`}>{panel.title} · {series.label}</th>)}</tr></thead>
-    <tbody>{times.map(t => <tr key={t}><td>{formatClock((t - Math.min(0, times[0])) / 1000)}</td>{columns.map(({panel, series}) => {const value = valueAt(series, t, step * .75); return <td key={`${panel.id}-${series.id}`}>{value ? displayValue(value.v, panel.unit).text : '—'}</td>})}</tr>)}</tbody>
-  </ResponsiveTable></div>
+  const render = (panel: ChartPanel) => <ResponsiveTable className="compact-data-table" aria-label={`${label}: ${panel.title} data table`}>
+    <thead><tr><th scope="col">Time</th>{panel.series.map(series => <th scope="col" key={series.id}>{series.label}</th>)}</tr></thead>
+    <tbody>{times.map(t => <tr key={t}><td>{formatClock((t - Math.min(0, times[0])) / 1000)}</td>{panel.series.map(series => {const value = valueAt(series, t, step * .75); return <td key={series.id}>{value ? displayValue(value.v, panel.unit).text : '—'}</td>})}</tr>)}</tbody>
+  </ResponsiveTable>
+  return <div className="chart-table-wrap">{panels.length > 1 ? <FormTabs label="Chart data" items={panels.map(panel => ({id: panel.id, title: panel.title, content: render(panel)}))} /> : render(panels[0])}</div>
 }
 
 // Word-sized trend line: no axes, end dot. Decorative (the value sits next to it).
