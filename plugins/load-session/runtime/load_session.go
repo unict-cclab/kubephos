@@ -416,6 +416,15 @@ func (plugin Plugin) Precheck(ctx context.Context, step domain.PlanStep, log plu
 		return domain.HealthReport{}, err
 	}
 	runner := plugin.runner()
+	if step.Cleanup {
+		absent, err := loadNamespaceAbsent(ctx, runner, cluster.Spec.Kubeconfig, deployment.Spec.Namespace)
+		if err != nil {
+			return unhealthy(err.Error(), "namespace", "unknown"), nil
+		}
+		if absent {
+			return domain.HealthReport{Status: domain.HealthHealthy, Summary: "The application namespace is already absent", Checks: map[string]string{"namespace": "absent", "loadSession": "absent"}}, nil
+		}
+	}
 	if _, err := runner.Run(ctx, cluster.Spec.Kubeconfig, nil, "get", "--raw=/readyz"); err != nil {
 		return unhealthy("Kubernetes API readiness check failed: "+err.Error(), "api", "unhealthy"), nil
 	}
@@ -667,6 +676,15 @@ func (plugin Plugin) Verify(ctx context.Context, step domain.PlanStep, raw json.
 	}
 	runner := plugin.runner()
 	if step.Cleanup {
+		absent, err := loadNamespaceAbsent(ctx, runner, cluster.Spec.Kubeconfig, deployment.Spec.Namespace)
+		if err != nil {
+			return unhealthy(err.Error(), "namespace", "unknown"), nil
+		}
+		if absent {
+			return domain.HealthReport{Status: domain.HealthHealthy, Summary: "The application namespace is already absent", Checks: map[string]string{"namespace": "absent", "loadSession": "absent"}}, nil
+		}
+	}
+	if step.Cleanup {
 		state, exists, err := readWorkload(ctx, runner, cluster.Spec.Kubeconfig, deployment.Spec.Namespace, profile.Workload)
 		if err != nil {
 			return unhealthy(err.Error(), "loadSession", "unknown"), nil
@@ -738,6 +756,15 @@ func (plugin Plugin) Cleanup(ctx context.Context, step domain.PlanStep, raw json
 		return err
 	}
 	runner := plugin.runner()
+	if true {
+		absent, err := loadNamespaceAbsent(ctx, runner, cluster.Spec.Kubeconfig, deployment.Spec.Namespace)
+		if err != nil {
+			return err
+		}
+		if absent {
+			return nil
+		}
+	}
 	state, exists, err := readWorkload(ctx, runner, cluster.Spec.Kubeconfig, deployment.Spec.Namespace, profile.Workload)
 	if err != nil || !exists {
 		return err
@@ -2332,4 +2359,11 @@ func (localRunner) Run(ctx context.Context, kubeconfig string, stdin []byte, arg
 		return "", errors.New(message)
 	}
 	return string(output), nil
+}
+
+// An absent namespace has nothing left to reset. An existing namespace still
+// requires the original ownership checks, even when its annotation is missing.
+func loadNamespaceAbsent(ctx context.Context, runner commandRunner, kubeconfig, namespace string) (bool, error) {
+	value, err := runner.Run(ctx, kubeconfig, nil, "get", "namespace", namespace, "--ignore-not-found", "-o", "name")
+	return strings.TrimSpace(value) == "", err
 }

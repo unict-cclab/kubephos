@@ -6,7 +6,7 @@ import {ResponsiveTable} from '../ResponsiveTable'
 import {ProvenanceDisclosure} from './Provenance'
 import {provenanceFor, type ResolvedProvenance} from './runs'
 import {ShowEverything, useRowLimit} from './DataTable'
-import {controlMetricDescription, effectMagnitude, formatDifference, formatInterval, formatMetric, formatNumber, formatPValue, metricTitle, rowScale, scaledInterval, scaledValue, type RowScale} from './format'
+import {controlMetricDescription, effectMagnitude, formatDifference, formatInterval, formatStatisticsMetric, formatNumber, formatPValue, metricTitle, rowScale, scaledInterval, scaledValue, type RowScale} from './format'
 
 export type ProvenanceOf = (metric: string) => ResolvedProvenance
 
@@ -17,7 +17,7 @@ export function statisticsMetricTitle(metric: string, provenance?: ResolvedProve
 // 95% CI text with units (CSV-like contexts): never a zero-width interval for n < 2.
 export function intervalText(summary: Pick<ScientificSummary, 'count' | 'confidence95Low' | 'confidence95High' | 'nEffective'>, unit: string): string {
   if (!hasInterval(summary)) return 'n/a'
-  return `${formatMetric(summary.confidence95Low, unit)}–${formatMetric(summary.confidence95High, unit)}`
+  return `${formatStatisticsMetric(summary.confidence95Low, unit)}–${formatStatisticsMetric(summary.confidence95High, unit)}`
 }
 
 const hasInterval = (summary: Pick<ScientificSummary, 'count' | 'nEffective'>) => !(summary.count < 2 || (summary.nEffective !== undefined && summary.nEffective < 2))

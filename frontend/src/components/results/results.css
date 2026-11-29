@@ -556,3 +556,8 @@ th[aria-sort] { color: var(--foreground) !important; }
 .results-section-tabs {margin-block:1rem 1.25rem;}
 .results-tab-content {min-width:0;}
 @media print{.table-pagination,.results-section-tabs{display:none!important;}table tr[hidden]{display:table-row!important;}}
+
+/* The live input profile is a preview, sized like the other result cards. */
+.run-load-progress { width: min(100%, 640px); margin-inline: auto; }
+.run-load-progress .chart-wrap { overflow: hidden; }
+.run-load-progress .chart-wrap svg { min-width: 0; width: 100%; max-height: 380px; }

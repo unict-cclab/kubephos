@@ -26,10 +26,16 @@ export function formatMetric(value: number | undefined, unit: string): string {
   return value.toLocaleString('en-US', {maximumFractionDigits: 2})
 }
 
+// Statistics use milliseconds consistently, regardless of a duration's size or
+// the source dataset's time unit. Stored measurements retain their original units.
+export function formatStatisticsMetric(value: number | undefined, unit: string): string {
+  return unit === 'seconds' ? formatMetric(value === undefined ? undefined : value * 1000, 'milliseconds') : formatMetric(value, unit)
+}
+
 // Signed difference in the metric's unit.
 export function formatDifference(value: number | undefined, unit: string): string {
   if (value === undefined || !Number.isFinite(value)) return '—'
-  return `${value > 0 ? '+' : value < 0 ? '−' : ''}${formatMetric(Math.abs(value), unit)}`
+  return `${value > 0 ? '+' : value < 0 ? '−' : ''}${formatStatisticsMetric(Math.abs(value), unit)}`
 }
 
 export function formatInterval(low: number | undefined, high: number | undefined, unit: string): string {
@@ -38,7 +44,7 @@ export function formatInterval(low: number | undefined, high: number | undefined
 }
 
 function formatSignedPlain(value: number, unit: string): string {
-  return value < 0 ? `−${formatMetric(-value, unit)}` : formatMetric(value, unit)
+  return value < 0 ? `−${formatStatisticsMetric(-value, unit)}` : formatStatisticsMetric(value, unit)
 }
 
 export function formatPValue(value: number | undefined): string {
@@ -49,7 +55,7 @@ export function formatPValue(value: number | undefined): string {
 
 export function formatNumber(value: number | undefined, digits = 2): string {
   if (value === undefined || !Number.isFinite(value)) return 'n/a'
-  return value.toLocaleString('en-US', {minimumFractionDigits: digits, maximumFractionDigits: digits}).replace('-', '−')
+  return value.toLocaleString('en-US', {useGrouping: false, minimumFractionDigits: digits, maximumFractionDigits: digits}).replace('-', '−')
 }
 
 // Cohen's conventional labels for |g|.
@@ -206,8 +212,7 @@ export function rowScale(unit: string, reference: number | undefined): RowScale 
   const magnitude = reference === undefined || !Number.isFinite(reference) ? 0 : Math.abs(reference)
   let label = unitLabel(unit)
   let factor = 1
-  if (unit === 'milliseconds' && magnitude >= 10000) {label = 's'; factor = 1 / 1000}
-  else if (unit === 'seconds' && magnitude > 0 && magnitude < 1) {label = 'ms'; factor = 1000}
+  if (unit === 'seconds') {label = 'ms'; factor = 1000}
   else if (unit === 'cores' && magnitude < 1) {label = 'mCPU'; factor = 1000}
   else if (unit === 'bytes' || unit === 'bytes_per_second') {
     const steps: Array<[number, string]> = [[1024 ** 3, 'GiB'], [1024 ** 2, 'MiB'], [1024, 'KiB'], [1, 'B']]
@@ -223,8 +228,8 @@ export function rowScale(unit: string, reference: number | undefined): RowScale 
 
 export function scaledValue(value: number | undefined, scale: RowScale): string {
   if (value === undefined || !Number.isFinite(value)) return '—'
-  const text = Math.abs(value * scale.factor).toLocaleString('en-US', {minimumFractionDigits: scale.digits, maximumFractionDigits: scale.digits})
-  return value * scale.factor < 0 && Number(text.replace(/,/g, '')) !== 0 ? `−${text}` : text
+  const text = Math.abs(value * scale.factor).toLocaleString('en-US', {useGrouping: false, minimumFractionDigits: scale.digits, maximumFractionDigits: scale.digits})
+  return value * scale.factor < 0 && Number(text) !== 0 ? `−${text}` : text
 }
 
 export function scaledInterval(low: number | undefined, high: number | undefined, scale: RowScale): string {

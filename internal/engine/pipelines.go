@@ -24,6 +24,11 @@ func (w *Worker) runPipelineCoordinator(ctx context.Context) {
 			return
 		default:
 		}
+		if _, err := w.store.RecoverExperimentCleanup(ctx); err != nil {
+			slog.Error("recover experiment cleanup", "worker", owner, "error", err)
+			w.wait(ctx)
+			continue
+		}
 		run, found, err := w.store.ClaimPipelineRun(ctx, owner)
 		if err != nil {
 			slog.Error("claim pipeline run", "worker", owner, "error", err)

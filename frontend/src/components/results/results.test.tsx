@@ -10,7 +10,7 @@ import {ResultsView} from '../ResultsView'
 import {methodsParagraph} from './context'
 import {defaultFigureSettings, loadFigureSettings, saveFigureSettings, type FigureSettings} from './figureSettings'
 import {TimeSeriesFigure} from './Figures'
-import {formatDifference, formatPValue} from './format'
+import {formatDifference, formatInterval, formatPValue} from './format'
 import {fidelityThresholds, loadFidelity} from './loadFidelity'
 import {LocustSummaryPanel} from './LoadPanels'
 import {locustGroup} from './locust'
@@ -424,4 +424,18 @@ describe('executed pilots', () => {
     const experiment = {variants: [{trials: [trial('p1', 0, {pilot: true}), trial('r1', 1)]}, {trials: [trial('p2', 0, {pilot: true, status: 'queued', resultArtifactId: ''})]}]} as unknown as Experiment
     expect(executedPilotCount(experiment)).toBe(1)
   })
+})
+
+it('uses milliseconds for all statistics durations and keeps request rates unchanged', () => {
+ const item=dataset('duration-units',{series:[series('load.schedule_lag','seconds',[.5,1.5]),series('load.p95_response_time','milliseconds',[12000,24000]),series('load.successful_rps','requests_per_second',[20,40])]})
+ render(<RunStatisticsTable dataset={item} metrics={['load.schedule_lag','load.p95_response_time','load.successful_rps']} />)
+ const lag=screen.getByText('Schedule lag').closest('tr')!;const latency=screen.getByText('P95 latency — client (Locust)').closest('tr')!;const rate=screen.getByText('Throughput').closest('tr')!
+ expect(within(lag).getAllByRole('cell')[1]).toHaveTextContent(/^ms$/)
+ expect(lag).toHaveTextContent('1000');expect(lag).toHaveTextContent('500');expect(lag).toHaveTextContent('1500')
+ expect(within(latency).getAllByRole('cell')[1]).toHaveTextContent(/^ms$/);expect(latency).toHaveTextContent('18000')
+ expect(within(rate).getAllByRole('cell')[1]).toHaveTextContent(/^req\/s$/);expect(rate).toHaveTextContent('30.0')
+ expect(formatDifference(1.5,'seconds')).toBe('+1500.0 ms')
+ expect(formatInterval(-.5,1.5,'seconds')).toBe('−500.0 ms to 1500.0 ms')
+ expect(intervalText({count:3,confidence95Low:.5,confidence95High:1.5},'seconds')).toBe('500.0 ms–1500.0 ms')
+ expect(item.dataset.spec.series[0].unit).toBe('seconds');expect(item.dataset.spec.series[0].points[0].value).toBe(.5)
 })

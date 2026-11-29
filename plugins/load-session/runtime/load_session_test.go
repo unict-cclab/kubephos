@@ -217,11 +217,12 @@ func (geographicRunner) Run(_ context.Context, _ string, _ []byte, args ...strin
 }
 
 type fakeRunner struct {
-	namespaceMarker string
-	exists          bool
-	state           workloadState
-	workers         int
-	startClock      string
+	namespaceMarker  string
+	namespacePresent bool
+	exists           bool
+	state            workloadState
+	workers          int
+	startClock       string
 	// summaries are served per pod by the wrapper's /stats/summary; a missing pod fails.
 	summaries map[string]string
 	commands  []string
@@ -244,6 +245,12 @@ func (runner *fakeRunner) Run(_ context.Context, _ string, stdin []byte, args ..
 		return "yes\n", nil
 	}
 	if strings.HasPrefix(command, "get namespace ") {
+		if strings.HasSuffix(command, "-o name") {
+			if runner.namespacePresent || runner.namespaceMarker != "" {
+				return "namespace/kubephos-app-one", nil
+			}
+			return "", nil
+		}
 		return runner.namespaceMarker, nil
 	}
 	if strings.HasPrefix(command, "get deployment/kubephos-load-default-load ") {
@@ -390,5 +397,68 @@ func TestExternalEndpointDistributionUsesLabelsWithoutNodeLookup(t *testing.T) {
 	spec.GeographicSteps[0].Weights["missing"] = 1
 	if _, err := resolveLoadTargets(context.Background(), rejectingRunner{}, "config", "load", endpoint, spec); err == nil {
 		t.Fatal("unknown endpoint accepted")
+	}
+}
+
+func TestCleanupAfterNamespaceDeletionIsIdempotent(t *testing.T) {
+	for _, action := range []string{"start", "stop", "resume"} {
+		t.Run(action, func(t *testing.T) {
+			runner := &fakeRunner{}
+			plugin := Plugin{Runner: runner}
+			step := testStep(t, action, 1)
+			step.Cleanup = true
+			health, err := plugin.Precheck(context.Background(), step, discardLog)
+			if err != nil || health.Status != domain.HealthHealthy {
+				t.Fatalf("precheck: %#v %v", health, err)
+			}
+			if err := plugin.Cleanup(context.Background(), step, nil, discardLog); err != nil {
+				t.Fatal(err)
+			}
+			health, err = plugin.Verify(context.Background(), step, nil, discardLog)
+			if err != nil || health.Status != domain.HealthHealthy {
+				t.Fatalf("verify: %#v %v", health, err)
+			}
+			for _, cmd := range runner.commands {
+				if strings.HasPrefix(cmd, "delete ") || strings.HasPrefix(cmd, "scale ") || strings.HasPrefix(cmd, "apply ") {
+					t.Fatalf("mutation after namespace deletion: %s", cmd)
+				}
+			}
+		})
+	}
+}
+func TestCleanupDoesNotTreatForeignNamespaceAsAbsent(t *testing.T) {
+	for _, marker := range []string{"", "another-owner"} {
+		runner := &fakeRunner{namespaceMarker: marker, namespacePresent: true}
+		step := testStep(t, "start", 1)
+		step.Cleanup = true
+		health, err := (Plugin{Runner: runner}).Precheck(context.Background(), step, discardLog)
+		if err != nil || health.Status != domain.HealthUnhealthy {
+			t.Fatalf("foreign namespace accepted: %#v %v", health, err)
+		}
+	}
+}
+
+type unavailableNamespaceRunner struct{ *fakeRunner }
+
+func (runner unavailableNamespaceRunner) Run(ctx context.Context, config string, stdin []byte, args ...string) (string, error) {
+	if strings.HasPrefix(strings.Join(args, " "), "get namespace ") && strings.HasSuffix(strings.Join(args, " "), "-o name") {
+		return "", errors.New("connection refused")
+	}
+	return runner.fakeRunner.Run(ctx, config, stdin, args...)
+}
+func TestCleanupDoesNotMistakeNetworkFailureForNamespaceAbsence(t *testing.T) {
+	plugin := Plugin{Runner: unavailableNamespaceRunner{&fakeRunner{}}}
+	step := testStep(t, "start", 1)
+	step.Cleanup = true
+	health, err := plugin.Precheck(context.Background(), step, discardLog)
+	if err != nil || health.Status != domain.HealthUnhealthy {
+		t.Fatalf("unavailable API treated as absent namespace: %#v %v", health, err)
+	}
+	if err := plugin.Cleanup(context.Background(), step, nil, discardLog); err == nil {
+		t.Fatal("cleanup hid network error")
+	}
+	health, err = plugin.Verify(context.Background(), step, nil, discardLog)
+	if err != nil || health.Status != domain.HealthUnhealthy {
+		t.Fatalf("verification hid network error: %#v %v", health, err)
 	}
 }

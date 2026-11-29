@@ -167,12 +167,19 @@ describe('statistics table format', () => {
   it('writes the unit once per row with one precision for every number', () => {
     expect(rowScale('milliseconds', 186.5)).toEqual({unit: 'ms', factor: 1, digits: 0})
     expect(scaledInterval(156.7, 216.4, rowScale('milliseconds', 186.5))).toBe('157–216')
-    expect(rowScale('milliseconds', 24000).unit).toBe('s')
+    expect(rowScale('milliseconds', 24000).unit).toBe('ms')
+    expect(scaledValue(24, rowScale('seconds', 24))).toBe('24000')
+    expect(rowScale('seconds', 0)).toMatchObject({unit: 'ms', factor: 1000})
+    expect(rowScale('seconds', undefined)).toMatchObject({unit: 'ms', factor: 1000})
+    expect(rowScale('requests_per_second', 30)).toEqual({unit: 'req/s', factor: 1, digits: 1})
     expect(scaledValue(0.25, rowScale('cores', 0.25))).toBe('250')
     expect(rowScale('bytes', 300 * MiB)).toMatchObject({unit: 'MiB', digits: 0})
     expect(scaledValue(-1.234, rowScale('percent', 1.2))).toBe('−1.23')
     expect(scaledValue(undefined, rowScale('percent', 1))).toBe('—')
     expect(rowScale('count', 8).digits).toBe(0)
+    expect(scaledValue(7871, rowScale('milliseconds', 7871))).toBe('7871')
+    expect(scaledInterval(1208, 14535, rowScale('milliseconds', 7871))).toBe('1208–14535')
+    expect(scaledValue(-.0001, rowScale('percent', 10))).toBe('0.0')
   })
 
   it('drops the Strategy column for one strategy and shows the source as plain text', () => {

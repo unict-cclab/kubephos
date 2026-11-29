@@ -544,7 +544,7 @@ function ExperimentResultsView({artifacts, experiments, operations, workspaces, 
       const query = activeRun ? `?trialId=${encodeURIComponent(activeRun.trial.id)}` : ''
       await openClusterLens(`/experiments/${encodeURIComponent(focusedExperiment.id)}/cluster-lens${query}`)
     } catch (cause) {
-      setActionError(cause instanceof Error ? cause.message : 'Could not open ClusterLens.')
+      setActionError(cause instanceof Error ? cause.message : 'Could not open Cluster Lens.')
     } finally {
       setOpeningLens(false)
     }
@@ -607,7 +607,7 @@ function ExperimentResultsView({artifacts, experiments, operations, workspaces, 
         </div>
         <div className="results-detail-actions">
           {comparison?.actions}
-          {!comparison && focusedExperiment?.status === 'running' && <button type="button" className="button secondary" disabled={openingLens || !(activeRun ? activeRun.trial.pipelineRunId : focusedRuns.some(item => item.trial.pipelineRunId))} onClick={() => void openLens()}>{openingLens ? 'Opening…' : 'ClusterLens'}</button>}
+          {!comparison && focusedExperiment?.status === 'running' && <button type="button" className="button secondary" disabled={openingLens || !(activeRun ? activeRun.trial.pipelineRunId : focusedRuns.some(item => item.trial.pipelineRunId))} onClick={() => void openLens()}>{openingLens ? 'Opening…' : 'Cluster Lens'}</button>}
           {liveDashboard &&<button type="button" className="button secondary live-dashboard-button" disabled={openingDashboard} onClick={() => void openDashboard()}><ActionIcon name="pulse" />{openingDashboard ? 'Opening…' : 'Live dashboard'}</button>}
           {!comparison && focusedExperiment?.status === 'initialized' && canManage && !stopRequested && <button className="button primary" disabled={startingTraffic} onClick={startTraffic}>{startingTraffic ? 'Starting…' : 'Start'}</button>}
           {!comparison && focusedExperiment && canManage && canStop && <button className="button danger" disabled={stopping || stopRequested} onClick={stopExperiment}>{stopping || stopRequested ? `Stopping ${stopLabel}…` : `Stop ${stopLabel}`}</button>}

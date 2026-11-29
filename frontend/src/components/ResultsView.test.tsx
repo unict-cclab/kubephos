@@ -918,7 +918,7 @@ it('links to the configuration and opens ClusterLens for the selected execution'
   expect(screen.getByRole('link', {name: 'Configuration'})).toHaveAttribute('href', '#experiments/configuration/cfg_suite')
   fireEvent.click(screen.getByRole('button', {name: 'App · Execution 1'}))
   expect(screen.getByRole('link', {name: 'Configuration'})).toHaveAttribute('href', '#experiments/configuration/cfg_app')
-  fireEvent.click(screen.getByRole('button', {name: 'ClusterLens'}))
+  fireEvent.click(screen.getByRole('button', {name: 'Cluster Lens'}))
   await waitFor(() => expect(tab.location.href).toBe('http://192.0.2.10:32088?namespace=shop-previous'))
   expect(request).toHaveBeenCalledWith('/experiments/exp_lens/cluster-lens?trialId=previous', {method: 'GET'}, undefined)
   expect(tab.opener).toBeNull()
@@ -930,6 +930,6 @@ it.each(['queued', 'initializing', 'initialized', 'succeeded', 'failed', 'cancel
   vi.mocked(request).mockResolvedValue({items: []} as never)
   const experiment = {id: 'exp_lens_hidden', configurationId: 'cfg_app', kind: 'instance', name: 'App', status, variants: []} as unknown as Experiment
   render(<ResultsView artifacts={[]} experiments={[experiment]} operations={[]} workspaces={[]} session={{authenticated: true}} changed={async () => {}} openOperation={() => {}} focusedExperiment={experiment} />)
-  expect(screen.queryByRole('button', {name: 'ClusterLens'})).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', {name: 'Cluster Lens'})).not.toBeInTheDocument()
   expect(screen.getByRole('link', {name: 'Configuration'})).toHaveAttribute('href', '#experiments/configuration/cfg_app')
 })

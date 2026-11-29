@@ -52,7 +52,10 @@ statistics and comparisons.
 When cleanup fails after a run has produced its verified results, the run stays
 completed with its data and shows a cleanup warning. Because the environment may
 not be clean, later runs of the experiment are not started and the experiment
-is marked failed.
+is marked failed. Queued experiments targeting the same cluster wait until the
+failed cleanup is resolved. Temporary Kubernetes connectivity failures and worker
+interruptions trigger up to three cleanup-only retries, at least 30 seconds apart; measurement is never
+repeated automatically. Ownership and authorization errors require intervention.
 
 **Application → Istio** enables injection by default for HTTP applications, with
 per-service overrides. Native TCP applications retain their default opt-out.

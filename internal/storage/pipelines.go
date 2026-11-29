@@ -383,6 +383,16 @@ func (s *Store) ClaimPipelineRun(ctx context.Context, owner string) (domain.Pipe
 				  AND active.status = $2
 				  AND (candidate.isolation_mode = 'exclusive' OR active.isolation_mode = 'exclusive' OR candidate.application_namespace<>'' AND active.application_namespace=candidate.application_namespace)
 			  )
+              AND (candidate.status <> $1 OR NOT EXISTS (
+                SELECT 1 FROM pipeline_runs previous
+                JOIN pipeline_run_stages cleanup ON cleanup.run_id=previous.id
+                WHERE previous.cluster_resource_id=candidate.cluster_resource_id
+                  AND previous.id<>candidate.id AND previous.status IN ($4,$5,$6)
+                  AND cleanup.cleanup_status IN ('failed','canceled')
+                  AND EXISTS(SELECT 1 FROM experiment_trials t WHERE t.pipeline_run_id=previous.id)
+                  AND (candidate.isolation_mode='exclusive' OR previous.isolation_mode='exclusive'
+                       OR candidate.application_namespace<>'' AND candidate.application_namespace=previous.application_namespace)
+              ))
 			ORDER BY candidate.scheduled_for, candidate.created_at
 			FOR UPDATE OF candidate SKIP LOCKED
 			LIMIT 1
