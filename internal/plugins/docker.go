@@ -17,13 +17,13 @@ import (
 	"time"
 
 	"kubephos.dev/kubephos/internal/id"
+	"kubephos.dev/kubephos/internal/pluginio"
 )
 
 const (
 	commandOutputLimit = 1 << 20
-	// Metrics datasets are the largest plugin output, at about 55 bytes per sample:
-	// 64 MiB holds roughly 1.2 million samples, hours of 1 s data across dozens of series.
-	pluginOutputLimit = 64 << 20
+	// Shared with the plugin binaries, whose verify requests carry their output back.
+	pluginOutputLimit = pluginio.MaxOutputBytes
 )
 
 var errPluginOutputTooLarge = fmt.Errorf("plugin output exceeds %d MiB; for metrics, choose a coarser data resolution or a shorter run", pluginOutputLimit>>20)

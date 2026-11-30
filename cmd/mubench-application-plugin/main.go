@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 
 	"kubephos.dev/kubephos/internal/domain"
+	"kubephos.dev/kubephos/internal/pluginio"
 	mubench "kubephos.dev/kubephos/plugins/mubench/runtime"
 )
 
@@ -23,7 +23,7 @@ func run() error {
 	if len(os.Args) != 2 {
 		return errors.New("one protocol command is required")
 	}
-	input, err := io.ReadAll(io.LimitReader(os.Stdin, 2<<20))
+	input, err := pluginio.ReadRequest(os.Stdin, 2<<20)
 	if err != nil {
 		return err
 	}

@@ -5,12 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 
 	"kubephos.dev/kubephos/internal/domain"
+	"kubephos.dev/kubephos/internal/pluginio"
 	metricscollector "kubephos.dev/kubephos/plugins/metrics-collector/runtime"
 )
+
+// A verify request carries the collected dataset back, so it may be as large as
+// the plugin's own output, plus the step it belongs to.
+const requestLimit = pluginio.MaxOutputBytes + 16<<20
 
 func main() {
 	if err := run(); err != nil {
@@ -23,7 +27,7 @@ func run() error {
 	if len(os.Args) != 2 {
 		return errors.New("one protocol command is required")
 	}
-	payload, err := io.ReadAll(io.LimitReader(os.Stdin, 20<<20))
+	payload, err := pluginio.ReadRequest(os.Stdin, requestLimit)
 	if err != nil {
 		return err
 	}

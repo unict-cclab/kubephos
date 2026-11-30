@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/signal"
 	"syscall"
 
 	"kubephos.dev/kubephos/internal/domain"
+	"kubephos.dev/kubephos/internal/pluginio"
 	ocibuild "kubephos.dev/kubephos/plugins/oci-build/runtime"
 )
 
@@ -27,7 +27,7 @@ func run(ctx context.Context) error {
 	if len(os.Args) != 2 {
 		return errors.New("one protocol command is required")
 	}
-	payload, err := io.ReadAll(io.LimitReader(os.Stdin, 20<<20))
+	payload, err := pluginio.ReadRequest(os.Stdin, 20<<20)
 	if err != nil {
 		return err
 	}
