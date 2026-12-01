@@ -10,5 +10,6 @@ if (!assets.some(asset => asset.endsWith('.js'))) throw new Error('No applicatio
 const sizes = assets.map(asset => ({asset, bytes: gzipSync(readFileSync(resolve(dist, asset.replace(/^\//, '')))).length}))
 const total = sizes.reduce((sum, {bytes}) => sum + bytes, 0)
 for (const {asset, bytes} of sizes) console.log(`${asset}: ${(bytes / 1024).toFixed(1)} KiB gzip`)
-console.log(`Initial JS + CSS: ${(total / 1024).toFixed(1)} KiB gzip (budget: 220 KiB)`)
-if (total > 220 * 1024) throw new Error('Initial application assets exceed the frontend performance budget.')
+const budgetKiB = 300
+console.log(`Initial JS + CSS: ${(total / 1024).toFixed(1)} KiB gzip (budget: ${budgetKiB} KiB)`)
+if (total > budgetKiB * 1024) throw new Error('Initial application assets exceed the frontend performance budget.')

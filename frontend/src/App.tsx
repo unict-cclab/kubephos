@@ -1,7 +1,7 @@
 import type {ClusterAction} from './clusterActions'
 import {ActionIcon} from './components/ActionIcon'
 import {useDeleteConfirmation} from './components/ConfirmationDialog'
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
+import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState} from 'react'
 import {request} from './api'
 import {usePlatformData} from './hooks/usePlatformData'
 import {ApplicationDialog, AdministratorSetupDialog, ConnectionDialog, InfrastructureServiceDialog, KubernetesClusterDialog, MachineTemplateDialog} from './components/Forms'
@@ -17,6 +17,8 @@ import {currentSection, isNavigableView, navigationTargets, visibleNavigation} f
 import {AccountMenu} from './components/AccountMenu'
 import {SectionContext} from './components/ResourceListHeading'
 import {CommandPalette, isPaletteShortcut, paletteShortcut} from './components/CommandPalette'
+
+const Assistant = lazy(() => import('./assistant/Assistant'))
 
 type Modal = 'connection' | 'machineTemplate' | 'infrastructureService' | 'kubernetesCluster' | 'application' | null
 
@@ -214,6 +216,7 @@ function PlatformApp() {
   return <>
     {confirmationDialog}
     {paletteOpen && <CommandPalette items={navigationTargets(isAdmin)} close={() => setPaletteOpen(false)} select={navigate} />}
+    <Suspense fallback={null}><Assistant /></Suspense>
     <div className={`app-shell${railCollapsed ? ' is-nav-collapsed' : ''}`}>
       <aside className="app-sidebar" onKeyDown={event => {if (event.key === 'Escape' && mobileNavigationOpen) closeMobileNavigation()}}>
         <div className="app-sidebar-head">

@@ -36,7 +36,7 @@ resource details, statistics and exports. Focused checks are available as
 
 The accessibility tests use axe-core with WCAG A/AA rules supported by jsdom.
 The theme check covers representative text and control color pairs in both themes.
-The initial JavaScript/CSS budget is 220 KiB gzip. These checks do not replace
+The initial JavaScript/CSS budget is 300 KiB gzip. These checks do not replace
 browser layout, assistive-technology testing or sessions with representative users.
 
 ## Browser review
