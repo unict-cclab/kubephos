@@ -34,3 +34,27 @@ it('advances the seconds before the next placement snapshot and pauses without c
  act(()=>vi.advanceTimersByTime(3000))
  expect(screen.getByLabelText('Elapsed placement time (minutes:seconds)')).toHaveTextContent('00:02 / 00:30')
 })
+
+it('sends new pods from the scheduler to their node and removed pods back',()=>{
+ const step: PlacementHistory = {...history,snapshots:[history.snapshots[0],{timestamp:'2026-11-15T10:00:15Z',observed:true,pods:[history.snapshots[0].pods[0],{uid:'c',name:'api-c',service:'api',node:'node-b',cluster:'west'}]}]}
+ vi.spyOn(Element.prototype,'getBoundingClientRect').mockReturnValue({left:0,top:0,right:100,bottom:100,width:100,height:100,x:0,y:0,toJSON:()=>({})})
+ const {container}=render(<PlacementReplay datasets={[dataset('run-a',step)]}/>)
+ expect(container.querySelector('.placement-flight')).toBeNull()
+ fireEvent.change(screen.getByRole('slider',{name:'Placement time'}),{target:{value:'15'}})
+ expect(container.querySelectorAll('.placement-flight:not([data-leaving])')).toHaveLength(1)
+ expect(container.querySelectorAll('.placement-flight[data-leaving]')).toHaveLength(1)
+ expect(within(screen.getByRole('heading',{name:'node-b'}).closest('article')!).getByLabelText('1 replicas')).toBeInTheDocument()
+ vi.restoreAllMocks()
+})
+
+it('separates the global choice of cluster from the local choice of node',()=>{
+ const multi: PlacementHistory = {...history,nodes:[{name:'node-a',cluster:'west',zone:'west'},{name:'node-c',cluster:'east',zone:'east'}],snapshots:[{timestamp:'2026-11-15T10:00:00Z',observed:true,pods:[{uid:'a',name:'api-a',service:'api',node:'node-a',cluster:'west'},{uid:'b',name:'api-b',service:'api',node:'node-c',cluster:'east'},{uid:'c',name:'api-c',service:'api',node:'node-c',cluster:'east'}]}]}
+ render(<PlacementReplay datasets={[dataset('run-a',multi)]}/>)
+ expect(screen.getByText('Global scheduler')).toBeInTheDocument()
+ expect(screen.getAllByText('Local scheduler · chooses the node')).toHaveLength(2)
+ expect(within(screen.getByLabelText('Replicas in east')).getByLabelText('2 replicas in east')).toBeInTheDocument()
+ expect(within(screen.getByLabelText('Replicas in west')).getByLabelText('1 replicas in west')).toBeInTheDocument()
+ // The zone repeats the cluster name, so the node does not show it again.
+ expect(within(screen.getByRole('heading',{name:'node-c'}).closest('article')!).queryByText('east')).not.toBeInTheDocument()
+})
+it('keeps a single cluster on one level',()=>{render(<PlacementReplay datasets={[dataset()]}/>);expect(screen.queryByText('Global scheduler')).not.toBeInTheDocument();expect(screen.getByText('Scheduler')).toBeInTheDocument()})

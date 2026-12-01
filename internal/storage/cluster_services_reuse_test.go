@@ -78,7 +78,7 @@ func TestMaintenanceReusesOnlySuccessfulOriginalServices(t *testing.T) {
 func TestComponentChangeReusesEverythingButThePlatform(t *testing.T) {
 	ctx, store, _, makeRun := reuseFixture(t)
 	p, r := makeRun("components")
-	if err := store.CreateManagedClusterComponentChange(ctx, "cluster", "provision", json.RawMessage(`{"components":["prometheus"]}`), p, r); err != nil {
+	if err := store.CreateManagedClusterComponentChange(ctx, "cluster", "provision", json.RawMessage(`{"components":["prometheus"]}`), p, r, []string{"machines", "kubernetes", "storage", "observability"}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := store.GetPipelineRun(ctx, r.ID)

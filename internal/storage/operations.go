@@ -446,8 +446,8 @@ func (s *Store) CreateManagedClusterMaintenance(ctx context.Context, resourceID,
 }
 
 // Reuse the machines, Kubernetes and services of a ready cluster while its platform components change.
-func (s *Store) CreateManagedClusterComponentChange(ctx context.Context, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun) error {
-	return s.createManagedResourceRecreation(ctx, resourceID, expectedRunID, desiredSpec, pipeline, run, false, []string{"machines", "kubernetes", "storage", "observability"})
+func (s *Store) CreateManagedClusterComponentChange(ctx context.Context, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun, reusedStages []string) error {
+	return s.createManagedResourceRecreation(ctx, resourceID, expectedRunID, desiredSpec, pipeline, run, false, reusedStages)
 }
 
 func (s *Store) RetryManagedClusterMesh(ctx context.Context, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun) error {
