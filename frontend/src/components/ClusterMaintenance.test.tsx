@@ -99,11 +99,11 @@ it('keeps the new pool name field focused while its name is typed', () => {
  expect(field.value).toBe('gpu')
 })
 
-it('changes the components of a single cluster', async () => {
+it.each([['single cluster', {}], ['multi cluster environment', {mode: 'multi', networking: 'cilium'}]])('changes the components of a %s', async (_, mode) => {
   const catalog = {items: [{id: 'prometheus', title: 'Prometheus', description: '', core: true}, {id: 'headlamp', title: 'Headlamp', description: '', core: false}, {id: 'jaeger', title: 'Jaeger', description: '', core: false}], defaults: {flannel: ['prometheus', 'headlamp', 'jaeger'], cilium: ['prometheus', 'headlamp', 'jaeger']}}
   vi.mocked(request).mockReset()
   vi.mocked(request).mockImplementation(async path => (path === '/cluster-components' ? catalog : resource) as never)
-  render(<ClusterMaintenance resource={{...resource, spec: {...resource.spec, components: ['prometheus', 'headlamp']}}} runs={[]} session={session} />)
+  render(<ClusterMaintenance resource={{...resource, spec: {...resource.spec, ...mode, components: ['prometheus', 'headlamp']}}} runs={[]} session={session} />)
   fireEvent.click(screen.getByRole('button', {name: 'Components'}))
   const jaeger = await screen.findByRole('checkbox', {name: /Jaeger/})
   expect(jaeger).not.toBeChecked()

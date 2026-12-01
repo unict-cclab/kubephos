@@ -738,15 +738,52 @@ tr.is-unavailable > td:first-child { color: var(--muted-foreground); text-decora
 .placement-timeline { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-bottom: 24px; }
 .placement-timeline input[type="range"] { flex: 1 1 240px; min-width: 0; width: auto; }
 .placement-timeline output { font-variant-numeric: tabular-nums; min-width: 5ch; }
-.placement-zones { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 20px; }
-.placement-zone { min-width: 0; }
-.placement-zone h4 { margin: 0 0 12px; overflow-wrap: anywhere; }
-.placement-nodes { display: grid; gap: 12px; }
-.placement-node { padding: 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); min-width: 0; }
-.placement-node h5 { font-size: inherit; font-weight: 600; margin: 0 0 12px; overflow-wrap: anywhere; }
-.placement-replicas { display: flex; flex-wrap: wrap; gap: 8px; }
-.placement-service { display: inline-flex; align-items: center; gap: 12px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; overflow-wrap: anywhere; max-width: 100%; }
-.placement-service > span { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+/* Placement map. One cluster: its scheduler linked to its nodes. Several clusters: the global
+   scheduler (solid links) chooses the cluster, each local scheduler (dashed links) the node.
+   Panels stay unpositioned so the links, drawn beneath hubs and nodes, show through them. */
+.placement-map { position: relative; display: grid; gap: 40px; }
+.placement-map[data-multi] { padding: 24px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--muted); }
+.placement-clusters { display: grid; gap: 24px; }
+.placement-map[data-multi] .placement-clusters { grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); }
+.placement-cluster { display: grid; align-content: start; gap: 16px; min-width: 0; padding: 24px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--muted); }
+.placement-map[data-multi] .placement-cluster { padding: 20px; border: 1.5px dashed var(--field-border); background: transparent; }
+.placement-links { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.placement-links line { stroke: var(--field-border); stroke-width: 1.5; stroke-dasharray: 4 4; }
+.placement-links line[data-level="global"] { stroke: var(--muted-foreground); stroke-width: 2; stroke-dasharray: none; }
+.placement-legend { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 0; color: var(--muted-foreground); font-size: 13px; }
+.placement-legend span { display: inline-flex; align-items: center; gap: 8px; }
+.placement-legend span::before { width: 24px; border-top: 1.5px dashed var(--field-border); content: ""; }
+.placement-legend [data-level="global"]::before { border-top: 2px solid var(--muted-foreground); }
+.placement-hub, .placement-node { position: relative; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-sm); }
+.placement-hub { display: flex; justify-self: center; align-items: center; gap: 10px; padding: 10px 16px; }
+.placement-hub > span { display: grid; line-height: 1.3; }
+.placement-hub[data-level="global"] { border-color: var(--foreground); background: var(--foreground); color: var(--background); }
+.placement-totals { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-bottom: 24px; }
+.placement-totals > span { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--card); font-size: 13px; }
+.placement-totals i { width: 8px; height: 8px; border-radius: 50%; background: var(--service-color); }
+.placement-totals strong { font-variant-numeric: tabular-nums; }
+.placement-hub svg, .placement-node svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.placement-nodes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 32px 20px; margin-top: 32px; }
+.placement-totals + .placement-nodes { margin-top: 0; }
+.placement-node { min-width: 0; padding: 14px 16px; }
+.placement-node header { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; min-width: 0; }
+.placement-node h5 { flex: 1; min-width: 0; margin: 0; font-size: inherit; font-weight: 600; overflow-wrap: anywhere; }
+.placement-replicas { display: grid; gap: 6px; }
+.placement-service { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 10px; padding: 6px 10px; border: 1px solid var(--border); border-left: 3px solid var(--service-color); border-radius: 6px; }
+.placement-service > span:not(.placement-pods) { grid-column: 1; grid-row: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.placement-service > strong { font-variant-numeric: tabular-nums; }
+.placement-pods { display: flex; gap: 3px; }
+.placement-pods i { width: 8px; height: 8px; border-radius: 50%; background: var(--service-color); }
+.placement-flight { position: absolute; top: 0; left: 0; z-index: 1; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: var(--service-color); box-shadow: 0 0 0 2px var(--card); pointer-events: none; animation: placement-arrive 1.1s ease-in-out both; }
+.placement-flight[data-leaving] { animation-name: placement-leave; }
+/* Rings tell apart the services that share a hue. */
+[data-ring] .placement-pods i, .placement-totals [data-ring] i { background: transparent; box-shadow: inset 0 0 0 2px var(--service-color); }
+.placement-service[data-ring] { border-left-style: dashed; }
+.placement-flight[data-ring] { background: var(--card); box-shadow: inset 0 0 0 3px var(--service-color), 0 0 0 2px var(--card); }
+/* Down the decision path: scheduler, then (several clusters) the local scheduler, then the node. */
+@keyframes placement-arrive { 0% { transform: translate(var(--from-x), var(--from-y)) scale(.5); } 45% { transform: translate(var(--via-x), var(--via-y)); } 100% { transform: translate(var(--to-x), var(--to-y)); } }
+@keyframes placement-leave { 0% { transform: translate(var(--from-x), var(--from-y)); opacity: 1; } 55% { transform: translate(var(--via-x), var(--via-y)); opacity: 1; } 100% { transform: translate(var(--to-x), var(--to-y)) scale(.5); opacity: 0; } }
+@media (max-width: 640px) { .placement-map[data-multi], .placement-cluster { padding: 16px; } }
 /* Repetition schedule fields and run notes */
 .trial-schedule-fields { display: grid; gap: 12px; }
 .trial-schedule-field { display: grid; gap: 4px; min-width: 0; }

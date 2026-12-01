@@ -618,7 +618,7 @@ it('integrates event-weighted cycle means and eviction totals into the common st
   expect(screen.queryByRole('table', {name: 'Scheduling and descheduling statistics'})).not.toBeInTheDocument()
   expect(within(within(summary).getByText('Scheduling cycle duration').closest('tr')!).getByText('130')).toBeInTheDocument()
   const schedulingLatency = within(summary).getByText('Scheduling latency').closest('tr')!
-  expect(schedulingLatency).toHaveTextContent('3,000')
+  expect(schedulingLatency).toHaveTextContent('3000')
   expect(schedulingLatency).not.toHaveTextContent('Experiment')
   expect(schedulingLatency.querySelector('td')).toHaveAttribute('title', expect.stringContaining('Time from pod creation to node assignment'))
   expect(within(schedulingLatency).getByTitle('Mean per pod')).toBeInTheDocument()
