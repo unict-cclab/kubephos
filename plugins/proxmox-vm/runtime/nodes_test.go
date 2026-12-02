@@ -21,11 +21,11 @@ func TestReadProxmoxNodesIncludesOfflineNodesWithoutInspectingGuests(t *testing.
 		if r.Header.Get("Authorization") != "PVEAPIToken=user@pve!nodes=secret" {
 			t.Error("missing authentication")
 		}
-		fmt.Fprint(w, `{"data":[{"node":"pve-2","status":"offline"},{"node":"pve","status":"online"}]}`)
+		fmt.Fprint(w, `{"data":[{"node":"pve-2","status":"offline"},{"node":"pve","status":"online","maxcpu":16,"maxmem":68719476736,"mem":25769803776}]}`)
 	}))
 	defer server.Close()
 	nodes, err := ReadProxmoxNodes(context.Background(), server.URL, false, "user@pve!nodes", "secret")
-	if err != nil || len(nodes) != 2 || nodes[0].Name != "pve" || !nodes[0].Online || nodes[1].Online || calls != 1 {
+	if err != nil || len(nodes) != 2 || nodes[0].Name != "pve" || !nodes[0].Online || nodes[0].Cores != 16 || nodes[0].MemoryMiB != 65536 || nodes[0].FreeMemoryMiB != 40960 || nodes[1].Online || calls != 1 {
 		t.Fatalf("unexpected nodes: %#v %v", nodes, err)
 	}
 }

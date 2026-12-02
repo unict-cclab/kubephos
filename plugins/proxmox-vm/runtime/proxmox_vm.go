@@ -97,6 +97,9 @@ type vmResource struct {
 type nodeResource struct {
 	Node   string `json:"node"`
 	Status string `json:"status"`
+	MaxCPU int    `json:"maxcpu"`
+	MaxMem int64  `json:"maxmem"`
+	Mem    int64  `json:"mem"`
 }
 
 type vmConfig struct {

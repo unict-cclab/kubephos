@@ -3,6 +3,8 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"mime/multipart"
@@ -14,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"kubephos.dev/kubephos/internal/artifacts"
 	"kubephos.dev/kubephos/internal/domain"
@@ -201,7 +204,7 @@ func TestStateTransferAcrossVaultsAndIsolatedInstances(t *testing.T) {
 		t.Fatal(e)
 	}
 	incompatibleResult := importCall(t, destination.inspectState, incompatible, password)
-	if incompatibleResult.Code != 422 || !strings.Contains(incompatibleResult.Body.String(), "schema") {
+	if incompatibleResult.Code != 422 || !strings.Contains(incompatibleResult.Body.String(), "newer or different KubePhos release") {
 		t.Fatal("incompatible schema accepted")
 	}
 	wrong := importCall(t, destination.importState, archive, "incorrect-password")
@@ -404,5 +407,55 @@ func TestStateImportFailureDoesNotExposeDatabaseDetails(t *testing.T) {
 	var value map[string]any
 	if json.Unmarshal(w.Body.Bytes(), &value) != nil || strings.Contains(w.Body.String(), "EOF") {
 		t.Fatal("internal transfer details exposed")
+	}
+}
+
+// An archive from an older release runs this release's later changesets, data changes
+// included, before it is imported.
+func TestStateImportBringsAnOlderArchiveUpToDate(t *testing.T) {
+	source, pool := transferServer(t, "http://127.0.0.1:1")
+	destination, target := transferServer(t, "http://127.0.0.1:1")
+	ctx := context.Background()
+	if _, err := target.Exec(ctx, `INSERT INTO users(id,username,role,external_id) VALUES ('destination-admin','destination','admin','keycloak-destination')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO strategy_catalog(id,workspace_id,name,kind,source_image,plugin_id) VALUES ('strategy','ws_default','scaler','autoscaler','registry.example/scaler:1','io.kubephos.autoscaler.kubernetes.cpa')`); err != nil {
+		t.Fatal(err)
+	}
+	password := "portable-archive-password"
+	export := transferCall(t, source.exportState, "/api/v1/administration/state/export", strings.NewReader(`{"password":"`+password+`"}`), "application/json")
+	if export.Code != 200 {
+		t.Fatalf("export: %d %s", export.Code, export.Body.String())
+	}
+	state, err := transfer.Decrypt(export.Body.Bytes(), password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Make it the archive of the release before 058, which added strategy plugins.
+	rows, err := pool.Query(ctx, `SELECT id || ':' || coalesce(md5sum,'') FROM databasechangelog WHERE orderexecuted < (SELECT orderexecuted FROM databasechangelog WHERE id LIKE '058-%') ORDER BY orderexecuted`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	older, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte(strings.Join(older, ",")))
+	state.Schema = hex.EncodeToString(sum[:])
+	delete(state.Tables["strategy_catalog"][0], "plugin_id")
+	archive, err := transfer.Encrypt(state, password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if imported := importCall(t, destination.importState, archive, password); imported.Code != 200 {
+		t.Fatalf("import: %d %s", imported.Code, imported.Body.String())
+	}
+	var plugin string
+	if err = target.QueryRow(ctx, `SELECT plugin_id FROM strategy_catalog WHERE id='strategy'`).Scan(&plugin); err != nil || plugin != "io.kubephos.autoscaler.kubernetes.cpa" {
+		t.Fatalf("058 did not upgrade the archived strategy: %q %v", plugin, err)
+	}
+	var scratch bool
+	if err = target.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname='kubephos_archive_upgrade')`).Scan(&scratch); err != nil || scratch {
+		t.Fatal("the upgrade left its scratch schema behind", err)
 	}
 }

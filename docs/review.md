@@ -1,3 +1,68 @@
+# Angelo AI server review — 2 December 2026
+
+- Angelo answers through one kind of model server, with an OpenAI-compatible
+  API (Ollama and LM Studio were removed; migration 062). Administration →
+  Angelo offers two paths: create an AI server on Proxmox (suggested) or
+  connect a model server already running.
+- The AI server is a fourth dedicated-machine service next to VM, Harbor and
+  NFS, through the same validation and workflow: the machine from a template,
+  then the `ai-server` plugin over SSH. Only the Angelo settings create it,
+  because they also check the model; the generic endpoint refuses it.
+- Model catalog (`internal/modelai/catalog.go`): the official Qwen 3 GGUF files
+  (Apache 2.0, Q4_K_M), pinned to a repository revision with their SHA-256 and
+  size. Each model has a minimum and a comfortable CPU, memory and disk; the
+  suggestion is the most capable model that runs comfortably, and the others
+  say why they are slow or do not fit. Sizes too large for the chosen Proxmox
+  server's free memory are disabled; Proxmox nodes now report their cores and
+  memory.
+- Security of the server:
+  - the model server (LocalAI v5.1.1) and the model are checked against their SHA-256 before use,
+    downloads are HTTPS only, and nothing is installed from the gallery;
+  - the server runs as its own user without a shell, confined by systemd (no new
+    privileges or capabilities, read-only system, writable data only); its
+    models, backend and configuration belong to root;
+  - every endpoint needs a 256-bit key generated on the machine; it reaches
+    KubePhos only over SSH, is stored as an encrypted artifact and never
+    appears on a command line;
+  - TLS 1.3 with a certificate generated on the machine, whose fingerprint
+    KubePhos pins: any other certificate is refused;
+  - nftables lets only KubePhos (the address it connects from) reach port 8443;
+  - web interface, gallery and model endpoints, backend installs, runtime
+    settings and metrics are disabled; key comparison is constant-time and
+    errors are opaque;
+  - the final check verifies the pinned certificate, the key, a real answer
+    and that a request without the key is refused.
+- Remaining risks: the llama.cpp backend comes from LocalAI's official registry
+  under a mutable tag, as its digest is not published; it is installed once at
+  setup, then backend installs are disabled. The firewall trusts the address
+  KubePhos connects from, so behind NAT anything sharing that address can
+  reach the port (the key and pinned TLS still apply). Not tried on a real
+  Proxmox: the LocalAI flags and the read-only models directory are taken
+  from its documentation and verified by the setup's own health check.
+- Names: the server software is the LocalAI project. Its code is MIT
+  licensed, but its name, logo and mascot are reserved (README and
+  BRAND-USAGE.md at v5.1.1): no logo without written permission, no use in a
+  product's or package's name, nothing suggesting endorsement. So the
+  interface, messages and plugin speak of a "model server" and an "AI
+  server"; the package is `internal/modelai`, the plugin
+  `io.kubephos.assistant.model-server`, and everything installed on the
+  machine is named after KubePhos (`kubephos-ai` user and service,
+  `/etc/kubephos-ai`, `/var/lib/kubephos-ai`, `kubephos-model-server`). The
+  project is credited once in the code, by name and licence, as the source of
+  the software; the official download URL and its `LOCALAI_*` settings are
+  its interface and stay. KubePhos downloads the release onto the server and
+  does not ship it. The older catalog application and its materializer are
+  labelled "AI inference benchmark" and "AI model application materializer";
+  their identifiers stay, as saved configurations refer to them.
+- Phone menu: the account settings button sits at the right edge again (a
+  legacy 160 px cap on the user name kept it mid-row).
+- Validation: gofmt, build and vet; Go tests for the catalog, the pinned
+  client, the plugin (lifecycle, every script parsed by bash, the locked-down
+  install script), the Proxmox nodes and the API (connection, chat, server
+  creation and its checks); typecheck, all frontend tests (973), the asset
+  budget (221.1 of 300 KiB) and the theme contrast check. The pages were seen
+  in the browser with a mocked API.
+
 # Mobile review — 27 November 2026
 
 - Short pages (VMs, Deployments, Comparisons, Requests, Import and export…)

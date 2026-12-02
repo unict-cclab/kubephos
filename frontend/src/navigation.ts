@@ -25,6 +25,7 @@ const destinations: NavigationItem[] = [
   {view: 'users', label: 'Users', description: 'Accounts and cluster access', adminOnly: true},
   {view: 'requests', label: 'Requests', description: 'Messages from users to the administrators', memberLabel: 'Ask an admin', memberDescription: 'Send a message to the administrators'},
   {view: 'notifications', label: 'Notifications', description: 'Telegram bot settings', adminOnly: true},
+  {view: 'assistant', label: 'Angelo', description: 'Connect the assistant to a local AI service', adminOnly: true},
   {view: 'administration', label: 'Import and export', description: 'Export and import platform state', adminOnly: true},
 ]
 
@@ -47,7 +48,7 @@ export function visibleNavigation(admin: boolean): SidebarSection[] {
     {id:'deployments',label:'',items:[item('deployments')]},
     {id:'catalog',label:'',items:[item('catalog')]},
     {id:'experiments',label:'Experiments',items:[item('experiments'),item('results'),item('comparisons')]},
-    admin?{id:'administration',label:'Administration',items:[item('users'),item('requests'),item('notifications'),item('administration')]}:{id:'requests',label:'',items:[item('requests')]}
+    admin?{id:'administration',label:'Administration',items:[item('users'),item('requests'),item('notifications'),item('assistant'),item('administration')]}:{id:'requests',label:'',items:[item('requests')]}
   ]
 }
 
