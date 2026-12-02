@@ -431,3 +431,17 @@ databaseChangeLog:
             path: changes/060-result-layouts.sql
             relativeToChangelogFile: true
             splitStatements: false
+  - changeSet:
+      id: 061-assistant-connection
+      author: kubephos
+      changes:
+        - sqlFile:
+            path: changes/061-assistant-connection.sql
+            relativeToChangelogFile: true
+  - changeSet:
+      id: 062-assistant-server
+      author: kubephos
+      changes:
+        - sqlFile:
+            path: changes/062-assistant-server.sql
+            relativeToChangelogFile: true

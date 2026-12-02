@@ -26,6 +26,7 @@ import {ResourceAction} from './ResourceAction'
 import {UsersView} from './UsersView'
 import {RequestsView} from './RequestsView'
 const TelegramAdministration = lazy(() => import('./TelegramSettings').then(module => ({default: module.TelegramAdministration})))
+const AssistantSettings = lazy(() => import('../assistant/AssistantSettings').then(module => ({default: module.AssistantSettings})))
 import {AdministrationView} from './AdministrationView'
 
 interface ViewProps {
@@ -98,6 +99,7 @@ export function Views(props: ViewProps) {
       <ExperimentConfigurationsView items={props.experimentConfigurations} experiments={props.experiments} artifacts={props.artifacts} operations={props.operations} clusters={props.kubernetesClusters} workspaces={props.workspaces} applications={props.applications} plugins={props.plugins} strategies={props.strategies} session={props.session} isAdmin={props.isAdmin} changed={props.changed} openOperation={props.openOperation} openExperiment={id => {window.location.hash = `results/instance/${encodeURIComponent(id)}`} } />
     </section>}
     {props.view === 'notifications' && props.isAdmin && <section className="view active"><Suspense fallback={<p role="status">Loading notifications…</p>}><TelegramAdministration session={props.session}/></Suspense></section>}
+    {props.view === 'assistant' && props.isAdmin && <section className="view active"><Suspense fallback={<p role="status">Loading assistant settings…</p>}><AssistantSettings session={props.session} connections={props.connections} templates={props.machineTemplates}/></Suspense></section>}
     {props.view === 'administration' && props.isAdmin && <section className="view active"><AdministrationView session={props.session} changed={props.changed} /></section>}
     {props.view === 'requests' && <section className="view active"><RequestsView requests={props.adminRequests} isAdmin={props.isAdmin} session={props.session} changed={props.changed} /></section>}
     {props.view === 'users' && <section className="view active">

@@ -216,7 +216,7 @@ function PlatformApp() {
   return <>
     {confirmationDialog}
     {paletteOpen && <CommandPalette items={navigationTargets(isAdmin)} close={() => setPaletteOpen(false)} select={navigate} />}
-    <Suspense fallback={null}><Assistant /></Suspense>
+    <Suspense fallback={null}><Assistant csrfToken={session.csrfToken} connect={isAdmin ? () => navigate('assistant') : undefined} /></Suspense>
     <div className={`app-shell${railCollapsed ? ' is-nav-collapsed' : ''}`}>
       <aside className="app-sidebar" onKeyDown={event => {if (event.key === 'Escape' && mobileNavigationOpen) closeMobileNavigation()}}>
         <div className="app-sidebar-head">

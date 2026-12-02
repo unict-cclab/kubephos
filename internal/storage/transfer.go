@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"kubephos.dev/kubephos/internal/transfer"
+	"kubephos.dev/kubephos/migrations"
 )
 
 // The order follows foreign keys. The run/cluster cycle is restored after
@@ -23,13 +24,84 @@ var transferRoots = []string{"workspaces", "credentials", "provider_connections"
 var transferReference = regexp.MustCompile(`"((?:op|art|pipe|run)_[a-f0-9]{24})"`)
 var ErrTransferBusy = errors.New("finish queued or running experiments and infrastructure operations before transferring state")
 var ErrTransferTarget = errors.New("import requires a fresh installation without infrastructure, credentials, configurations or experiments")
-var ErrTransferSchema = errors.New("the archive database schema does not match this instance; use matching KubePhos releases")
+var ErrTransferSchema = errors.New("the archive comes from a newer or different KubePhos release; update this instance to that release or a later one before importing")
+var ErrTransferUpgrade = errors.New("the archive comes from an older KubePhos release and could not be brought up to date with this one")
 
-func transferSchema(ctx context.Context, tx pgx.Tx) (string, error) {
-	var raw string
-	err := tx.QueryRow(ctx, `SELECT string_agg(id || ':' || coalesce(md5sum,''),',' ORDER BY orderexecuted) FROM databasechangelog`).Scan(&raw)
-	sum := sha256.Sum256([]byte(raw))
-	return hex.EncodeToString(sum[:]), err
+// transferMigrations lists the changesets this database ran, in order, as id:checksum.
+func transferMigrations(ctx context.Context, tx pgx.Tx) ([]string, error) {
+	rows, err := tx.Query(ctx, `SELECT id || ':' || coalesce(md5sum,'') FROM databasechangelog ORDER BY orderexecuted`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// schemaHash identifies a list of changesets; an archive records the one it was exported with.
+func schemaHash(changesets []string) string {
+	sum := sha256.Sum256([]byte(strings.Join(changesets, ",")))
+	return hex.EncodeToString(sum[:])
+}
+
+// archiveChangesets returns how many of this database's changesets the archive was exported
+// with: all of them for the same release, fewer for an older one.
+func archiveChangesets(applied []string, schema string) (int, error) {
+	for count := len(applied); count >= 0; count-- {
+		if schemaHash(applied[:count]) == schema {
+			return count, nil
+		}
+	}
+	return 0, ErrTransferSchema
+}
+
+// upgradeState brings an archive from an older release up to this one, in a transaction
+// that is never committed: it rebuilds the archive's schema in a scratch schema, loads the
+// archive, runs the changesets the older release lacked, and reads the rows back. Data
+// changes in those changesets apply to the archive exactly as they did to this database.
+func (s *Store) upgradeState(ctx context.Context, state *transfer.State) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	applied, err := transferMigrations(ctx, tx)
+	if err != nil {
+		return err
+	}
+	count, err := archiveChangesets(applied, state.Schema)
+	if err != nil || count == len(applied) {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `CREATE SCHEMA kubephos_archive_upgrade; SET LOCAL search_path TO kubephos_archive_upgrade`); err != nil {
+		return err
+	}
+	run := func(changesets []string) error {
+		for _, changeset := range changesets {
+			statements, err := migrations.SQL(changeset[:strings.LastIndex(changeset, ":")])
+			if err != nil {
+				return ErrTransferUpgrade
+			}
+			if _, err = tx.Exec(ctx, statements); err != nil {
+				return ErrTransferUpgrade
+			}
+		}
+		return nil
+	}
+	if err = run(applied[:count]); err != nil {
+		return err
+	}
+	if err = insertStateRows(ctx, tx, state); err != nil {
+		return ErrTransferUpgrade
+	}
+	if err = run(applied[count:]); err != nil {
+		return err
+	}
+	for _, table := range transferTables {
+		if state.Tables[table], err = transferRows(ctx, tx, table, ""); err != nil {
+			return ErrTransferUpgrade
+		}
+	}
+	state.Schema = schemaHash(applied)
+	return nil
 }
 func transferIdle(ctx context.Context, tx pgx.Tx) error {
 	var active bool
@@ -78,10 +150,11 @@ func (s *Store) ExportState(ctx context.Context) (*transfer.State, error) {
 		return nil, err
 	}
 	state := &transfer.State{Format: 1, CreatedAt: time.Now().UTC(), Tables: map[string][]transfer.Row{}, Credentials: map[string][]byte{}, Objects: map[string][]byte{}}
-	state.Schema, err = transferSchema(ctx, tx)
+	changesets, err := transferMigrations(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
+	state.Schema = schemaHash(changesets)
 	for _, table := range transferTables {
 		state.Tables[table] = []transfer.Row{}
 	}
@@ -280,8 +353,14 @@ func validateState(state *transfer.State) error {
 	}
 	return nil
 }
+
+// CheckStateImport validates an archive and brings it up to this release when an older
+// one exported it, so the import that follows receives current rows.
 func (s *Store) CheckStateImport(ctx context.Context, state *transfer.State, replace bool) error {
 	if err := validateState(state); err != nil {
+		return err
+	}
+	if err := s.upgradeState(ctx, state); err != nil {
 		return err
 	}
 	tx, err := s.pool.Begin(ctx)
@@ -289,14 +368,20 @@ func (s *Store) CheckStateImport(ctx context.Context, state *transfer.State, rep
 		return err
 	}
 	defer tx.Rollback(ctx)
-	schema, err := transferSchema(ctx, tx)
+	return transferTarget(ctx, tx, replace)
+}
+
+// transferCurrent rejects an archive whose schema differs from this database's, for
+// instance because the instance was upgraded after the archive was checked.
+func transferCurrent(ctx context.Context, tx pgx.Tx, state *transfer.State) error {
+	applied, err := transferMigrations(ctx, tx)
 	if err != nil {
 		return err
 	}
-	if schema != state.Schema {
+	if schemaHash(applied) != state.Schema {
 		return ErrTransferSchema
 	}
-	return transferTarget(ctx, tx, replace)
+	return nil
 }
 
 // InstanceContents counts what an import would replace on this instance.
@@ -334,6 +419,9 @@ func (s *Store) ImportState(ctx context.Context, state *transfer.State, ownerID 
 	if err = validateState(state); err != nil {
 		return err
 	}
+	if err = s.upgradeState(ctx, state); err != nil {
+		return err
+	}
 	// Register crash-safe cleanup before taking a transaction connection, so
 	// imports also work with a pool limited to a single connection.
 	if _, err = s.pool.Exec(ctx, `INSERT INTO artifact_deletions(storage_key,retry_after) SELECT key,now()+interval '1 hour' FROM unnest($1::text[]) key`, cleanupKeys); err != nil {
@@ -363,12 +451,8 @@ func (s *Store) ImportState(ctx context.Context, state *transfer.State, ownerID 
 	if _, err = tx.Exec(ctx, `LOCK TABLE `+strings.Join(quoted, ",")+` IN EXCLUSIVE MODE`); err != nil {
 		return fmt.Errorf("could not lock instance for import: %w", err)
 	}
-	schema, err := transferSchema(ctx, tx)
-	if err != nil {
+	if err = transferCurrent(ctx, tx, state); err != nil {
 		return err
-	}
-	if schema != state.Schema {
-		return ErrTransferSchema
 	}
 	if err = transferTarget(ctx, tx, replace); err != nil {
 		return err
@@ -379,25 +463,6 @@ func (s *Store) ImportState(ctx context.Context, state *transfer.State, ownerID 
 	if replace {
 		if err = transferReplace(ctx, tx); err != nil {
 			return err
-		}
-	}
-	for _, table := range []string{"catalog_application_previews", "catalog_models", "catalog_applications", "workspaces"} {
-		if _, err = tx.Exec(ctx, `DELETE FROM `+pgx.Identifier{table}.Sanitize()); err != nil {
-			return err
-		}
-	}
-	// Clear the run/cluster cycle; restore it after managed resources exist.
-	type patch struct {
-		table, id, key string
-		value          json.RawMessage
-	}
-	patches := []patch{}
-	for _, row := range state.Tables["pipeline_runs"] {
-		for _, key := range []string{"cluster_resource_id"} {
-			if string(row[key]) != "null" && len(row[key]) > 0 {
-				patches = append(patches, patch{"pipeline_runs", transfer.String(row, "id"), key, row[key]})
-				transfer.Set(row, key, nil)
-			}
 		}
 	}
 	names := map[string]bool{}
@@ -443,32 +508,8 @@ func (s *Store) ImportState(ctx context.Context, state *transfer.State, ownerID 
 			}
 		}
 	}
-	for _, table := range transferTables {
-		for _, row := range state.Tables[table] {
-			if table == "provider_connections" || table == "managed_resources" {
-				transfer.Set(row, "connectivity", nil)
-				transfer.Set(row, "connectivity_failures", 0)
-				transfer.Set(row, "connectivity_next_check_at", time.Now().UTC())
-				transfer.Set(row, "connectivity_lease_id", nil)
-			}
-			raw, e := json.Marshal(row)
-			if e != nil {
-				return e
-			}
-			query := `INSERT INTO ` + pgx.Identifier{table}.Sanitize() + ` SELECT (jsonb_populate_record(NULL::` + pgx.Identifier{table}.Sanitize() + `,$1::jsonb)).*`
-			if table == "audit_events" {
-				query = `INSERT INTO audit_events(actor,action,target_type,target_id,outcome,details,created_at) SELECT actor,action,target_type,target_id,outcome,details,created_at FROM jsonb_populate_record(NULL::audit_events,$1::jsonb)`
-			}
-			_, err = tx.Exec(ctx, query, raw)
-			if err != nil {
-				return fmt.Errorf("invalid or conflicting %s data in archive: %w", table, err)
-			}
-		}
-	}
-	for _, p := range patches {
-		if _, err = tx.Exec(ctx, `UPDATE `+pgx.Identifier{p.table}.Sanitize()+` SET `+pgx.Identifier{p.key}.Sanitize()+`=$2 WHERE id=$1`, p.id, transfer.String(transfer.Row{"value": p.value}, "value")); err != nil {
-			return err
-		}
+	if err = insertStateRows(ctx, tx, state); err != nil {
+		return err
 	}
 	if _, err = tx.Exec(ctx, `SELECT setval(pg_get_serial_sequence('plugin_packages','sequence'),greatest(coalesce((SELECT max(sequence) FROM plugin_packages),0)+1,1),false)`); err != nil {
 		return err
@@ -477,4 +518,53 @@ func (s *Store) ImportState(ctx context.Context, state *transfer.State, ownerID 
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// insertStateRows writes an archive's rows in foreign key order, in place of the built-in
+// catalog and workspace rows. The run/cluster cycle is cleared first and restored once the
+// managed resources exist.
+func insertStateRows(ctx context.Context, tx pgx.Tx, state *transfer.State) error {
+	for _, table := range []string{"catalog_application_previews", "catalog_models", "catalog_applications", "workspaces"} {
+		if _, err := tx.Exec(ctx, `DELETE FROM `+pgx.Identifier{table}.Sanitize()); err != nil {
+			return err
+		}
+	}
+	type patch struct {
+		id    string
+		value json.RawMessage
+	}
+	patches := []patch{}
+	for _, row := range state.Tables["pipeline_runs"] {
+		if value := row["cluster_resource_id"]; len(value) > 0 && string(value) != "null" {
+			patches = append(patches, patch{transfer.String(row, "id"), value})
+			transfer.Set(row, "cluster_resource_id", nil)
+		}
+	}
+	for _, table := range transferTables {
+		for _, row := range state.Tables[table] {
+			if table == "provider_connections" || table == "managed_resources" {
+				transfer.Set(row, "connectivity", nil)
+				transfer.Set(row, "connectivity_failures", 0)
+				transfer.Set(row, "connectivity_next_check_at", time.Now().UTC())
+				transfer.Set(row, "connectivity_lease_id", nil)
+			}
+			raw, err := json.Marshal(row)
+			if err != nil {
+				return err
+			}
+			query := `INSERT INTO ` + pgx.Identifier{table}.Sanitize() + ` SELECT (jsonb_populate_record(NULL::` + pgx.Identifier{table}.Sanitize() + `,$1::jsonb)).*`
+			if table == "audit_events" {
+				query = `INSERT INTO audit_events(actor,action,target_type,target_id,outcome,details,created_at) SELECT actor,action,target_type,target_id,outcome,details,created_at FROM jsonb_populate_record(NULL::audit_events,$1::jsonb)`
+			}
+			if _, err = tx.Exec(ctx, query, raw); err != nil {
+				return fmt.Errorf("invalid or conflicting %s data in archive: %w", table, err)
+			}
+		}
+	}
+	for _, p := range patches {
+		if _, err := tx.Exec(ctx, `UPDATE pipeline_runs SET cluster_resource_id=$2 WHERE id=$1`, p.id, transfer.String(transfer.Row{"value": p.value}, "value")); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -1,15 +1,17 @@
 import {useEffect, useState} from 'react'
 import type {View} from './types'
+import {isNavigableView} from './navigation'
 
 export interface DetailRoute {
   kind: string
   id: string
 }
 
+// The views are the navigation's destinations, so a new page is reachable by address too.
 export function hashView(hash: string): View {
-  if (hash.replace(/^#/, '').split('/')[0] === 'suites') return 'results'
-  const view = hash.replace(/^#/, '').split('/')[0] as View
-  return ['deployments', 'overview', 'results', 'catalog', 'infrastructure', 'kubernetes', 'experiments', 'users', 'administration', 'comparisons', 'requests', 'notifications'].includes(view) ? view : 'overview'
+  const view = hash.replace(/^#/, '').split('/')[0]
+  if (view === 'suites') return 'results'
+  return isNavigableView(view) ? view : 'overview'
 }
 
 // "#results/new" opens the experiment launcher from anywhere in the application.

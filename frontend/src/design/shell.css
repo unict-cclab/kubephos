@@ -96,7 +96,9 @@ body {
 .app-version { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; margin: 0 0 12px; padding: 0 4px; color: var(--muted-foreground); font: 400 13px/1.5 var(--font-sans); }
 .app-version strong { color: var(--foreground); font-weight: 600; overflow-wrap: anywhere; }
 .app-account { display: flex; align-items: center; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); color: var(--foreground); }
-.signed-user { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; color: inherit; font-size: 13px; font-weight: 550; }
+/* max-width lifts the legacy 160 px cap: on phones the panel is wider and the settings
+   button must stay at the right edge. */
+.signed-user { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; max-width: none; color: inherit; font-size: 13px; font-weight: 550; }
 .signed-user-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .account-identity { display: grid; gap: 3px; min-width: 0; }
 .account-role { color: var(--muted-foreground); font-size: 12px; font-weight: 400; }

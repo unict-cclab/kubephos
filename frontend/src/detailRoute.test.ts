@@ -12,6 +12,8 @@ describe('detail routes', () => {
     expect(hashView('#kubernetes/resource/cluster_01')).toBe('kubernetes')
     expect(hashView('#experiments/instance/exp_01')).toBe('experiments')
     expect(hashView('#users')).toBe('users')
+    expect(hashView('#assistant')).toBe('assistant')
+    expect(hashView('#unknown')).toBe('overview')
     expect(hashView('#administration')).toBe('administration')
     expect(hashView('#suites')).toBe('results')
     expect(hashView('#unknown')).toBe('overview')
