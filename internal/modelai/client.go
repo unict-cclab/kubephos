@@ -48,6 +48,23 @@ type Message struct {
 	ToolCallID string     `json:"tool_call_id,omitempty"`
 }
 
+// Sampling is how the model picks each word of its answer among those it finds likely.
+type Sampling struct {
+	Temperature float64
+	TopP        float64
+	TopK        int
+}
+
+// SamplingFor is the sampling Qwen 3, the models of the AI server, recommends with and
+// without reasoning. Left to a server's warmer defaults, its small builds drift into other
+// languages in the middle of an answer, Chinese above all.
+func SamplingFor(reasoning bool) Sampling {
+	if reasoning {
+		return Sampling{Temperature: 0.6, TopP: 0.95, TopK: 20}
+	}
+	return Sampling{Temperature: 0.7, TopP: 0.8, TopK: 20}
+}
+
 // Client calls the service. Callers bound each call with its context: a model list takes
 // seconds, an answer may stream for minutes.
 type Client struct {
@@ -84,8 +101,8 @@ func (c Client) Models(ctx context.Context, endpoint Endpoint) ([]string, error)
 // tags, whether the model writes them itself or the service sends the thinking apart, as
 // reasoning_content or reasoning. With tools, the model may instead ask to call some of
 // them: Chat returns those calls, for the caller to run and answer with tool messages.
-func (c Client) Chat(ctx context.Context, endpoint Endpoint, model string, messages []Message, tools []Tool, write func(string) error) ([]ToolCall, error) {
-	request := map[string]any{"model": model, "messages": messages, "stream": true}
+func (c Client) Chat(ctx context.Context, endpoint Endpoint, model string, sampling Sampling, messages []Message, tools []Tool, write func(string) error) ([]ToolCall, error) {
+	request := map[string]any{"model": model, "messages": messages, "stream": true, "temperature": sampling.Temperature, "top_p": sampling.TopP, "top_k": sampling.TopK}
 	if len(tools) > 0 {
 		request["tools"] = tools
 	}
