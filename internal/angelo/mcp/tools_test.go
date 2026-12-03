@@ -12,9 +12,14 @@ import (
 )
 
 // fakeData is what one person may see: two experiments, one with results.
-type fakeData struct{ datasetsRead int }
+type fakeData struct {
+	datasetsRead  int
+	administrator bool
+}
 
 var created = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+
+func (d *fakeData) Administrator() bool { return d.administrator }
 
 func (d *fakeData) Clusters(context.Context) ([]Cluster, error) {
 	return []Cluster{{ID: "cl_1", Name: "lab", Status: "ready"}, {ID: "cl_2", Name: "edge", Status: "failed", Multi: true, Error: "node unreachable"}}, nil

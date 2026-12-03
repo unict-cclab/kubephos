@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -43,11 +44,30 @@ func TestTheEmbeddedGuideAnswersQuestionsAboutKubePhos(t *testing.T) {
 // The question Angelo suggests comes with the steps in the interface, in English or Italian.
 func TestAQuestionComesWithTheGuidePassagesThatAnswerIt(t *testing.T) {
 	for _, question := range []string{"How do I compare two autoscalers?", "Come confronto due autoscaler?"} {
-		if passages := GuidePassages(question); !strings.Contains(passages, "Compare autoscalers") || !strings.Contains(passages, "Add autoscaler") {
+		if passages := GuidePassages(question, false); !strings.Contains(passages, "Compare autoscalers") || !strings.Contains(passages, "Add autoscaler") {
 			t.Fatalf("%s: %s", question, passages)
 		}
 	}
-	if passages := GuidePassages("zzz qqq"); passages != "" {
+	if passages := GuidePassages("zzz qqq", true); passages != "" {
 		t.Fatalf("matched nonsense: %s", passages)
+	}
+}
+
+// Installing and running KubePhos is for administrators: nobody else reads about it.
+func TestOnlyAdministratorsReadTheGuidesForAdministrators(t *testing.T) {
+	const question = "How do I install and update KubePhos with install.sh?"
+	if passages := GuidePassages(question, true); !strings.Contains(passages, "install.sh") {
+		t.Fatalf("administrator: %s", passages)
+	}
+	if passages := GuidePassages(question, false); strings.Contains(passages, "install.sh") || strings.Contains(passages, "Installation and operations") {
+		t.Fatalf("user: %s", passages)
+	}
+	user := call(t, &fakeData{}, "search_guide", `{"query":"install.sh credentials.json"}`)
+	if encoded, _ := json.Marshal(user); strings.Contains(string(encoded), "credentials.json") {
+		t.Fatalf("search by a user: %s", encoded)
+	}
+	admin := call(t, &fakeData{administrator: true}, "search_guide", `{"query":"install.sh credentials.json"}`)
+	if encoded, _ := json.Marshal(admin); !strings.Contains(string(encoded), "credentials.json") {
+		t.Fatalf("search by an administrator: %s", encoded)
 	}
 }

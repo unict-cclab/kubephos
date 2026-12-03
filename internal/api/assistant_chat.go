@@ -79,13 +79,15 @@ func (s *Server) assistantChat(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), limit)
 	defer cancel()
-	instructions := angelo.Prompt
-	if passages := mcp.GuidePassages(input.Messages[len(input.Messages)-1].Content); passages != "" {
+	// Angelo knows whom it talks to, and tells that person only of what they may see.
+	data := assistantData{s: s, user: user}
+	instructions := angelo.Instructions(angelo.Person{Name: user.Username, Administrator: data.Administrator()})
+	if passages := mcp.GuidePassages(input.Messages[len(input.Messages)-1].Content, data.Administrator()); passages != "" {
 		instructions += "\n\n" + passages
 	}
 	instructions += "\n\n" + angelo.ReasoningSwitch(input.Reasoning)
 	conversation := append([]modelai.Message{{Role: "system", Content: instructions}}, input.Messages...)
-	err = s.answer(ctx, endpoint, connection.Model, conversation, mcp.NewToolbox(assistantData{s: s, user: user}), send)
+	err = s.answer(ctx, endpoint, connection.Model, conversation, mcp.NewToolbox(data), send)
 	switch {
 	case err == nil, r.Context().Err() != nil:
 		// Done, or the user stopped the answer.

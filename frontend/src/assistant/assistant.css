@@ -61,10 +61,11 @@
   .assistant-send svg { width: 18px; height: 18px; }
   .assistant-note { margin: 0; color: var(--muted-foreground); font-size: 12px; text-align: center; }
   /* Reasoning: a switch beside Send, and what Angelo thought, folded above its answer. */
-  .assistant-reasoning { display: grid; flex: none; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted-foreground); cursor: pointer; }
-  .assistant-reasoning:hover:not(:disabled) { background: var(--muted); }
-  .assistant-reasoning svg { width: 18px; height: 18px; }
-  .assistant-reasoning[aria-pressed="true"] { background: var(--blue-background); color: var(--blue); }
+  .assistant-reasoning { display: inline-flex; flex: none; align-items: center; gap: 5px; height: 34px; padding: 0 11px 0 8px; border: 1px solid var(--border); border-radius: 17px; background: transparent; color: var(--muted-foreground); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; transition: background .15s, color .15s, border-color .15s; }
+  .assistant-reasoning:hover:not(:disabled) { border-color: var(--muted-foreground); color: var(--foreground); }
+  .assistant-reasoning svg { width: 17px; height: 17px; }
+  /* On, the switch is filled and its bulb lit, so its state shows at a glance. */
+  .assistant-reasoning[aria-pressed="true"], .assistant-reasoning[aria-pressed="true"]:hover:not(:disabled) { border-color: var(--blue); background: var(--blue); color: var(--background); }
   .assistant-reasoning:disabled { cursor: default; opacity: .6; }
   .assistant-thoughts { max-width: 100%; color: var(--muted-foreground); font-size: 13px; }
   .assistant-thoughts summary { cursor: pointer; }
@@ -146,7 +147,7 @@
     .assistant-chat { width: calc(100vw - 32px); height: calc(100dvh - 32px); }
   }
   @media (prefers-reduced-motion: reduce) {
-    .assistant-launcher { transition: none; }
+    .assistant-launcher, .assistant-reasoning { transition: none; }
     .assistant-chat, .assistant-typing i, .assistant-steps li > span, .assistant-launcher[data-answering]::after { animation: none; }
     .assistant-progress i { transition: none; }
   }
