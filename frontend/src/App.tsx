@@ -13,7 +13,7 @@ import {Views} from './components/Views'
 import type {Application, Session, View} from './types'
 import {retriesOnlyClusterMesh} from './clusterRetry'
 import {hashView} from './detailRoute'
-import {currentSection, isNavigableView, navigationTargets, visibleNavigation} from './navigation'
+import {administratorView, currentSection, isNavigableView, navigationTargets, visibleNavigation} from './navigation'
 import {AccountMenu} from './components/AccountMenu'
 import {SectionContext} from './components/ResourceListHeading'
 import {CommandPalette, isPaletteShortcut, paletteShortcut} from './components/CommandPalette'
@@ -101,6 +101,15 @@ function PlatformApp() {
     window.addEventListener('hashchange', update)
     return () => window.removeEventListener('hashchange', update)
   }, [])
+
+  // Someone who is not an administrator and opens a page only administrators have, from a
+  // link or by typing its address, lands on the home page instead.
+  const memberSignedIn = Boolean(session?.authenticated) && session?.user?.role !== 'admin'
+  useEffect(() => {
+    if (!memberSignedIn || !administratorView(view)) return
+    window.history.replaceState(null, '', '#overview')
+    setView('overview')
+  }, [memberSignedIn, view])
 
   const navigate = (next: View, hash = next as string) => {
     if (mobileNavigationOpen) mobileNavigationButton.current?.focus()

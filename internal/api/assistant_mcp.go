@@ -19,6 +19,8 @@ type assistantData struct {
 
 var _ mcp.Data = assistantData{}
 
+func (d assistantData) Administrator() bool { return d.user.Role == "admin" }
+
 func (d assistantData) Clusters(ctx context.Context) ([]mcp.Cluster, error) {
 	resources, err := d.s.visibleKubernetesClusters(ctx, d.user)
 	if err != nil {

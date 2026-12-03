@@ -14,12 +14,18 @@ import (
 type passage struct {
 	Title string `json:"title"`
 	Text  string `json:"text"`
+	// administrators marks a passage of a guide only administrators may read.
+	administrators bool
 }
 
 const (
 	passageLength = 1500
 	guideResults  = 3
 )
+
+// administratorGuides are about installing and running KubePhos itself, which only
+// administrators do; the other guides are for everyone.
+var administratorGuides = map[string]bool{"installation.md": true, "architecture.md": true}
 
 // guide is every passage of the embedded guides, read once.
 var guide = readGuides(docs.Guides)
@@ -29,11 +35,23 @@ func readGuides(files fs.FS) []passage {
 	passages := []passage{}
 	for _, name := range names {
 		content, err := fs.ReadFile(files, name)
-		if err == nil {
-			passages = append(passages, splitGuide(string(content))...)
+		if err != nil {
+			continue
+		}
+		for _, item := range splitGuide(string(content)) {
+			item.administrators = administratorGuides[name]
+			passages = append(passages, item)
 		}
 	}
 	return passages
+}
+
+// guideFor is the part of the guide a person may read.
+func guideFor(administrator bool) []passage {
+	if administrator {
+		return guide
+	}
+	return slices.DeleteFunc(slices.Clone(guide), func(item passage) bool { return item.administrators })
 }
 
 // splitGuide cuts a Markdown guide at its headings, and long sections between paragraphs.
@@ -123,8 +141,9 @@ func searchGuide(passages []passage, query string) []passage {
 // GuidePassages returns the guide passages that best match a question, for the model to read
 // before it answers, or nothing when none match. A small model given them up front answers
 // with the right steps more reliably than one that has to think of searching the guide.
-func GuidePassages(question string) string {
-	found := searchGuide(guide, question)
+// Only administrators get passages of the guides for administrators.
+func GuidePassages(question string, administrator bool) string {
+	found := searchGuide(guideFor(administrator), question)
 	if len(found) == 0 {
 		return ""
 	}

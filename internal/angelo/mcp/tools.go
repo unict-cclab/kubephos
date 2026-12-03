@@ -133,7 +133,7 @@ func failure(message string) string {
 	return string(encoded)
 }
 
-func searchGuideTool(_ context.Context, _ Data, arguments json.RawMessage) (any, error) {
+func searchGuideTool(_ context.Context, data Data, arguments json.RawMessage) (any, error) {
 	var input struct {
 		Query string `json:"query"`
 	}
@@ -143,7 +143,7 @@ func searchGuideTool(_ context.Context, _ Data, arguments json.RawMessage) (any,
 	if input.Query = strings.TrimSpace(input.Query); input.Query == "" || len(input.Query) > 300 {
 		return nil, invalidArguments("Give a query of at most 300 characters.")
 	}
-	found := searchGuide(guide, input.Query)
+	found := searchGuide(guideFor(data.Administrator()), input.Query)
 	if len(found) == 0 {
 		return map[string]any{"passages": found, "note": "Nothing in the guide matches. Try other words."}, nil
 	}

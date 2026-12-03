@@ -17,6 +17,9 @@ import (
 // Data is what Angelo may read, already limited to what the person it talks to may see in
 // KubePhos: the API implements it for each answer with that person's permissions.
 type Data interface {
+	// Administrator tells whether the person is an administrator, who may also read the
+	// guides about installing and running KubePhos.
+	Administrator() bool
 	Clusters(ctx context.Context) ([]Cluster, error)
 	Configurations(ctx context.Context) ([]domain.ExperimentConfiguration, error)
 	// Experiments are the most recent first, with their configurations and runs.

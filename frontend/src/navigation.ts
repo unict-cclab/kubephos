@@ -60,3 +60,7 @@ export function currentSection(view: View, admin = true): CurrentSection | null 
 export function isNavigableView(view: string): view is View {
   return destinations.some(item => item.view === view)
 }
+// administratorView tells whether only administrators have the page.
+export function administratorView(view: View): boolean {
+  return destinations.some(item => item.view === view && item.adminOnly)
+}

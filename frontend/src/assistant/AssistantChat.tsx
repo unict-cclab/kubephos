@@ -63,7 +63,7 @@ export function AssistantChat({name, conversation, close, connect}: {name: strin
     <form className="assistant-composer" onSubmit={event => {event.preventDefault(); send(draft)}}>
       <div className="assistant-input">
         <textarea ref={input} rows={1} value={draft} disabled={!connected} maxLength={8000} placeholder={connected ? `Message ${name}…` : `${name} is not available yet`} aria-label={`Message ${name}`} onChange={event => setDraft(event.target.value)} onKeyDown={keyDown} />
-        {connected && <button type="button" className="assistant-reasoning" aria-label="Reasoning" aria-pressed={reasoning} disabled={answering} title={reasoning ? 'Reasoning on: Angelo thinks before it answers, better for harder questions but slower.' : 'Reasoning off: Angelo answers straight away. Turn on to let it think first.'} onClick={() => setReasoning(!reasoning)}><ThinkGlyph /></button>}
+        {connected && <button type="button" className="assistant-reasoning" aria-pressed={reasoning} disabled={answering} title={reasoning ? 'Reasoning on: Angelo thinks before it answers, better for harder questions but slower.' : 'Reasoning off: Angelo answers straight away. Turn on to let it think first.'} onClick={() => setReasoning(!reasoning)}><ThinkGlyph on={reasoning} />Reasoning</button>}
         {answering
           ? <button type="button" className="assistant-send" aria-label="Stop answer" title="Stop" onClick={stop}><StopGlyph /></button>
           : <button type="submit" className="assistant-send" aria-label="Send" title="Send" disabled={!connected || !draft.trim()}><SendGlyph /></button>}
@@ -104,7 +104,8 @@ function StatusCard({status, connect}: {status: Waiting; connect?: () => void}) 
   </div>
 }
 
-const ThinkGlyph = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1 2V16h5.2v-.2c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z" /></svg>
+// A light bulb, lit when Angelo reasons.
+const ThinkGlyph = ({on}: {on: boolean}) => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 19h5M10.5 22h3M12 6a5 5 0 0 0-3 9c.5.4.8 1 .8 1.6v.4h4.4v-.4c0-.6.3-1.2.8-1.6a5 5 0 0 0-3-9z" fill={on ? 'currentColor' : 'none'} />{on && <path d="M12 1.5v1.5M4.6 4.6l1 1M19.4 4.6l-1 1M2 11h1.5M20.5 11H22" />}</svg>
 const SendGlyph = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
 const StopGlyph = () => <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none" /></svg>
 const NewGlyph = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
