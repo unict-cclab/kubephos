@@ -73,3 +73,25 @@ func TestChatOffersToolsAndReassemblesTheCallsItStreams(t *testing.T) {
 		t.Fatalf("calls: %+v", calls)
 	}
 }
+
+// Servers that send the thinking apart, under either name, get it written as the model would.
+func TestThinkingSentApartIsWrittenBetweenThinkTags(t *testing.T) {
+	for _, field := range []string{"reasoning_content", "reasoning"} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			for _, chunk := range []string{
+				`{"choices":[{"delta":{"` + field + `":"The user"}}]}`,
+				`{"choices":[{"delta":{"` + field + `":" asks who I am."}}]}`,
+				`{"choices":[{"delta":{"content":"I am Angelo."}}]}`,
+			} {
+				_, _ = w.Write([]byte("data: " + chunk + "\n\n"))
+			}
+			_, _ = w.Write([]byte("data: [DONE]\n\n"))
+		}))
+		written := ""
+		_, err := Client{}.Chat(context.Background(), Endpoint{BaseURL: server.URL}, "qwen3-8b", []Message{{Role: "user", Content: "Hi"}}, nil, func(piece string) error { written += piece; return nil })
+		server.Close()
+		if err != nil || written != "<think>The user asks who I am.</think>I am Angelo." {
+			t.Fatalf("%s: %q %v", field, written, err)
+		}
+	}
+}

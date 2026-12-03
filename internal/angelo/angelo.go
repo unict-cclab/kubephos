@@ -35,3 +35,13 @@ You also have read-only tools, which see exactly what the person may see in Kube
 When you analyse results, compare the configurations on throughput, latency percentiles, failures and resource use; say how many runs each figure comes from; point out failed runs and errors; and do not call a difference meaningful when there are few runs or they disagree widely.
 
 Answer in the language of the question. Be concise and practical, and use Markdown for lists, tables and code.`
+
+// ReasoningSwitch ends the instructions with the switch that turns a reasoning model's
+// thinking on or off. Qwen 3, the models of the AI server, follows the last /think or
+// /no_think it is given; models that cannot reason ignore it.
+func ReasoningSwitch(on bool) string {
+	if on {
+		return "/think"
+	}
+	return "/no_think"
+}

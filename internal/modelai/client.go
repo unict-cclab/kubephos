@@ -80,7 +80,9 @@ func (c Client) Models(ctx context.Context, endpoint Endpoint) ([]string, error)
 }
 
 // Chat asks the model to continue the conversation and hands each piece of the answer to
-// write as the service streams it. With tools, the model may instead ask to call some of
+// write as the service streams it. A reasoning model's thinking is written between <think>
+// tags, whether the model writes them itself or the service sends the thinking apart, as
+// reasoning_content or reasoning. With tools, the model may instead ask to call some of
 // them: Chat returns those calls, for the caller to run and answer with tool messages.
 func (c Client) Chat(ctx context.Context, endpoint Endpoint, model string, messages []Message, tools []Tool, write func(string) error) ([]ToolCall, error) {
 	request := map[string]any{"model": model, "messages": messages, "stream": true}
@@ -97,6 +99,13 @@ func (c Client) Chat(ctx context.Context, endpoint Endpoint, model string, messa
 	}
 	defer response.Body.Close()
 	calls := toolCalls{}
+	answer := answerWriter{write: write}
+	done := func() ([]ToolCall, error) {
+		if err := answer.endThinking(); err != nil {
+			return nil, err
+		}
+		return calls.complete()
+	}
 	// Server-sent events: one "data:" line per piece, then "data: [DONE]".
 	lines := bufio.NewScanner(response.Body)
 	lines.Buffer(make([]byte, 64<<10), 1<<20)
@@ -106,13 +115,15 @@ func (c Client) Chat(ctx context.Context, endpoint Endpoint, model string, messa
 			continue
 		}
 		if data = strings.TrimSpace(data); data == "[DONE]" {
-			return calls.complete()
+			return done()
 		}
 		var chunk struct {
 			Choices []struct {
 				Delta struct {
-					Content   string          `json:"content"`
-					ToolCalls []toolCallDelta `json:"tool_calls"`
+					Content          string          `json:"content"`
+					ReasoningContent string          `json:"reasoning_content"`
+					Reasoning        string          `json:"reasoning"`
+					ToolCalls        []toolCallDelta `json:"tool_calls"`
 				} `json:"delta"`
 			} `json:"choices"`
 			Error *struct {
@@ -127,10 +138,10 @@ func (c Client) Chat(ctx context.Context, endpoint Endpoint, model string, messa
 		}
 		for _, choice := range chunk.Choices {
 			calls.add(choice.Delta.ToolCalls)
-			if choice.Delta.Content == "" {
-				continue
+			if err := answer.thinking(choice.Delta.ReasoningContent + choice.Delta.Reasoning); err != nil {
+				return nil, err
 			}
-			if err := write(choice.Delta.Content); err != nil {
+			if err := answer.content(choice.Delta.Content); err != nil {
 				return nil, err
 			}
 		}
@@ -141,7 +152,43 @@ func (c Client) Chat(ctx context.Context, endpoint Endpoint, model string, messa
 	if lines.Err() != nil {
 		return nil, errors.New("The connection to the service broke off before the answer was complete.")
 	}
-	return calls.complete()
+	return done()
+}
+
+// answerWriter writes the answer, with any thinking the service sends apart between <think>
+// tags, as the model would write it itself.
+type answerWriter struct {
+	write func(string) error
+	open  bool
+}
+
+func (a *answerWriter) thinking(text string) error {
+	if text == "" {
+		return nil
+	}
+	if !a.open {
+		a.open = true
+		text = "<think>" + text
+	}
+	return a.write(text)
+}
+
+func (a *answerWriter) content(text string) error {
+	if text == "" {
+		return nil
+	}
+	if err := a.endThinking(); err != nil {
+		return err
+	}
+	return a.write(text)
+}
+
+func (a *answerWriter) endThinking() error {
+	if !a.open {
+		return nil
+	}
+	a.open = false
+	return a.write("</think>")
 }
 
 // send makes a request and turns failures into explanations: notFound says what a 404

@@ -18,6 +18,8 @@ const (
 	assistantTurns       = 40
 	assistantTurnLength  = 8000
 	assistantAnswerLimit = 5 * time.Minute
+	// A model that reasons thinks before every answer and every lookup, on a CPU too.
+	assistantReasoningLimit = 15 * time.Minute
 	// assistantToolRounds bounds how many times Angelo looks something up before answering.
 	assistantToolRounds = 5
 )
@@ -25,10 +27,12 @@ const (
 // assistantChat streams Angelo's answer to a conversation, one JSON object per line:
 // {"delta": "…"} for each piece, {"tool": "…"} when Angelo looks something up, and
 // {"error": "…"} if the answer cannot be completed. Each user has one answer at a time, so
-// a local model is not flooded.
+// a local model is not flooded. With reasoning, a model that can think does so before it
+// answers, and has longer to do it.
 func (s *Server) assistantChat(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Messages []modelai.Message `json:"messages"`
+		Messages  []modelai.Message `json:"messages"`
+		Reasoning bool              `json:"reasoning"`
 	}
 	if decodeJSON(r, &input) != nil || !validConversation(input.Messages) {
 		writeError(w, 422, "invalid_conversation", "The conversation is invalid. Start a new one.")
@@ -69,19 +73,24 @@ func (s *Server) assistantChat(w http.ResponseWriter, r *http.Request) {
 		}
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), assistantAnswerLimit)
+	limit, tooLong := assistantAnswerLimit, "The model took too long to answer."
+	if input.Reasoning {
+		limit, tooLong = assistantReasoningLimit, "The model took too long to answer. Turn reasoning off for a faster answer."
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), limit)
 	defer cancel()
 	instructions := angelo.Prompt
 	if passages := mcp.GuidePassages(input.Messages[len(input.Messages)-1].Content); passages != "" {
 		instructions += "\n\n" + passages
 	}
+	instructions += "\n\n" + angelo.ReasoningSwitch(input.Reasoning)
 	conversation := append([]modelai.Message{{Role: "system", Content: instructions}}, input.Messages...)
 	err = s.answer(ctx, endpoint, connection.Model, conversation, mcp.NewToolbox(assistantData{s: s, user: user}), send)
 	switch {
 	case err == nil, r.Context().Err() != nil:
 		// Done, or the user stopped the answer.
 	case errors.Is(err, context.DeadlineExceeded):
-		_ = send(map[string]string{"error": "The model took too long to answer."})
+		_ = send(map[string]string{"error": tooLong})
 	default:
 		_ = send(map[string]string{"error": err.Error()})
 	}

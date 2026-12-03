@@ -3,7 +3,7 @@ import {afterEach, expect, it, vi} from 'vitest'
 import Assistant from './Assistant'
 import {request, requestResponse} from '../api'
 vi.mock('../api', () => ({request: vi.fn(), requestResponse: vi.fn()}))
-afterEach(() => {vi.resetAllMocks(); sessionStorage.clear()})
+afterEach(() => {vi.resetAllMocks(); sessionStorage.clear(); localStorage.clear()})
 
 const connected = {status: 'connected', model: 'qwen3-8b'}
 const open = () => {
@@ -12,6 +12,27 @@ const open = () => {
 }
 // A streamed answer, one JSON line per piece, as the server sends it.
 const answer = (...lines: object[]) => new Response(lines.map(line => JSON.stringify(line)).join('\n') + '\n')
+
+it('reasons when asked to, shows the reasoning folded, and leaves it out of the next question', async () => {
+  vi.mocked(request).mockResolvedValue(connected)
+  vi.mocked(requestResponse).mockImplementation(async () => answer({delta: '<think>The user asks'}, {delta: ' about autoscalers.</think>'}, {delta: 'Use **Comparisons**.'}))
+  render(<Assistant user="u1" />)
+  const chat = open()
+  const toggle = await within(chat).findByRole('button', {name: 'Reasoning'})
+  expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  fireEvent.click(toggle)
+  expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  expect(localStorage.getItem('kubephos.angelo.reasoning')).toBe('on')
+  fireEvent.click(within(chat).getByRole('button', {name: 'How do I compare two autoscalers?'}))
+  expect(await within(chat).findByText('Comparisons')).toHaveProperty('tagName', 'STRONG')
+  expect(within(chat).getByText('Reasoning', {selector: 'summary'})).toBeInTheDocument()
+  expect(within(chat).getByText('The user asks about autoscalers.')).not.toBeVisible()
+  const input = within(chat).getByRole('textbox', {name: 'Message Angelo'})
+  fireEvent.change(input, {target: {value: 'Thanks'}})
+  fireEvent.keyDown(input, {key: 'Enter'})
+  await waitFor(() => expect(within(chat).getAllByText('Comparisons')).toHaveLength(2))
+  expect(JSON.parse(vi.mocked(requestResponse).mock.calls[1][1]!.body as string)).toEqual({messages: [{role: 'user', content: 'How do I compare two autoscalers?'}, {role: 'assistant', content: 'Use **Comparisons**.'}, {role: 'user', content: 'Thanks'}], reasoning: true})
+})
 
 it('streams Angelo’s answer and keeps the conversation when the window closes', async () => {
   vi.mocked(request).mockResolvedValue(connected)
@@ -24,7 +45,7 @@ it('streams Angelo’s answer and keeps the conversation when the window closes'
   fireEvent.change(input, {target: {value: 'What is KubePhos?'}})
   fireEvent.keyDown(input, {key: 'Enter'})
   expect(await within(chat).findByText('performance')).toHaveProperty('tagName', 'STRONG')
-  expect(requestResponse).toHaveBeenCalledWith('/assistant/chat', {method: 'POST', body: JSON.stringify({messages: [{role: 'user', content: 'What is KubePhos?'}]})}, 'csrf', expect.any(AbortSignal))
+  expect(requestResponse).toHaveBeenCalledWith('/assistant/chat', {method: 'POST', body: JSON.stringify({messages: [{role: 'user', content: 'What is KubePhos?'}], reasoning: false})}, 'csrf', expect.any(AbortSignal))
   expect(input).toHaveValue('')
   expect(within(chat).getByText(/runs on qwen3-8b on its AI server and can make mistakes/)).toBeInTheDocument()
   fireEvent.keyDown(document, {key: 'Escape'})

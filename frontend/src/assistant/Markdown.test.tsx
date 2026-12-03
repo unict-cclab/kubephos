@@ -22,6 +22,8 @@ it('renders text, never markup from the model', () => {
 })
 
 it('hides a reasoning model’s thinking', () => {
-  expect(visibleAnswer('<think>plan</think>\nThe answer')).toEqual({text: 'The answer', thinking: false})
-  expect(visibleAnswer('<think>still planning')).toEqual({text: '', thinking: true})
+  expect(visibleAnswer('<think>plan</think>\nThe answer')).toEqual({text: 'The answer', thinking: false, reasoning: 'plan'})
+  expect(visibleAnswer('<think>still planning')).toEqual({text: '', thinking: true, reasoning: 'still planning'})
+  // With reasoning off, Qwen 3 writes an empty thought.
+  expect(visibleAnswer('<think>\n\n</think>\n\nThe answer')).toEqual({text: 'The answer', thinking: false, reasoning: ''})
 })
