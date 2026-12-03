@@ -1,1 +1,0 @@
-export const BotGlyph = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3" /><circle cx="12" cy="2.5" r=".5" /><rect x="4" y="6" width="16" height="13" rx="4" /><path d="M2 11.5v3M22 11.5v3" /><circle cx="9" cy="12" r="1.2" fill="currentColor" stroke="none" /><circle cx="15" cy="12" r="1.2" fill="currentColor" stroke="none" /><path d="M9.5 15.5h5" /></svg>

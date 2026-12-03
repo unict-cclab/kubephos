@@ -247,6 +247,24 @@ func (s *Store) ListPipelineRunLogs(ctx context.Context, runID string, after int
 	return result, rows.Err()
 }
 
+// LatestPipelineStageLog is the most recent message of a run's stage that starts with
+// prefix, or ErrNotFound when there is none.
+func (s *Store) LatestPipelineStageLog(ctx context.Context, runID, stageID, prefix string) (string, error) {
+	var message string
+	err := s.pool.QueryRow(ctx, `
+		SELECT log.message
+		FROM pipeline_run_stages stage
+		JOIN operation_logs log ON log.operation_id = stage.operation_id
+		WHERE stage.run_id = $1 AND stage.stage_id = $2 AND starts_with(log.message, $3)
+		ORDER BY log.sequence DESC
+		LIMIT 1
+	`, runID, stageID, prefix).Scan(&message)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return message, err
+}
+
 func (s *Store) GetPipelineRunArtifact(ctx context.Context, runID, outputName string) (domain.Artifact, error) {
 	return s.GetPipelineRunArtifactFromStage(ctx, runID, "", outputName)
 }

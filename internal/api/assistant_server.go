@@ -49,8 +49,15 @@ type assistantServer struct {
 }
 
 type assistantStep struct {
-	Title  string `json:"title"`
-	Status string `json:"status"`
+	Title    string             `json:"title"`
+	Status   string             `json:"status"`
+	Progress *assistantProgress `json:"progress,omitempty"`
+}
+
+// assistantProgress is how far a running step got, as its plugin last reported.
+type assistantProgress struct {
+	Percent int    `json:"percent"`
+	Detail  string `json:"detail"`
 }
 
 func (s *Server) assistantState(ctx context.Context) (assistantState, error) {
@@ -108,9 +115,32 @@ func (s *Server) describeAssistantServer(ctx context.Context, resource domain.Ma
 		return nil, err
 	}
 	for _, stage := range run.Stages {
-		server.Steps = append(server.Steps, assistantStep{Title: stage.Title, Status: stage.Status})
+		step := assistantStep{Title: stage.Title, Status: stage.Status}
+		if stage.Status == "running" {
+			step.Progress, err = s.stageProgress(ctx, run.ID, stage.StageID)
+			if err != nil {
+				return nil, err
+			}
+		}
+		server.Steps = append(server.Steps, step)
 	}
 	return server, nil
+}
+
+// stageProgress reads the latest progress a stage reported, if any.
+func (s *Server) stageProgress(ctx context.Context, runID, stageID string) (*assistantProgress, error) {
+	message, err := s.store.LatestPipelineStageLog(ctx, runID, stageID, modelai.ProgressPrefix)
+	if errors.Is(err, storage.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	percent, detail, ok := modelai.ParseProgress(message)
+	if !ok {
+		return nil, nil
+	}
+	return &assistantProgress{Percent: percent, Detail: detail}, nil
 }
 
 // assistantCatalog rates the catalog models for a machine's CPU, memory and disk, so the

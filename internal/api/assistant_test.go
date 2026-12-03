@@ -131,7 +131,7 @@ func TestAssistantChatStreamsTheModelAnswer(t *testing.T) {
 	if w.Code != 200 || w.Header().Get("Content-Type") != "application/x-ndjson" || w.Body.String() != "{\"delta\":\"Ciao\"}\n{\"delta\":\", sono\"}\n{\"delta\":\" Angelo.\"}\n" {
 		t.Fatalf("answer: %d %q", w.Code, w.Body.String())
 	}
-	if received.Model != "qwen3-8b" || !received.Stream || len(received.Messages) != 2 || received.Messages[0].Role != "system" || !strings.Contains(received.Messages[0].Content, "You are Angelo") || received.Messages[1].Content != "Chi sei?" {
+	if received.Model != "qwen3-8b" || !received.Stream || len(received.Messages) != 2 || received.Messages[0].Role != "system" || !strings.Contains(received.Messages[0].Content, "You are Angelo") || !strings.Contains(received.Messages[0].Content, "You answer only about KubePhos") || !strings.Contains(received.Messages[0].Content, "People use KubePhos in a web interface") || received.Messages[1].Content != "Chi sei?" {
 		t.Fatalf("request to the service: %+v", received)
 	}
 	failing = true
@@ -218,5 +218,22 @@ func TestAssistantServerIsSizedCreatedAndFollowed(t *testing.T) {
 	}
 	if w = assistantCall(s.createAssistantServer, "admin", strings.NewReplacer("angelo-ai", "angelo-ai-2", "301", "302", "192.0.2.30", "192.0.2.31").Replace(server)); w.Code != 409 {
 		t.Fatalf("a second AI server was created: %d", w.Code)
+	}
+
+	// While the install runs, its step shows the latest progress the plugin reported.
+	if _, err := pool.Exec(ctx, `INSERT INTO operations(id,workspace_id,plugin_id,title,status,spec,plan,validation,plan_hash) VALUES('op-install','ws_default','ai-server','Install','running','{}','{}','{}',repeat('a',64))`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE pipeline_run_stages SET status='running', operation_id='op-install' WHERE run_id=$1 AND position=2`, resource.PipelineRunID); err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range []string{"Progress 2%: Installing system packages", "Progress 40%: Downloading the model: 2000 of 5030 MB", "Reading package lists..."} {
+		if err := s.store.AppendLog(ctx, "op-install", "", "info", "plugin", message); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w = assistantCall(s.assistantSettings, "admin", ``)
+	if json.Unmarshal(w.Body.Bytes(), &state) != nil || state.Server.Steps[0].Progress != nil || state.Server.Steps[1].Progress == nil || *state.Server.Steps[1].Progress != (assistantProgress{Percent: 40, Detail: "Downloading the model: 2000 of 5030 MB"}) {
+		t.Fatalf("progress: %s", w.Body.String())
 	}
 }

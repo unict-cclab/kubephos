@@ -1,0 +1,166 @@
+package mcp
+
+import (
+	"io/fs"
+	"slices"
+	"strings"
+	"unicode"
+
+	"kubephos.dev/kubephos/docs"
+)
+
+// A guide passage is one section of a guide, or a part of a long one, with the headings
+// that lead to it.
+type passage struct {
+	Title string `json:"title"`
+	Text  string `json:"text"`
+}
+
+const (
+	passageLength = 1500
+	guideResults  = 3
+)
+
+// guide is every passage of the embedded guides, read once.
+var guide = readGuides(docs.Guides)
+
+func readGuides(files fs.FS) []passage {
+	names, _ := fs.Glob(files, "*.md")
+	passages := []passage{}
+	for _, name := range names {
+		content, err := fs.ReadFile(files, name)
+		if err == nil {
+			passages = append(passages, splitGuide(string(content))...)
+		}
+	}
+	return passages
+}
+
+// splitGuide cuts a Markdown guide at its headings, and long sections between paragraphs.
+func splitGuide(content string) []passage {
+	passages := []passage{}
+	headings := []string{}
+	var text strings.Builder
+	flush := func() {
+		title := strings.Join(headings, " › ")
+		for _, part := range paragraphsUpTo(strings.TrimSpace(text.String()), passageLength) {
+			passages = append(passages, passage{Title: title, Text: part})
+		}
+		text.Reset()
+	}
+	code := false
+	for _, line := range strings.Split(content, "\n") {
+		// A # inside a code block is a shell comment, not a heading.
+		if strings.HasPrefix(line, "```") {
+			code = !code
+		}
+		level := len(line) - len(strings.TrimLeft(line, "#"))
+		if code || level == 0 || level > 6 || !strings.HasPrefix(line[level:], " ") {
+			text.WriteString(line + "\n")
+			continue
+		}
+		flush()
+		headings = append(headings[:min(level-1, len(headings))], strings.TrimSpace(line[level:]))
+	}
+	flush()
+	return passages
+}
+
+// paragraphsUpTo groups paragraphs into parts of at most limit bytes; a longer paragraph is
+// a part of its own, cut at the limit.
+func paragraphsUpTo(text string, limit int) []string {
+	parts := []string{}
+	var part strings.Builder
+	for _, paragraph := range strings.Split(text, "\n\n") {
+		if paragraph = strings.TrimSpace(paragraph); paragraph == "" {
+			continue
+		}
+		if part.Len() > 0 && part.Len()+len(paragraph)+2 > limit {
+			parts = append(parts, part.String())
+			part.Reset()
+		}
+		if part.Len() > 0 {
+			part.WriteString("\n\n")
+		}
+		part.WriteString(paragraph)
+	}
+	if part.Len() > 0 {
+		parts = append(parts, part.String())
+	}
+	for index, value := range parts {
+		parts[index] = truncate(value, limit)
+	}
+	return parts
+}
+
+// searchGuide returns the passages that match the most words of the query, best first; a
+// word in a heading counts more than one in the text.
+func searchGuide(passages []passage, query string) []passage {
+	terms := stems(query)
+	type scored struct {
+		passage
+		score int
+	}
+	found := []scored{}
+	for _, item := range passages {
+		score := 0
+		title, text := stems(item.Title), stems(item.Text)
+		for _, term := range terms {
+			score += 3*count(title, term) + min(count(text, term), 5)
+		}
+		if score > 0 {
+			found = append(found, scored{item, score})
+		}
+	}
+	slices.SortStableFunc(found, func(a, b scored) int { return b.score - a.score })
+	result := []passage{}
+	for _, item := range found[:min(len(found), guideResults)] {
+		result = append(result, item.passage)
+	}
+	return result
+}
+
+// GuidePassages returns the guide passages that best match a question, for the model to read
+// before it answers, or nothing when none match. A small model given them up front answers
+// with the right steps more reliably than one that has to think of searching the guide.
+func GuidePassages(question string) string {
+	found := searchGuide(guide, question)
+	if len(found) == 0 {
+		return ""
+	}
+	var text strings.Builder
+	text.WriteString("Passages of the KubePhos guide that may answer the latest question:")
+	for _, item := range found {
+		text.WriteString("\n\n## " + item.Title + "\n\n" + item.Text)
+	}
+	return text.String()
+}
+
+// stems are the meaningful words of a text, lowercased and cut to their first letters, so
+// "clusters" finds "cluster" and "scheduling" finds "scheduler".
+func stems(text string) []string {
+	words := strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	result := []string{}
+	for _, word := range words {
+		if len(word) < 3 || stopWords[word] {
+			continue
+		}
+		if len(word) > 6 {
+			word = word[:6]
+		}
+		result = append(result, word)
+	}
+	return result
+}
+
+func count(words []string, term string) int {
+	total := 0
+	for _, word := range words {
+		if word == term {
+			total++
+		}
+	}
+	return total
+}
+
+var stopWords = map[string]bool{"the": true, "and": true, "for": true, "are": true, "with": true, "how": true, "what": true, "can": true, "does": true, "this": true, "that": true, "from": true, "into": true, "when": true, "which": true, "your": true, "you": true, "use": true, "kubephos": true}

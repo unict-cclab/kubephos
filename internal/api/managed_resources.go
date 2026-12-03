@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 
@@ -425,34 +426,33 @@ type managedKubernetesClusterInput struct {
 }
 
 func (s *Server) listKubernetesClusters(response http.ResponseWriter, request *http.Request) {
-	items, err := s.store.ListManagedResources(request.Context(), "kubernetes-cluster")
+	items, err := s.visibleKubernetesClusters(request.Context(), requestUser(request))
 	if err != nil {
 		writeError(response, http.StatusInternalServerError, "database_error", "Could not list Kubernetes clusters.")
 		return
-	}
-	user := requestUser(request)
-	if user.Role != "admin" {
-		assignments, assignmentErr := s.store.ListClusterAssignments(request.Context(), user.ID)
-		if assignmentErr != nil {
-			writeError(response, http.StatusInternalServerError, "database_error", "Could not list assigned Kubernetes clusters.")
-			return
-		}
-		allowed := map[string]bool{}
-		for _, assignment := range assignments {
-			allowed[assignment.ClusterResourceID] = true
-		}
-		filtered := items[:0]
-		for _, item := range items {
-			if allowed[item.ID] {
-				filtered = append(filtered, item)
-			}
-		}
-		items = filtered
 	}
 	for index := range items {
 		items[index] = withInstalledComponents(items[index])
 	}
 	writeJSON(response, http.StatusOK, map[string]any{"items": items})
+}
+
+// visibleKubernetesClusters are every cluster for an administrator, and the clusters
+// assigned to anyone else.
+func (s *Server) visibleKubernetesClusters(ctx context.Context, user domain.User) ([]domain.ManagedResource, error) {
+	items, err := s.store.ListManagedResources(ctx, "kubernetes-cluster")
+	if err != nil || user.Role == "admin" {
+		return items, err
+	}
+	assignments, err := s.store.ListClusterAssignments(ctx, user.ID)
+	if err != nil {
+		return nil, err
+	}
+	allowed := map[string]bool{}
+	for _, assignment := range assignments {
+		allowed[assignment.ClusterResourceID] = true
+	}
+	return slices.DeleteFunc(items, func(item domain.ManagedResource) bool { return !allowed[item.ID] }), nil
 }
 
 func (s *Server) getKubernetesCluster(response http.ResponseWriter, request *http.Request) {

@@ -1,5 +1,7 @@
 import {gib, type AIServer} from './settings'
 
+type Step = AIServer['steps'][number]
+
 const stepLabel: Record<string, string> = {succeeded: 'Done', running: 'In progress', failed: 'Failed', canceled: 'Stopped'}
 
 // The AI server KubePhos created for Angelo: what it runs on, how its setup is going,
@@ -17,7 +19,7 @@ export function ServerCard({server, model, enabled, busy, onEnable, onDelete}: {
       <div><dt>Disk</dt><dd>{server.diskGiB} GiB</dd></div>
       <div><dt>Model</dt><dd>{model}</dd></div>
     </dl>
-    {server.status === 'preparing' && <ol className="assistant-steps" aria-label="Setup progress">{server.steps.map(step => <li key={step.title} data-status={step.status}><span aria-hidden="true" />{step.title}<em>{stepLabel[step.status] ?? 'Waiting'}</em></li>)}</ol>}
+    {server.status === 'preparing' && <ol className="assistant-steps" aria-label="Setup progress">{server.steps.map(step => <SetupStep key={step.title} step={step} />)}</ol>}
     {server.status === 'failed' && <p className="assistant-server-error" role="alert"><strong>The setup did not complete.</strong> {server.error || 'Open the infrastructure operations for details.'} Delete the server and create it again, or choose another size.</p>}
     <ul className="assistant-protections" aria-label="Protections">
       <li>Reachable only from KubePhos</li>
@@ -30,6 +32,18 @@ export function ServerCard({server, model, enabled, busy, onEnable, onDelete}: {
       <button type="button" className="button danger" disabled={busy} onClick={onDelete}>Delete AI server</button>
     </div>
   </section>
+}
+
+// A setup step; a running one that reports its progress shows a bar and what it is doing.
+function SetupStep({step}: {step: Step}) {
+  const {progress} = step
+  return <li data-status={step.status}>
+    <span aria-hidden="true" />{step.title}<em>{progress ? `${progress.percent}%` : stepLabel[step.status] ?? 'Waiting'}</em>
+    {progress && <div className="assistant-progress">
+      <div role="progressbar" aria-label={step.title} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent} aria-valuetext={`${progress.percent}%: ${progress.detail}`}><i style={{width: `${progress.percent}%`}} /></div>
+      <small>{progress.detail}</small>
+    </div>}
+  </li>
 }
 
 const ServerGlyph = () => <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5" /><rect x="3" y="13" width="18" height="7" rx="1.5" /><path d="M7 7.5h.01M7 16.5h.01" /></svg>

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -109,6 +110,8 @@ type result struct {
 
 type commandRunner interface {
 	Run(context.Context, machine, machineAccess, string) (string, error)
+	// Stream runs a command and hands on each line it prints as soon as it is complete.
+	Stream(context.Context, machine, machineAccess, string, func(string)) (string, error)
 }
 
 var schemaDefinition = json.RawMessage(`{"type":"object","additionalProperties":false,"required":["machineSetRef","machineAccessRef","model"],"properties":{"machineSetRef":{"type":"string","title":"AI server machine","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"MachineSet","x-kubephos-artifact-version":"v1alpha1"},"machineAccessRef":{"type":"string","title":"Machine access","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"MachineAccess","x-kubephos-artifact-version":"v1alpha1"},"model":{"type":"string","title":"Model","enum":["qwen3-4b","qwen3-8b","qwen3-14b","qwen3-30b-a3b"]}}}`)
@@ -211,7 +214,7 @@ func (plugin Plugin) Execute(ctx context.Context, step domain.PlanStep, log plug
 	if err := log("info", fmt.Sprintf("Installing the model server %s and downloading %s (%.1f GB); both are checked against their SHA-256 before use", serverVersion, model.Name, float64(model.SizeBytes)/1e9)); err != nil {
 		return nil, err
 	}
-	output, err := plugin.runner().Run(ctx, target, access, installCommand(input.Marker, target.Address, model))
+	output, err := plugin.runner().Stream(ctx, target, access, installCommand(input.Marker, target.Address, model), reportProgress(log))
 	if err != nil {
 		return nil, err
 	}
@@ -246,7 +249,7 @@ func (plugin Plugin) Verify(ctx context.Context, step domain.PlanStep, raw json.
 	if server.APIVersion != artifactAPI || server.Kind != "ModelServerEndpoint" || server.Metadata.Version != serverVersion || server.Spec.BaseURL != baseURL(target.Address) || server.Spec.Model != input.Model || !fingerprintPattern.MatchString(server.Spec.CertificateSHA256) || !keyPattern.MatchString(server.Spec.APIKey) {
 		return unhealthy("The AI server endpoint does not match the validated plan", "artifact", "invalid"), nil
 	}
-	if err := log("info", "Asking the model a first question; loading it into memory can take a few minutes"); err != nil {
+	if err := log("info", modelai.ProgressMessage(98, "Asking the model a first question; loading it into memory can take a few minutes")); err != nil {
 		return domain.HealthReport{}, err
 	}
 	if _, err := plugin.runner().Run(ctx, target, access, verifyCommand(input.Marker, server.Spec.Model, server.Spec.CertificateSHA256)); err != nil {
@@ -358,5 +361,34 @@ type sshRunner struct {
 }
 
 func (runner *sshRunner) Run(ctx context.Context, target machine, access machineAccess, command string) (string, error) {
-	return runner.client.Run(ctx, pluginssh.Target{Address: target.Address, Port: target.SSHPort, User: target.SSHUser}, access.Spec.PrivateKey, command)
+	return runner.client.Run(ctx, sshTarget(target), access.Spec.PrivateKey, command)
+}
+
+func (runner *sshRunner) Stream(ctx context.Context, target machine, access machineAccess, command string, line func(string)) (string, error) {
+	return runner.client.RunStreaming(ctx, sshTarget(target), access.Spec.PrivateKey, command, line)
+}
+
+func sshTarget(target machine) pluginssh.Target {
+	return pluginssh.Target{Address: target.Address, Port: target.SSHPort, User: target.SSHUser}
+}
+
+// reportProgress turns the install script's progress markers, "KUBEPHOS-PROGRESS <percent>
+// <detail>", into progress log lines. The script's other output, and markers that do not
+// make a valid progress line, stay out of the log.
+func reportProgress(log plugins.Logger) func(string) {
+	return func(line string) {
+		marker, ok := strings.CutPrefix(line, progressMarker+" ")
+		if !ok {
+			return
+		}
+		value, detail, _ := strings.Cut(marker, " ")
+		percent, err := strconv.Atoi(value)
+		if err != nil || percent < 0 || percent > 100 {
+			return
+		}
+		message := modelai.ProgressMessage(percent, detail)
+		if _, _, valid := modelai.ParseProgress(message); valid {
+			_ = log("info", message)
+		}
+	}
 }
