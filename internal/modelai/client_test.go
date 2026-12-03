@@ -2,8 +2,10 @@ package modelai
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -31,5 +33,43 @@ func TestPinnedEndpointsTrustOnlyTheirOwnCertificate(t *testing.T) {
 	wrongKey.APIKey = "other"
 	if _, err = (Client{}).Models(context.Background(), wrongKey); err == nil || err.Error() != "The service rejected the API key." {
 		t.Fatalf("wrong key: %v", err)
+	}
+}
+
+func TestChatOffersToolsAndReassemblesTheCallsItStreams(t *testing.T) {
+	var request struct {
+		Tools []struct {
+			Type     string `json:"type"`
+			Function struct {
+				Name       string          `json:"name"`
+				Parameters json.RawMessage `json:"parameters"`
+			} `json:"function"`
+		} `json:"tools"`
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&request)
+		for _, chunk := range []string{
+			`{"choices":[{"delta":{"content":"Let me check."}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_x","function":{"name":"list_experiments","arguments":"{\"lim"}}]}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"it\":5}"}}]}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":1,"function":{"name":"search_guide","arguments":"{}"}}]}}]}`,
+		} {
+			_, _ = w.Write([]byte("data: " + chunk + "\n\n"))
+		}
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	}))
+	defer server.Close()
+	written := ""
+	tools := []Tool{{Name: "list_experiments", Description: "List experiments.", Parameters: json.RawMessage(`{"type":"object"}`)}}
+	calls, err := Client{}.Chat(context.Background(), Endpoint{BaseURL: server.URL}, "qwen3-8b", []Message{{Role: "user", Content: "Hi"}}, tools, func(piece string) error { written += piece; return nil })
+	if err != nil || written != "Let me check." {
+		t.Fatalf("answer: %q %v", written, err)
+	}
+	if len(request.Tools) != 1 || request.Tools[0].Type != "function" || request.Tools[0].Function.Name != "list_experiments" || string(request.Tools[0].Function.Parameters) != `{"type":"object"}` {
+		t.Fatalf("tools offered: %+v", request.Tools)
+	}
+	want := []ToolCall{{ID: "call_x", Type: "function", Function: FunctionCall{Name: "list_experiments", Arguments: `{"limit":5}`}}, {ID: "call_2", Type: "function", Function: FunctionCall{Name: "search_guide", Arguments: "{}"}}}
+	if !reflect.DeepEqual(calls, want) {
+		t.Fatalf("calls: %+v", calls)
 	}
 }

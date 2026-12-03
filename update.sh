@@ -58,10 +58,13 @@ cleanup_release_images() {
     protected=$(docker inspect --format '{{.Image}}' "${container_ids[@]}" 2>> "$log_file") || return 0
   fi
   while IFS='|' read -r _created image_id reference; do
-    [[ -n $image_id && $reference == "$repository":* && $reference != *':<none>' ]] || continue
+    [[ -n $image_id && $reference == "$repository":* ]] || continue
     if [[ $'\n'"$protected"$'\n' == *$'\n'"$image_id"$'\n'* ]]; then continue; fi
     if [[ -z $previous_id ]]; then previous_id=$image_id; fi
     [[ $image_id != "$previous_id" ]] || continue
+    # A release whose tag moved to a newer image, as latest does at every update, is
+    # left without a tag: only its ID removes it.
+    if [[ $reference == *':<none>' ]]; then reference=$image_id; fi
     docker image rm "$reference" >> "$log_file" 2>&1 || true
   done <<< "$listing"
 }

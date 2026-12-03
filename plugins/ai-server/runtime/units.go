@@ -18,6 +18,10 @@ const (
 	// The llama.cpp backend for x86_64 CPUs, installed once during setup. The server then
 	// refuses to install backends at runtime.
 	llamaBackend = "cpu-llama-cpp"
+	// backendPermissions let the server read and run the backend, and nobody else touch it.
+	backendPermissions = "g+rX,g-w,o-rwx"
+	// progressMarker starts the lines in which the install script reports how far it got.
+	progressMarker = "KUBEPHOS-PROGRESS"
 )
 
 const (
@@ -129,7 +133,9 @@ func firewallRules() string {
 func modelConfig(model modelai.Model) string {
 	return strings.Join([]string{
 		"name: " + model.ID,
-		"backend: llama-cpp",
+		// The backend is named exactly as installed: with installs disabled, the server cannot
+		// resolve the generic "llama-cpp" to it.
+		"backend: " + llamaBackend,
 		"known_usecases:",
 		"  - chat",
 		"context_size: 8192",

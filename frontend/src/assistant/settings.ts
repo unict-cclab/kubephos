@@ -4,7 +4,8 @@ export const settingsPath = '/administration/assistant'
 
 type AssistantStatus = 'disconnected' | 'disabled' | 'preparing' | 'failed' | 'connected'
 
-interface ServerStep {title: string; status: string}
+// progress is how far a running step got, as its plugin last reported.
+interface ServerStep {title: string; status: string; progress?: {percent: number; detail: string}}
 
 export interface AIServer {
   id: string

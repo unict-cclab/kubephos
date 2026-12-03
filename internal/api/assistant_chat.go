@@ -8,27 +8,24 @@ import (
 	"strings"
 	"time"
 
+	"kubephos.dev/kubephos/internal/angelo"
+	"kubephos.dev/kubephos/internal/angelo/mcp"
 	"kubephos.dev/kubephos/internal/modelai"
 	"kubephos.dev/kubephos/internal/storage"
 )
-
-// assistantPrompt tells the model who it is. Angelo does not read this instance's data
-// yet, so it says so rather than inventing clusters or results.
-const assistantPrompt = `You are Angelo, the assistant built into KubePhos. KubePhos provisions Kubernetes clusters on Proxmox, deploys applications on them, and runs performance experiments: it applies a load profile, compares schedulers, descheduling and autoscaling strategies, collects metrics, and analyses and compares the results.
-
-You cannot see this KubePhos instance yet: not its clusters, configurations, experiments or results. When asked about them, say so plainly and point to where they are in KubePhos: Kubernetes clusters, Configurations, Runs and Comparisons. Never invent names, numbers or results.
-
-Answer in the language of the question. Be concise and practical, and use Markdown for lists and code.`
 
 const (
 	assistantTurns       = 40
 	assistantTurnLength  = 8000
 	assistantAnswerLimit = 5 * time.Minute
+	// assistantToolRounds bounds how many times Angelo looks something up before answering.
+	assistantToolRounds = 5
 )
 
 // assistantChat streams Angelo's answer to a conversation, one JSON object per line:
-// {"delta": "…"} for each piece, {"error": "…"} if the answer cannot be completed. Each
-// user has one answer at a time, so a local model is not flooded.
+// {"delta": "…"} for each piece, {"tool": "…"} when Angelo looks something up, and
+// {"error": "…"} if the answer cannot be completed. Each user has one answer at a time, so
+// a local model is not flooded.
 func (s *Server) assistantChat(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Messages []modelai.Message `json:"messages"`
@@ -51,12 +48,12 @@ func (s *Server) assistantChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 409, "assistant_unavailable", "Angelo’s AI server is not ready.")
 		return
 	}
-	user := requestUser(r).ID
-	if _, busy := s.assistantAnswers.LoadOrStore(user, true); busy {
+	user := requestUser(r)
+	if _, busy := s.assistantAnswers.LoadOrStore(user.ID, true); busy {
 		writeError(w, 429, "assistant_busy", "Angelo is still answering your previous message.")
 		return
 	}
-	defer s.assistantAnswers.Delete(user)
+	defer s.assistantAnswers.Delete(user.ID)
 
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.Header().Set("Cache-Control", "no-store")
@@ -74,10 +71,12 @@ func (s *Server) assistantChat(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), assistantAnswerLimit)
 	defer cancel()
-	conversation := append([]modelai.Message{{Role: "system", Content: assistantPrompt}}, input.Messages...)
-	err = s.modelServer.Chat(ctx, endpoint, connection.Model, conversation, func(piece string) error {
-		return send(map[string]string{"delta": piece})
-	})
+	instructions := angelo.Prompt
+	if passages := mcp.GuidePassages(input.Messages[len(input.Messages)-1].Content); passages != "" {
+		instructions += "\n\n" + passages
+	}
+	conversation := append([]modelai.Message{{Role: "system", Content: instructions}}, input.Messages...)
+	err = s.answer(ctx, endpoint, connection.Model, conversation, mcp.NewToolbox(assistantData{s: s, user: user}), send)
 	switch {
 	case err == nil, r.Context().Err() != nil:
 		// Done, or the user stopped the answer.
@@ -88,14 +87,52 @@ func (s *Server) assistantChat(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// validConversation accepts alternating user and assistant turns that end with a question.
+// answer lets the model look things up with its tools until it answers. Each round streams
+// what the model writes; when it asks for tools, they run and their results go back to it.
+// The last round offers no tools, so the model has to answer with what it found.
+func (s *Server) answer(ctx context.Context, endpoint modelai.Endpoint, model string, conversation []modelai.Message, tools mcp.Toolbox, send func(map[string]string) error) error {
+	for round := 0; ; round++ {
+		offered := tools.Definitions()
+		if round == assistantToolRounds {
+			offered = nil
+		}
+		var written strings.Builder
+		calls, err := s.modelServer.Chat(ctx, endpoint, model, conversation, offered, func(piece string) error {
+			written.WriteString(piece)
+			return send(map[string]string{"delta": piece})
+		})
+		if err != nil || len(calls) == 0 {
+			return err
+		}
+		// What the model wrote before looking something up stays a paragraph of its own.
+		if written.Len() > 0 {
+			if err := send(map[string]string{"delta": "\n\n"}); err != nil {
+				return err
+			}
+		}
+		conversation = append(conversation, modelai.Message{Role: "assistant", Content: written.String(), ToolCalls: calls})
+		for _, call := range calls {
+			if err := send(map[string]string{"tool": tools.Activity(call.Function.Name)}); err != nil {
+				return err
+			}
+			result := tools.Call(ctx, call.Function.Name, call.Function.Arguments)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			conversation = append(conversation, modelai.Message{Role: "tool", ToolCallID: call.ID, Content: result})
+		}
+	}
+}
+
+// validConversation accepts user and assistant turns that end with a question. Tool calls
+// and their results happen only on the server, within one answer.
 func validConversation(messages []modelai.Message) bool {
 	if len(messages) == 0 || len(messages) > assistantTurns || messages[len(messages)-1].Role != "user" {
 		return false
 	}
 	for _, message := range messages {
 		content := strings.TrimSpace(message.Content)
-		if message.Role != "user" && message.Role != "assistant" || content == "" || len(content) > assistantTurnLength {
+		if message.Role != "user" && message.Role != "assistant" || content == "" || len(content) > assistantTurnLength || len(message.ToolCalls) > 0 || message.ToolCallID != "" {
 			return false
 		}
 	}

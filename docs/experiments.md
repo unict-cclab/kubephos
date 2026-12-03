@@ -8,7 +8,32 @@
 4. In **Configurations**, choose an application or external destination, then
    configure monitoring, load, network conditions and optional placement strategies.
 5. Run the configuration, or combine two to eight compatible configurations in a suite.
-6. Follow execution in **Experiments** and inspect **Statistics**, **Plots** and **Export**.
+6. Follow execution in **Runs** and inspect **Statistics**, **Plots** and **Export**.
+
+### Compare autoscalers, schedulers or deschedulers
+
+To compare two strategies, for example two autoscalers, measure each one with the
+same application, cluster and load, then compare the results:
+
+1. In **Catalog**, open **Autoscalers** (or **Schedulers**, **Deschedulers**) and check
+   that both strategies are there and ready. Administrators add one with **Add
+   autoscaler**, setting its interval, minimum and maximum replicas and configuration.
+2. In **Configurations**, create a **Single experiment** for the first strategy:
+   choose the application, cluster, monitoring and load profile, then, under
+   **Scheduling and scaling settings → Autoscaler**, choose **Add autoscaler**, pick
+   the strategy and the services it scales.
+3. Clone that configuration and change only the autoscaler, so both measure the same
+   load. A configuration without an autoscaler gives a baseline.
+4. Create a **Comparison** configuration that combines them (two to eight), set the
+   repetitions, labels and colors, and run it. Its runs execute one after the other.
+5. Follow the runs in **Runs**. **All executions** shows one mean curve per strategy
+   with its spread; **Statistics** compares throughput, response-time percentiles,
+   failures, replicas and resource use.
+6. To compare experiments that have already run, open **Comparisons** and choose
+   **Add experiments**: no new run is needed.
+
+Use several repetitions per strategy: differences within the spread between runs are
+not meaningful.
 
 Run names are suggested as `configuration-DD/MM/YYYY-HH:mm` and remain editable.
 

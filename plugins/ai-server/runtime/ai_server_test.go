@@ -43,13 +43,19 @@ func TestAIServerLifecycle(t *testing.T) {
 	}
 	step := plan.Steps[0]
 	step.ResolvedInputs = testArtifacts(t)
-	logs := func(string, string) error { return nil }
+	logged := []string{}
+	logs := func(_ string, message string) error { logged = append(logged, message); return nil }
 	if health, err := plugin.Precheck(context.Background(), step, logs); err != nil || health.Status != domain.HealthHealthy {
 		t.Fatalf("precheck: %+v %v", health, err)
 	}
+	logged = nil
 	value, err := plugin.Execute(context.Background(), step, logs)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Only the script's valid progress markers reach the log, as progress lines.
+	if want := []string{logged[0], "Progress 2%: Installing system packages", "Progress 40%: Downloading the model: 2000 of 5030 MB"}; !reflect.DeepEqual(logged, want) {
+		t.Fatalf("logs: %q", logged)
 	}
 	var decoded result
 	if err := json.Unmarshal(value, &decoded); err != nil {
@@ -206,13 +212,21 @@ type fakeRunner struct {
 	installed bool
 }
 
+func (runner *fakeRunner) Stream(ctx context.Context, target machine, access machineAccess, command string, line func(string)) (string, error) {
+	output, err := runner.Run(ctx, target, access, command)
+	for _, value := range strings.Split(strings.TrimSpace(output), "\n") {
+		line(value)
+	}
+	return output, err
+}
+
 func (runner *fakeRunner) Run(_ context.Context, _ machine, _ machineAccess, command string) (string, error) {
 	switch {
 	case strings.Contains(command, "non-interactive sudo is unavailable"):
 		return "", nil
 	case strings.Contains(command, "openssl rand -hex 32"):
 		runner.installed = true
-		return "Reading package lists...\nKUBEPHOS-AI-SERVER " + fingerprint + " " + apiKey + "\n", nil
+		return "KUBEPHOS-PROGRESS 2 Installing system packages\nReading package lists...\nKUBEPHOS-PROGRESS 140 Too far\nKUBEPHOS-PROGRESS 40 Downloading the model: 2000 of 5030 MB\nKUBEPHOS-AI-SERVER " + fingerprint + " " + apiKey + "\n", nil
 	case strings.Contains(command, "Reply with the word ready."):
 		if !runner.installed {
 			return "", errors.New("the model server is not running")

@@ -10,7 +10,7 @@ const session = {authenticated: true, csrfToken: 'csrf'}
 const connections = [{id: 'conn', name: 'Proxmox lab'}] as Connection[]
 const templates = [{id: 'template', name: 'ubuntu-24.04', kind: 'machine-template', status: 'ready', connectionId: 'conn', workspaceId: 'ws', spec: {diskGiB: 20}}] as unknown as ManagedResource[]
 const disconnected = {configured: false, status: 'disconnected', enabled: false}
-const server = {id: 'svc_1', name: 'angelo-ai', address: '192.0.2.30', node: 'pve-1', cores: 8, memoryMiB: 16384, diskGiB: 48, status: 'preparing', steps: [{title: 'Provision dedicated machine', status: 'succeeded'}, {title: 'Install and verify the AI server', status: 'running'}]}
+const server = {id: 'svc_1', name: 'angelo-ai', address: '192.0.2.30', node: 'pve-1', cores: 8, memoryMiB: 16384, diskGiB: 48, status: 'preparing', steps: [{title: 'Provision dedicated machine', status: 'succeeded'}, {title: 'Install and verify the AI server', status: 'running', progress: {percent: 40, detail: 'Downloading the model: 2000 of 5030 MB'}}]}
 const render_ = () => render(<AssistantSettings session={session} connections={connections} templates={templates} />)
 
 it('connects an existing model server: test, choose a model, connect', async () => {
@@ -35,7 +35,8 @@ it('follows the AI server setup until Angelo is online', async () => {
   render_()
   expect(await screen.findByText('Your AI server is being prepared')).toBeInTheDocument()
   const progress = screen.getByRole('list', {name: 'Setup progress'})
-  expect(within(progress).getAllByRole('listitem').map(item => item.textContent)).toEqual(['Provision dedicated machineDone', 'Install and verify the AI serverIn progress'])
+  expect(within(progress).getAllByRole('listitem').map(item => item.textContent)).toEqual(['Provision dedicated machineDone', 'Install and verify the AI server40%Downloading the model: 2000 of 5030 MB'])
+  expect(within(progress).getByRole('progressbar', {name: 'Install and verify the AI server'})).toHaveAttribute('aria-valuenow', '40')
   expect(within(screen.getByRole('list', {name: 'Protections'})).getByText('TLS with a pinned certificate')).toBeInTheDocument()
   await act(async () => {await vi.advanceTimersByTimeAsync(5000)})
   expect(await screen.findByText('Angelo is online')).toBeInTheDocument()

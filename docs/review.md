@@ -1,3 +1,31 @@
+# Angelo tools review — 3 December 2026
+
+- Angelo looks things up through read-only tools in `internal/angelo/mcp`, shaped
+  like Model Context Protocol tools (name, description, JSON Schema, JSON result)
+  and offered to the model through the OpenAI-compatible tool calling:
+  `search_guide`, `list_clusters`, `list_configurations`, `list_experiments`,
+  `get_experiment_results` and `list_comparisons`. The instructions stay in
+  `internal/angelo`.
+- `search_guide` reads the user guides embedded from `docs/` (`docs/docs.go`):
+  architecture, experiments and installation; development notes and reviews stay out.
+- `get_experiment_results` summarizes, per configuration, the verified datasets of
+  succeeded runs (pilot runs excluded, at most ten per configuration): requests per
+  second, failures, latency percentiles from the Locust summary, window means of
+  load, CPU, memory, replicas and RTT, and the most frequent errors.
+- Security: tools run with the permissions of the person chatting
+  (`internal/api/assistant_mcp.go` uses the same filters as the API); they read no
+  credentials, connection details or sensitive artifacts and change nothing. Tool
+  results are bounded (8 KB each, 30 s each, five rounds per answer, then an answer
+  without tools); internal errors reach the model only as a generic message. The
+  prompt treats tool results as data, not instructions. Clients cannot send tool
+  calls or tool results: they exist only within one answer on the server.
+- The chat streams `{"tool": …}` events; the window shows what Angelo is looking up
+  until it writes again.
+- Not yet tried against a real model server: tool calling relies on the model
+  configuration's `use_jinja` and on the server streaming OpenAI-style
+  `tool_calls`. The tools are not exposed to external MCP clients: that needs
+  personal access tokens, which KubePhos does not have.
+
 # Angelo AI server review — 2 December 2026
 
 - Angelo answers through one kind of model server, with an OpenAI-compatible

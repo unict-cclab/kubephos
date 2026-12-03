@@ -4,9 +4,12 @@
 @layer shell {
   .assistant { position: fixed; right: max(24px, env(safe-area-inset-right)); bottom: max(24px, env(safe-area-inset-bottom)); z-index: 40; display: grid; justify-items: end; }
   .assistant svg, .assistant-settings svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-  .assistant-launcher { display: grid; place-items: center; width: 52px; height: 52px; padding: 0; border: 0; border-radius: 50%; background: var(--foreground); color: var(--background); box-shadow: var(--shadow-md); cursor: pointer; transition: transform .15s var(--ease-out, ease-out); }
+  .assistant-launcher { position: relative; display: grid; place-items: center; width: 52px; height: 52px; padding: 0; border: 0; border-radius: 50%; background: var(--foreground); color: var(--background); box-shadow: var(--shadow-md); cursor: pointer; transition: transform .15s var(--ease-out, ease-out); }
   .assistant-launcher:hover { transform: scale(1.06); }
   .assistant-launcher svg { width: 26px; height: 26px; }
+  /* Angelo is still writing an answer while its window is closed. */
+  .assistant-launcher[data-answering]::after { content: ""; position: absolute; top: 2px; right: 2px; width: 12px; height: 12px; border: 2px solid var(--background); border-radius: 50%; background: var(--blue); animation: assistant-pulse 1.4s ease-in-out infinite; }
+  @keyframes assistant-pulse { 50% { opacity: .45; } }
   .assistant-avatar { display: grid; flex: none; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--foreground); color: var(--background); }
 
   /* The window */
@@ -65,7 +68,7 @@
   .assistant-connect .button { margin-top: 6px; }
 
   /* Settings page */
-  .assistant-settings { display: grid; gap: 18px; max-width: 760px; }
+  .assistant-settings { display: grid; gap: 18px; }
   .assistant-summary { position: relative; display: flex; align-items: center; gap: 14px; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--muted); }
   .assistant-summary .assistant-avatar { width: 44px; height: 44px; }
   .assistant-summary > span:last-of-type { display: grid; gap: 2px; }
@@ -91,12 +94,16 @@
   .assistant-server-specs dt { color: var(--muted-foreground); font-size: 12px; }
   .assistant-server-specs dd { margin: 2px 0 0; font-weight: 600; overflow-wrap: anywhere; }
   .assistant-steps { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-  .assistant-steps li { display: flex; align-items: center; gap: 10px; }
+  .assistant-steps li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
   .assistant-steps li > span { flex: none; width: 10px; height: 10px; border: 2px solid var(--field-border); border-radius: 50%; }
   .assistant-steps li[data-status="succeeded"] > span { border-color: var(--success-foreground); background: var(--success-foreground); }
   .assistant-steps li[data-status="running"] > span { border-color: var(--blue); border-right-color: transparent; animation: assistant-spin .9s linear infinite; }
   .assistant-steps li[data-status="failed"] > span { border-color: var(--error-foreground); background: var(--error-foreground); }
   .assistant-steps em { margin-left: auto; color: var(--muted-foreground); font-size: 13px; font-style: normal; }
+  .assistant-progress { display: grid; flex-basis: 100%; gap: 6px; padding-left: 20px; }
+  .assistant-progress [role="progressbar"] { height: 6px; overflow: hidden; border-radius: 999px; background: var(--muted); }
+  .assistant-progress i { display: block; height: 100%; border-radius: inherit; background: var(--blue); transition: width .6s ease; }
+  .assistant-progress small { color: var(--muted-foreground); font-size: 12px; font-variant-numeric: tabular-nums; }
   @keyframes assistant-spin { to { transform: rotate(360deg); } }
   .assistant-server-error { margin: 0; padding: 12px 14px; border-radius: 8px; background: color-mix(in srgb, var(--error-foreground) 10%, var(--card)); line-height: 1.5; }
   .assistant-protections { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
@@ -131,6 +138,7 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .assistant-launcher { transition: none; }
-    .assistant-chat, .assistant-typing i, .assistant-steps li > span { animation: none; }
+    .assistant-chat, .assistant-typing i, .assistant-steps li > span, .assistant-launcher[data-answering]::after { animation: none; }
+    .assistant-progress i { transition: none; }
   }
 }

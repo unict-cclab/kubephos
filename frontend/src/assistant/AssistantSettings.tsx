@@ -4,7 +4,7 @@ import type {Connection, ManagedResource, Session} from '../types'
 import {ErrorFeedback, useErrorState, useNotifications} from '../components/ToastRegion'
 import {ResourceListHeading} from '../components/ResourceListHeading'
 import {useDeleteConfirmation} from '../components/ConfirmationDialog'
-import {BotGlyph} from './BotGlyph'
+import {AngeloLogo} from './AngeloLogo'
 import {ServerCard} from './ServerCard'
 import {ServerDialog} from './ServerDialog'
 import {ServiceForm} from './ServiceForm'
@@ -70,7 +70,7 @@ export function AssistantSettings({session, connections, templates}: {session: S
 
   return <>{confirmationDialog}<ResourceListHeading title="Angelo" icon="assistant" /><article className="detail-page-card assistant-settings">
     <div className="assistant-summary" data-status={state.status} role="status">
-      <span className="assistant-avatar"><BotGlyph /></span>
+      <span className="assistant-avatar"><AngeloLogo /></span>
       <span><strong>{summary[0]}</strong><span>{summary[1]}</span></span>
     </div>
     <ErrorFeedback message={error} />

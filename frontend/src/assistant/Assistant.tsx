@@ -1,19 +1,20 @@
 import {useEffect, useRef, useState} from 'react'
+import {AngeloLogo} from './AngeloLogo'
 import {AssistantChat} from './AssistantChat'
-import {BotGlyph} from './BotGlyph'
-import type {Message} from './conversation'
+import {useConversation} from './useConversation'
 import './assistant.css'
 
 // Angelo, the KubePhos assistant: a button in the bottom-right corner that opens a chat in
 // its place. It answers through a local AI service that administrators connect in its
 // settings, which `connect` opens. The conversation lives here, so closing the window keeps
-// it. Everything lives in this folder; App.tsx loads it lazily, so it adds nothing to the
+// it and lets an answer finish meanwhile; the launcher shows that Angelo is still writing.
+// Everything lives in this folder; App.tsx loads it lazily, so it adds nothing to the
 // initial bundle.
 const name = 'Angelo'
 
-export default function Assistant({csrfToken, connect}: {csrfToken?: string; connect?: () => void}) {
+export default function Assistant({user, csrfToken, connect}: {user: string; csrfToken?: string; connect?: () => void}) {
   const [open, setOpen] = useState(false)
-  const [messages, setMessages] = useState<Message[]>([])
+  const conversation = useConversation(user, csrfToken, `${name} could not answer.`)
   const launcher = useRef<HTMLButtonElement>(null)
   const opened = useRef(false)
   // Back on the launcher after closing, so keyboard users stay where they were.
@@ -27,9 +28,10 @@ export default function Assistant({csrfToken, connect}: {csrfToken?: string; con
     document.addEventListener('keydown', escape)
     return () => document.removeEventListener('keydown', escape)
   }, [open])
+  const label = conversation.answering ? `Open ${name}, still answering` : `Open ${name}`
   return <div className="assistant">
     {open
-      ? <AssistantChat name={name} csrfToken={csrfToken} messages={messages} setMessages={setMessages} close={() => setOpen(false)} connect={connect} />
-      : <button ref={launcher} type="button" className="assistant-launcher" aria-label={`Open ${name}`} title={name} aria-haspopup="dialog" onClick={() => setOpen(true)}><BotGlyph /></button>}
+      ? <AssistantChat name={name} conversation={conversation} close={() => setOpen(false)} connect={connect} />
+      : <button ref={launcher} type="button" className="assistant-launcher" aria-label={label} title={label} aria-haspopup="dialog" data-answering={conversation.answering || undefined} onClick={() => setOpen(true)}><AngeloLogo /></button>}
   </div>
 }

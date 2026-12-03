@@ -39,10 +39,13 @@ type Endpoint struct {
 	CertificateSHA256 string
 }
 
-// Message is one turn of a conversation: system, user or assistant.
+// Message is one turn of a conversation: system, user, assistant, or tool for the result
+// of a tool the assistant called.
 type Message struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string     `json:"role"`
+	Content    string     `json:"content"`
+	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string     `json:"tool_call_id,omitempty"`
 }
 
 // Client calls the service. Callers bound each call with its context: a model list takes
@@ -77,17 +80,23 @@ func (c Client) Models(ctx context.Context, endpoint Endpoint) ([]string, error)
 }
 
 // Chat asks the model to continue the conversation and hands each piece of the answer to
-// write as the service streams it.
-func (c Client) Chat(ctx context.Context, endpoint Endpoint, model string, messages []Message, write func(string) error) error {
-	body, err := json.Marshal(map[string]any{"model": model, "messages": messages, "stream": true})
+// write as the service streams it. With tools, the model may instead ask to call some of
+// them: Chat returns those calls, for the caller to run and answer with tool messages.
+func (c Client) Chat(ctx context.Context, endpoint Endpoint, model string, messages []Message, tools []Tool, write func(string) error) ([]ToolCall, error) {
+	request := map[string]any{"model": model, "messages": messages, "stream": true}
+	if len(tools) > 0 {
+		request["tools"] = tools
+	}
+	body, err := json.Marshal(request)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	response, err := c.send(ctx, http.MethodPost, endpoint, "/chat/completions", body, "The service does not have the model "+model+" anymore. Choose another one in the Angelo settings.")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer response.Body.Close()
+	calls := toolCalls{}
 	// Server-sent events: one "data:" line per piece, then "data: [DONE]".
 	lines := bufio.NewScanner(response.Body)
 	lines.Buffer(make([]byte, 64<<10), 1<<20)
@@ -97,12 +106,13 @@ func (c Client) Chat(ctx context.Context, endpoint Endpoint, model string, messa
 			continue
 		}
 		if data = strings.TrimSpace(data); data == "[DONE]" {
-			return nil
+			return calls.complete()
 		}
 		var chunk struct {
 			Choices []struct {
 				Delta struct {
-					Content string `json:"content"`
+					Content   string          `json:"content"`
+					ToolCalls []toolCallDelta `json:"tool_calls"`
 				} `json:"delta"`
 			} `json:"choices"`
 			Error *struct {
@@ -110,27 +120,28 @@ func (c Client) Chat(ctx context.Context, endpoint Endpoint, model string, messa
 			} `json:"error"`
 		}
 		if json.Unmarshal([]byte(data), &chunk) != nil {
-			return errors.New("The service sent an answer that could not be read.")
+			return nil, errors.New("The service sent an answer that could not be read.")
 		}
 		if chunk.Error != nil {
-			return fmt.Errorf("The model could not answer: %s", chunk.Error.Message)
+			return nil, fmt.Errorf("The model could not answer: %s", chunk.Error.Message)
 		}
 		for _, choice := range chunk.Choices {
+			calls.add(choice.Delta.ToolCalls)
 			if choice.Delta.Content == "" {
 				continue
 			}
 			if err := write(choice.Delta.Content); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return nil, ctx.Err()
 	}
 	if lines.Err() != nil {
-		return errors.New("The connection to the service broke off before the answer was complete.")
+		return nil, errors.New("The connection to the service broke off before the answer was complete.")
 	}
-	return nil
+	return calls.complete()
 }
 
 // send makes a request and turns failures into explanations: notFound says what a 404

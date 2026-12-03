@@ -40,6 +40,14 @@ func installPrecheckCommand(model modelai.Model) string {
 	return strings.Join(commands, "; ")
 }
 
+// progressFunctions report how far the setup got. progress prints a marker with a percentage
+// and what is happening; watch reports a download every few seconds while process $1 writes
+// file $2 of $3 bytes, mapped onto the part of the bar from $4 to $5 percent, labelled $6.
+var progressFunctions = strings.Join([]string{
+	`progress() { printf '` + progressMarker + ` %s %s\n' "$1" "$2" >&2; }`,
+	`watch() { local last=-1 size percent; while kill -0 "$1" 2>/dev/null; do size="$(stat -c %s "$2" 2>/dev/null || echo 0)"; (( size > $3 )) && size=$3; percent=$(( $4 + ($5 - $4) * size / $3 )); if [ "$percent" != "$last" ]; then progress "$percent" "$6: $(( size / 1000000 )) of $(( $3 / 1000000 )) MB"; last="$percent"; fi; sleep 3; done; }`,
+}, "\n")
+
 // installCommand sets the server up and prints, as its last line, the certificate
 // fingerprint and the API key it generated. Downloads are verified before use, files are
 // written privately and moved into place, and the key never appears on a command line.
@@ -49,7 +57,11 @@ func installCommand(marker, address string, model modelai.Model) string {
 		`client="${KUBEPHOS_CLIENT:-}"`,
 		`[[ "$client" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { echo "the KubePhos address could not be determined" >&2; exit 1; }`,
 		`put() { cat > "$3.kubephos"; chown "$2" "$3.kubephos"; chmod "$1" "$3.kubephos"; mv -f "$3.kubephos" "$3"; }`,
-		`fetch() { curl --proto '=https' --tlsv1.2 -fsSL --retry 5 --retry-delay 3 --connect-timeout 20 -o "$2" "$1"; printf '%s  %s\n' "$3" "$2" | sha256sum -c --quiet - || { echo "$4 failed its SHA-256 check" >&2; exit 1; }; }`,
+		progressFunctions,
+		// fetch downloads $1 to $2 and checks it against the SHA-256 $3; with a size and a
+		// range of the bar ($5 to $7), it reports its progress meanwhile.
+		`fetch() { curl --proto '=https' --tlsv1.2 -fsSL --retry 5 --retry-delay 3 --connect-timeout 20 -o "$2" "$1" & local pid=$!; if [ -n "${5:-}" ]; then watch "$pid" "$2" "$5" "$6" "$7" "Downloading ${4,}"; fi; wait "$pid" || { echo "$4 could not be downloaded" >&2; exit 1; }; printf '%s  %s\n' "$3" "$2" | sha256sum -c --quiet - || { echo "$4 failed its SHA-256 check" >&2; exit 1; }; }`,
+		`progress 2 "Installing system packages"`,
 		`export DEBIAN_FRONTEND=noninteractive`,
 		`apt-get update -q >&2`,
 		`apt-get install -y -q ca-certificates curl openssl nftables >&2`,
@@ -61,14 +73,19 @@ func installCommand(marker, address string, model modelai.Model) string {
 		`install -d -m 0750 -o kubephos-ai -g kubephos-ai ` + backendsDir,
 		`printf '%s\n' ` + shellQuote(marker) + ` | put 0600 root:root ` + markerFile,
 		`work="$(mktemp -d -p ` + dataDir + `)"; trap 'rm -rf "$work"' EXIT`,
+		`progress 8 "Downloading the model server"`,
 		`fetch ` + shellQuote(serverURL) + ` "$work/server" ` + serverSHA256 + ` "The model server"`,
 		`chown root:root "$work/server"; chmod 0755 "$work/server"; mv -f "$work/server" ` + binary,
-		`fetch ` + shellQuote(model.URL) + ` "$work/model" ` + model.SHA256 + ` "The model"`,
+		// The model is most of the wait: it fills the bar from 12% to 85%.
+		fmt.Sprintf(`fetch %s "$work/model" %s "The model" %d 12 85`, shellQuote(model.URL), model.SHA256, model.SizeBytes),
 		`chown root:kubephos-ai "$work/model"; chmod 0640 "$work/model"; mv -f "$work/model" ` + modelsDir + `/` + model.File,
 		`put 0640 root:kubephos-ai ` + modelsDir + `/` + model.ID + `.yaml <<'KUBEPHOS'`, modelConfig(model) + `KUBEPHOS`,
+		`progress 86 "Installing the inference backend"`,
 		`runuser -u kubephos-ai -- env HOME=` + dataDir + ` LOCALAI_BACKENDS_PATH=` + backendsDir + ` ` + binary + ` backends install ` + llamaBackend + ` >&2`,
 		// Once installed, the backend is root's too: the server can run it but not change it.
-		`chown -R root:kubephos-ai ` + backendsDir + `; chmod -R g-w,o-rwx ` + backendsDir,
+		// It was written under umask 077, so the group gets read, and execute where the owner
+		// has it, explicitly.
+		`chown -R root:kubephos-ai ` + backendsDir + `; chmod -R ` + backendPermissions + ` ` + backendsDir,
 		`key="$(openssl rand -hex 32)"`,
 		`printf 'LOCALAI_API_KEY=%s\n' "$key" | put 0640 root:kubephos-ai ` + environment,
 		`openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -sha256 -days 3650 -nodes -subj /CN=kubephos-ai-server -addext ` + shellQuote("subjectAltName=IP:"+address+",IP:127.0.0.1") + ` -keyout ` + privateKey + ` -out ` + certificate + ` 2>/dev/null`,
@@ -76,6 +93,7 @@ func installCommand(marker, address string, model modelai.Model) string {
 		`put 0600 root:root ` + rulesFile + ` <<KUBEPHOS`, firewallRules() + `KUBEPHOS`,
 		`put 0644 root:root ` + firewallSvc + ` <<'KUBEPHOS'`, firewallFile() + `KUBEPHOS`,
 		`put 0644 root:root ` + serviceUnit + ` <<'KUBEPHOS'`, serviceFile() + `KUBEPHOS`,
+		`progress 94 "Starting the AI server"`,
 		`systemctl daemon-reload`,
 		`systemctl enable --now kubephos-ai-firewall.service kubephos-ai.service >&2`,
 		`printf 'Authorization: Bearer %s\n' "$key" > "$work/auth"`,
@@ -98,9 +116,11 @@ func verifyCommand(marker, model, fingerprint string) string {
 		`work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT`,
 		`sed -n 's/^LOCALAI_API_KEY=/Authorization: Bearer /p' ` + environment + ` > "$work/auth"`,
 		`api() { curl -fsS --cacert ` + certificate + ` -H @"$work/auth" "$@"; }`,
+		// The server hides error details from clients: on a failure, its own log says why.
+		`why() { echo "$1; the model server logged:" >&2; journalctl -u kubephos-ai -n 12 --no-pager -o cat >&2; exit 1; }`,
 		// grep reads everything: with pipefail, grep -q could stop curl mid-answer and fail.
-		`api ` + api + `/models | grep -F ` + shellQuote(`"`+model+`"`) + ` >/dev/null`,
-		`api --max-time 900 -H 'Content-Type: application/json' -d ` + shellQuote(question) + ` ` + api + `/chat/completions | grep -F '"choices"' >/dev/null`,
+		`{ api ` + api + `/models | grep -F ` + shellQuote(`"`+model+`"`) + ` >/dev/null; } || why "the model server does not list the model"`,
+		`{ api --max-time 900 -H 'Content-Type: application/json' -d ` + shellQuote(question) + ` ` + api + `/chat/completions | grep -F '"choices"' >/dev/null; } || why "the model did not answer"`,
 		`test "$(curl -s -o /dev/null -w '%{http_code}' --cacert ` + certificate + ` ` + api + `/models)" = 401`,
 	}, "\n"))
 }

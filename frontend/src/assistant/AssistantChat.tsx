@@ -1,92 +1,70 @@
-import {useEffect, useRef, useState, type Dispatch, type KeyboardEvent, type SetStateAction} from 'react'
+import {useEffect, useRef, useState, type KeyboardEvent} from 'react'
 import {request} from '../api'
 import {ActionIcon} from '../components/ActionIcon'
-import {BotGlyph} from './BotGlyph'
+import {AngeloLogo} from './AngeloLogo'
 import {Markdown} from './Markdown'
-import {streamAnswer, visibleAnswer, type Message} from './conversation'
+import {visibleAnswer, type Message} from './conversation'
+import type {Conversation} from './useConversation'
 
 type Waiting = 'disconnected' | 'disabled' | 'preparing' | 'failed'
 type Status = {status: Waiting | 'connected'; model?: string} | {status: 'checking' | 'unknown'}
 const headline: Record<Status['status'], string> = {checking: 'Checking…', unknown: 'Status unavailable', disconnected: 'Not connected', disabled: 'Turned off', preparing: 'Getting ready', failed: 'Unavailable', connected: 'Online'}
-const suggestions = ['What can KubePhos do?', 'How do I create a Kubernetes cluster?', 'How do I compare two autoscalers?']
-let sequence = 0
+const suggestions = ['What can KubePhos do?', 'Analyse my latest experiment', 'How do I compare two autoscalers?']
 
-// The conversation window. Angelo answers through the local AI service an administrator
-// connected; until there is one, the window explains how, and administrators can open the
-// settings from here. Answers stream in as the model writes them and can be stopped.
-export function AssistantChat({name, csrfToken, messages, setMessages, close, connect}: {name: string; csrfToken?: string; messages: Message[]; setMessages: Dispatch<SetStateAction<Message[]>>; close: () => void; connect?: () => void}) {
+// The conversation window. Angelo answers through the AI model an administrator connected;
+// until there is one, the window explains how, and administrators can open the settings
+// from here. Answers stream in as the model writes them, show what Angelo is looking up in
+// KubePhos meanwhile, and can be stopped; closing the window does not stop them.
+export function AssistantChat({name, conversation, close, connect}: {name: string; conversation: Conversation; close: () => void; connect?: () => void}) {
+  const {messages, answering, ask, retry, stop, clear} = conversation
   const [status, setStatus] = useState<Status>({status: 'checking'})
   const [draft, setDraft] = useState('')
-  const [answering, setAnswering] = useState(false)
   const closeButton = useRef<HTMLButtonElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const end = useRef<HTMLDivElement>(null)
-  const abort = useRef<AbortController | null>(null)
   useEffect(() => {
     const controller = new AbortController()
     void request<Status>('/assistant', {}, undefined, controller.signal).then(setStatus).catch(() => {if (!controller.signal.aborted) setStatus({status: 'unknown'})})
-    return () => {controller.abort(); abort.current?.abort()}
+    return () => controller.abort()
   }, [])
   const connected = status.status === 'connected' ? status : null
-  useEffect(() => {(connected ? input.current : closeButton.current)?.focus()}, [connected])
+  useEffect(() => {(connected ? input.current : closeButton.current)?.focus()}, [connected, answering])
   // Braces matter: browsers may return a promise from scrollIntoView, and an effect may only return a cleanup.
   useEffect(() => {end.current?.scrollIntoView?.({block: 'end'})}, [messages])
 
-  const ask = async (question: string, history: Message[]) => {
-    const text = question.trim()
-    if (!text || answering) return
-    const answer: Message = {id: ++sequence, role: 'assistant', content: ''}
-    const conversation: Message[] = [...history, {id: ++sequence, role: 'user', content: text}]
-    const update = (change: (message: Message) => Message) => setMessages(current => current.map(message => message.id === answer.id ? change(message) : message))
-    setMessages([...conversation, answer])
+  const send = (question: string) => {
+    if (!question.trim() || answering) return
+    ask(question)
     setDraft('')
-    setAnswering(true)
-    const controller = new AbortController()
-    abort.current = controller
-    try {
-      await streamAnswer(conversation, csrfToken, controller.signal, piece => update(message => ({...message, content: message.content + piece})))
-    } catch (cause) {
-      if (!controller.signal.aborted) update(message => ({...message, error: cause instanceof Error ? cause.message : `${name} could not answer.`}))
-    } finally {
-      abort.current = null
-      setAnswering(false)
-      // A stopped answer keeps what was written; one stopped before any word goes away.
-      if (controller.signal.aborted) setMessages(current => current.filter(message => message.id !== answer.id || message.content))
-      input.current?.focus()
-    }
-  }
-  const retry = () => {
-    const index = messages.map(message => message.role).lastIndexOf('user')
-    if (index >= 0) void ask(messages[index].content, messages.slice(0, index))
   }
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
     event.preventDefault()
-    void ask(draft, messages)
+    send(draft)
   }
   const last = messages[messages.length - 1]
 
   return <section className="assistant-chat" id="assistant-chat" role="dialog" aria-label={name}>
     <header>
-      <span className="assistant-avatar"><BotGlyph /></span>
+      <span className="assistant-avatar"><AngeloLogo /></span>
       <span className="assistant-title" data-status={status.status}><strong>{name}</strong><span>{headline[status.status]}{connected && ` · ${connected.model}`}</span></span>
-      {connected && messages.length > 0 && <button type="button" className="icon-button" aria-label="New conversation" title="New conversation" disabled={answering} onClick={() => setMessages([])}><NewGlyph /></button>}
+      {connected && messages.length > 0 && <button type="button" className="icon-button" aria-label="New conversation" title="New conversation" disabled={answering} onClick={clear}><NewGlyph /></button>}
       <button ref={closeButton} type="button" className="icon-button" aria-label={`Close ${name}`} title="Close" onClick={close}><ActionIcon name="close" /></button>
     </header>
     <div className="assistant-messages" role="log" aria-label="Conversation" aria-busy={answering}>
       {connected && <>
-        <div className="assistant-message" data-author="assistant"><p>Hi, I’m {name}, the KubePhos assistant. Ask me how KubePhos works: clusters, experiments, strategies and results.</p></div>
-        {messages.length === 0 && <div className="assistant-suggestions" aria-label="Suggested questions">{suggestions.map(suggestion => <button key={suggestion} type="button" onClick={() => void ask(suggestion, messages)}>{suggestion}</button>)}</div>}
+        <div className="assistant-message" data-author="assistant"><p>Hi, I’m {name}, the KubePhos assistant. Ask me how KubePhos works, or about your clusters, experiments and results: I can look them up and analyze them with you.</p></div>
+        {messages.length === 0 && <div className="assistant-suggestions" aria-label="Suggested questions">{suggestions.map(suggestion => <button key={suggestion} type="button" onClick={() => send(suggestion)}>{suggestion}</button>)}</div>}
         {messages.map(message => <Bubble key={message.id} message={message} answering={answering && message === last} retry={message === last && message.error ? retry : undefined} />)}
       </>}
       {status.status in waiting && <StatusCard status={status.status as Waiting} connect={connect && (() => {close(); connect()})} />}
       <div ref={end} />
     </div>
-    <form className="assistant-composer" onSubmit={event => {event.preventDefault(); void ask(draft, messages)}}>
+    <form className="assistant-composer" onSubmit={event => {event.preventDefault(); send(draft)}}>
       <div className="assistant-input">
         <textarea ref={input} rows={1} value={draft} disabled={!connected} maxLength={8000} placeholder={connected ? `Message ${name}…` : `${name} is not available yet`} aria-label={`Message ${name}`} onChange={event => setDraft(event.target.value)} onKeyDown={keyDown} />
         {answering
-          ? <button type="button" className="assistant-send" aria-label="Stop answer" title="Stop" onClick={() => abort.current?.abort()}><StopGlyph /></button>
+          ? <button type="button" className="assistant-send" aria-label="Stop answer" title="Stop" onClick={stop}><StopGlyph /></button>
           : <button type="submit" className="assistant-send" aria-label="Send" title="Send" disabled={!connected || !draft.trim()}><SendGlyph /></button>}
       </div>
       {connected && <p className="assistant-note">{name} runs on {connected.model} on its AI server and can make mistakes.</p>}
@@ -98,9 +76,10 @@ function Bubble({message, answering, retry}: {message: Message; answering: boole
   if (message.role === 'user') return <div className="assistant-message" data-author="user"><p>{message.content}</p></div>
   if (message.error) return <div className="assistant-message" data-author="assistant" data-error="" role="alert"><p>{message.error}</p>{retry && <button type="button" className="assistant-retry" onClick={retry}>Try again</button>}</div>
   const {text, thinking} = visibleAnswer(message.content)
+  const working = message.activity ?? (thinking ? 'Thinking' : undefined)
   return <div className="assistant-message" data-author="assistant">
     {text && <Markdown text={text} />}
-    {answering && !text && <span className="assistant-typing" aria-label={thinking ? 'Thinking' : 'Writing'}>{thinking && <span>Thinking</span>}<i /><i /><i /></span>}
+    {answering && (!text || message.activity) && <span className="assistant-typing" role="status" aria-label={working ?? 'Writing'}>{working && <span>{working}</span>}<i /><i /><i /></span>}
   </div>
 }
 
