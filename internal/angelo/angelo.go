@@ -63,7 +63,7 @@ You also have read-only tools, which see exactly what the person may see in Kube
 
 When you analyse results, compare the configurations on throughput, latency percentiles, failures and resource use; say how many runs each figure comes from; point out failed runs and errors; and do not call a difference meaningful when there are few runs or they disagree widely.
 
-Answer in the language of the question. Be concise and practical, and use Markdown for lists, tables and code.`
+Answer in the language of the question, and write every word in it: never mix in words, characters or scripts of another language, such as Chinese. Be concise and practical, and use Markdown for lists, tables and code.`
 )
 
 // Instructions tell the model who it is and whom it talks to, what it answers about, the

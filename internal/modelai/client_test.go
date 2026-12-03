@@ -38,7 +38,10 @@ func TestPinnedEndpointsTrustOnlyTheirOwnCertificate(t *testing.T) {
 
 func TestChatOffersToolsAndReassemblesTheCallsItStreams(t *testing.T) {
 	var request struct {
-		Tools []struct {
+		Temperature float64 `json:"temperature"`
+		TopP        float64 `json:"top_p"`
+		TopK        int     `json:"top_k"`
+		Tools       []struct {
 			Type     string `json:"type"`
 			Function struct {
 				Name       string          `json:"name"`
@@ -61,9 +64,12 @@ func TestChatOffersToolsAndReassemblesTheCallsItStreams(t *testing.T) {
 	defer server.Close()
 	written := ""
 	tools := []Tool{{Name: "list_experiments", Description: "List experiments.", Parameters: json.RawMessage(`{"type":"object"}`)}}
-	calls, err := Client{}.Chat(context.Background(), Endpoint{BaseURL: server.URL}, "qwen3-8b", []Message{{Role: "user", Content: "Hi"}}, tools, func(piece string) error { written += piece; return nil })
+	calls, err := Client{}.Chat(context.Background(), Endpoint{BaseURL: server.URL}, "qwen3-8b", SamplingFor(false), []Message{{Role: "user", Content: "Hi"}}, tools, func(piece string) error { written += piece; return nil })
 	if err != nil || written != "Let me check." {
 		t.Fatalf("answer: %q %v", written, err)
+	}
+	if request.Temperature != 0.7 || request.TopP != 0.8 || request.TopK != 20 {
+		t.Fatalf("sampling: %+v", request)
 	}
 	if len(request.Tools) != 1 || request.Tools[0].Type != "function" || request.Tools[0].Function.Name != "list_experiments" || string(request.Tools[0].Function.Parameters) != `{"type":"object"}` {
 		t.Fatalf("tools offered: %+v", request.Tools)
@@ -88,7 +94,7 @@ func TestThinkingSentApartIsWrittenBetweenThinkTags(t *testing.T) {
 			_, _ = w.Write([]byte("data: [DONE]\n\n"))
 		}))
 		written := ""
-		_, err := Client{}.Chat(context.Background(), Endpoint{BaseURL: server.URL}, "qwen3-8b", []Message{{Role: "user", Content: "Hi"}}, nil, func(piece string) error { written += piece; return nil })
+		_, err := Client{}.Chat(context.Background(), Endpoint{BaseURL: server.URL}, "qwen3-8b", SamplingFor(true), []Message{{Role: "user", Content: "Hi"}}, nil, func(piece string) error { written += piece; return nil })
 		server.Close()
 		if err != nil || written != "<think>The user asks who I am.</think>I am Angelo." {
 			t.Fatalf("%s: %q %v", field, written, err)

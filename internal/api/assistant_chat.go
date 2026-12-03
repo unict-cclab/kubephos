@@ -87,7 +87,7 @@ func (s *Server) assistantChat(w http.ResponseWriter, r *http.Request) {
 	}
 	instructions += "\n\n" + angelo.ReasoningSwitch(input.Reasoning)
 	conversation := append([]modelai.Message{{Role: "system", Content: instructions}}, input.Messages...)
-	err = s.answer(ctx, endpoint, connection.Model, conversation, mcp.NewToolbox(data), send)
+	err = s.answer(ctx, endpoint, connection.Model, modelai.SamplingFor(input.Reasoning), conversation, mcp.NewToolbox(data), send)
 	switch {
 	case err == nil, r.Context().Err() != nil:
 		// Done, or the user stopped the answer.
@@ -101,14 +101,14 @@ func (s *Server) assistantChat(w http.ResponseWriter, r *http.Request) {
 // answer lets the model look things up with its tools until it answers. Each round streams
 // what the model writes; when it asks for tools, they run and their results go back to it.
 // The last round offers no tools, so the model has to answer with what it found.
-func (s *Server) answer(ctx context.Context, endpoint modelai.Endpoint, model string, conversation []modelai.Message, tools mcp.Toolbox, send func(map[string]string) error) error {
+func (s *Server) answer(ctx context.Context, endpoint modelai.Endpoint, model string, sampling modelai.Sampling, conversation []modelai.Message, tools mcp.Toolbox, send func(map[string]string) error) error {
 	for round := 0; ; round++ {
 		offered := tools.Definitions()
 		if round == assistantToolRounds {
 			offered = nil
 		}
 		var written strings.Builder
-		calls, err := s.modelServer.Chat(ctx, endpoint, model, conversation, offered, func(piece string) error {
+		calls, err := s.modelServer.Chat(ctx, endpoint, model, sampling, conversation, offered, func(piece string) error {
 			written.WriteString(piece)
 			return send(map[string]string{"delta": piece})
 		})
