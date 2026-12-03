@@ -30,11 +30,21 @@ func New() *Client {
 }
 
 func (c *Client) Run(ctx context.Context, target Target, privateKey, command string) (string, error) {
-	return c.RunWithInput(ctx, target, privateKey, command, nil)
+	return c.run(ctx, target, privateKey, command, nil, nil)
 }
 
 // RunWithInput streams a payload over the authenticated SSH session.
 func (c *Client) RunWithInput(ctx context.Context, target Target, privateKey, command string, input io.Reader) (string, error) {
+	return c.run(ctx, target, privateKey, command, input, nil)
+}
+
+// RunStreaming hands each line the command prints to line as soon as it is complete, for
+// long commands that report their progress; it returns the whole output like Run.
+func (c *Client) RunStreaming(ctx context.Context, target Target, privateKey, command string, line func(string)) (string, error) {
+	return c.run(ctx, target, privateKey, command, nil, line)
+}
+
+func (c *Client) run(ctx context.Context, target Target, privateKey, command string, input io.Reader, line func(string)) (string, error) {
 	client, err := c.connect(ctx, target, privateKey)
 	if err != nil {
 		return "", err
@@ -46,14 +56,16 @@ func (c *Client) RunWithInput(ctx context.Context, target Target, privateKey, co
 	}
 	defer session.Close()
 	session.Stdin = input
+	output := &lineWriter{line: line}
+	session.Stdout, session.Stderr = output, output
 	type result struct {
 		value []byte
 		err   error
 	}
 	completed := make(chan result, 1)
 	go func() {
-		value, err := session.CombinedOutput(cancellableCommand(command))
-		completed <- result{value: value, err: err}
+		err := session.Run(cancellableCommand(command))
+		completed <- result{value: output.bytes(), err: err}
 	}()
 	select {
 	case <-ctx.Done():

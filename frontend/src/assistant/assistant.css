@@ -1,39 +1,154 @@
-/* Angelo: the launcher in the bottom-right corner and, in its place, its chat window; above the page and its
-   navigation, below dialogs and notifications, which use the browser top layer. The page
-   already ends with enough room for the launcher, so it never covers the last content. */
+/* Angelo: the launcher in the bottom-right corner and, in its place, the chat window; above
+   the page and its navigation, below dialogs and notifications, which use the browser top
+   layer. The page already ends with enough room for the launcher. Also the settings page. */
 @layer shell {
-  .assistant { position: fixed; right: max(24px, env(safe-area-inset-right)); bottom: max(24px, env(safe-area-inset-bottom)); z-index: 40; display: grid; justify-items: end; gap: 12px; }
-  .assistant-launcher { display: grid; place-items: center; width: 52px; height: 52px; padding: 0; border: 0; border-radius: 50%; background: var(--foreground); color: var(--background); box-shadow: var(--shadow-md); cursor: pointer; transition: transform .15s var(--ease-out, ease-out); }
+  .assistant { position: fixed; right: max(24px, env(safe-area-inset-right)); bottom: max(24px, env(safe-area-inset-bottom)); z-index: 40; display: grid; justify-items: end; }
+  .assistant svg, .assistant-settings svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .assistant-launcher { position: relative; display: grid; place-items: center; width: 52px; height: 52px; padding: 0; border: 0; border-radius: 50%; background: var(--foreground); color: var(--background); box-shadow: var(--shadow-md); cursor: pointer; transition: transform .15s var(--ease-out, ease-out); }
   .assistant-launcher:hover { transform: scale(1.06); }
-  .assistant svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-
-  .assistant-chat { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; width: min(380px, calc(100vw - 48px)); height: min(600px, calc(100dvh - 48px)); overflow: hidden; border: 1px solid var(--border); border-radius: 16px; background: var(--card); color: var(--foreground); box-shadow: var(--shadow-md); transform-origin: bottom right; animation: assistant-open .18s var(--ease-out, ease-out); }
-  @keyframes assistant-open { from { opacity: 0; transform: translateY(8px) scale(.98); } }
-
-  .assistant-chat > header { display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 16px; border-bottom: 1px solid var(--border); }
+  .assistant-launcher svg { width: 26px; height: 26px; }
+  /* Angelo is still writing an answer while its window is closed. */
+  .assistant-launcher[data-answering]::after { content: ""; position: absolute; top: 2px; right: 2px; width: 12px; height: 12px; border: 2px solid var(--background); border-radius: 50%; background: var(--blue); animation: assistant-pulse 1.4s ease-in-out infinite; }
+  @keyframes assistant-pulse { 50% { opacity: .45; } }
   .assistant-avatar { display: grid; flex: none; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--foreground); color: var(--background); }
-  .assistant-avatar svg { width: 20px; height: 20px; }
+
+  /* The window */
+  .assistant-chat { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; width: min(400px, calc(100vw - 48px)); height: min(640px, calc(100dvh - 48px)); overflow: hidden; border: 1px solid var(--border); border-radius: 16px; background: var(--card); color: var(--foreground); box-shadow: var(--shadow-md); transform-origin: bottom right; animation: assistant-open .18s var(--ease-out, ease-out); }
+  @keyframes assistant-open { from { opacity: 0; transform: translateY(8px) scale(.98); } }
+  .assistant-chat > header { display: flex; align-items: center; gap: 4px; padding: 12px 10px 12px 16px; border-bottom: 1px solid var(--border); }
+  .assistant-chat > header .assistant-avatar { margin-right: 8px; }
   .assistant-title { display: grid; flex: 1; min-width: 0; line-height: 1.3; }
-  .assistant-title span { display: inline-flex; align-items: center; gap: 6px; color: var(--muted-foreground); font-size: 13px; }
-  .assistant-title span::before { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); content: ""; }
+  .assistant-title > span { display: inline-flex; align-items: center; gap: 6px; overflow: hidden; color: var(--muted-foreground); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+  /* Status dots: grey by default, green when online, amber when not connected. */
+  .assistant-title > span::before, .assistant-summary::after { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--muted-foreground); content: ""; }
+  .assistant-title[data-status="connected"] > span::before, .assistant-summary[data-status="connected"]::after { background: var(--success-foreground); }
+  .assistant-title[data-status="preparing"] > span::before { background: var(--blue); }
+  .assistant-title[data-status="failed"] > span::before { background: var(--error-foreground); }
+  .assistant-title[data-status="disconnected"] > span::before, .assistant-summary[data-status="disconnected"]::after { background: var(--amber); }
+  .assistant-summary[data-status="preparing"]::after { background: var(--blue); }
+  .assistant-summary[data-status="failed"]::after { background: var(--error-foreground); }
 
-  .assistant-messages { display: flex; flex-direction: column; gap: 8px; padding: 16px; overflow-y: auto; overscroll-behavior: contain; }
-  .assistant-message { max-width: 82%; margin: 0; padding: 8px 12px; border-radius: 14px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+  /* Messages */
+  .assistant-messages { display: flex; flex-direction: column; gap: 10px; padding: 16px; overflow-y: auto; overscroll-behavior: contain; }
+  .assistant-message { display: grid; justify-items: start; gap: 8px; max-width: 85%; padding: 9px 13px; border-radius: 16px; line-height: 1.5; overflow-wrap: anywhere; }
   .assistant-message[data-author="assistant"] { align-self: flex-start; border-bottom-left-radius: 4px; background: var(--muted); }
+  .assistant-message[data-author="user"] { align-self: flex-end; border-bottom-right-radius: 4px; background: var(--foreground); color: var(--background); white-space: pre-wrap; }
+  .assistant-message[data-error] { border: 1px solid color-mix(in srgb, var(--error-foreground) 35%, transparent); background: color-mix(in srgb, var(--error-foreground) 8%, var(--card)); }
+  .assistant-message > :is(p, ul, ol, pre) { max-width: 100%; margin: 0; }
+  .assistant-message :is(ul, ol) { display: grid; gap: 2px; padding-left: 20px; }
+  .assistant-message .markdown-heading { font-weight: 600; }
+  .assistant-message code { padding: 1px 5px; border-radius: 4px; background: color-mix(in srgb, var(--foreground) 8%, transparent); font: .9em var(--font-mono, monospace); }
+  .assistant-message pre { overflow-x: auto; padding: 10px 12px; border-radius: 8px; background: color-mix(in srgb, var(--foreground) 7%, transparent); }
+  .assistant-message pre code { padding: 0; background: none; }
+  .assistant-retry { padding: 0; border: 0; background: none; color: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
+  .assistant-typing { display: inline-flex; align-items: center; gap: 4px; min-height: 22px; color: var(--muted-foreground); font-size: 13px; }
+  .assistant-typing > span { margin-right: 4px; }
+  .assistant-typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--muted-foreground); animation: assistant-typing 1s ease-in-out infinite; }
+  .assistant-typing i:nth-of-type(2) { animation-delay: .15s; }
+  .assistant-typing i:nth-of-type(3) { animation-delay: .3s; }
+  @keyframes assistant-typing { 50% { opacity: .3; transform: translateY(-2px); } }
+  .assistant-suggestions { display: grid; justify-items: start; gap: 6px; margin-top: 4px; }
+  .assistant-suggestions button { padding: 7px 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--card); color: var(--foreground); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+  .assistant-suggestions button:hover { background: var(--muted); }
 
-  .assistant-composer { display: flex; align-items: flex-end; gap: 8px; padding: 12px; border-top: 1px solid var(--border); }
-  .assistant-composer textarea { flex: 1; min-width: 0; height: 40px; padding: 9px 12px; resize: none; border-radius: 20px; }
-  .assistant-send { display: grid; flex: none; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: var(--muted); color: var(--muted-foreground); }
-  .assistant-send svg { width: 20px; height: 20px; }
+  /* Composer */
+  .assistant-composer { display: grid; gap: 6px; padding: 10px 12px 12px; border-top: 1px solid var(--border); }
+  .assistant-input { display: flex; align-items: flex-end; gap: 6px; padding: 4px 4px 4px 14px; border: 1px solid var(--field-border); border-radius: 22px; background: var(--background); }
+  .assistant-input:focus-within { border-color: var(--ring); }
+  .assistant-input textarea { flex: 1; min-width: 0; min-height: 34px; max-height: 140px; padding: 7px 0; border: 0; outline: 0; background: transparent; resize: none; field-sizing: content; box-shadow: none; }
+  .assistant-send { display: grid; flex: none; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: var(--foreground); color: var(--background); cursor: pointer; }
+  .assistant-send:disabled { background: var(--muted); color: var(--muted-foreground); cursor: default; }
+  .assistant-send svg { width: 18px; height: 18px; }
+  .assistant-note { margin: 0; color: var(--muted-foreground); font-size: 12px; text-align: center; }
+  /* Reasoning: a switch beside Send, and what Angelo thought, folded above its answer. */
+  .assistant-reasoning { display: inline-flex; flex: none; align-items: center; gap: 5px; height: 34px; padding: 0 11px 0 8px; border: 1px solid var(--border); border-radius: 17px; background: transparent; color: var(--muted-foreground); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; transition: background .15s, color .15s, border-color .15s; }
+  .assistant-reasoning:hover:not(:disabled) { border-color: var(--muted-foreground); color: var(--foreground); }
+  .assistant-reasoning svg { width: 17px; height: 17px; }
+  /* On, the switch is filled and its bulb lit, so its state shows at a glance. */
+  .assistant-reasoning[aria-pressed="true"], .assistant-reasoning[aria-pressed="true"]:hover:not(:disabled) { border-color: var(--blue); background: var(--blue); color: var(--background); }
+  .assistant-reasoning:disabled { cursor: default; opacity: .6; }
+  .assistant-thoughts { max-width: 100%; color: var(--muted-foreground); font-size: 13px; }
+  .assistant-thoughts summary { cursor: pointer; }
+  .assistant-thoughts p { margin: 6px 0 0; padding-left: 10px; border-left: 2px solid var(--border); white-space: pre-wrap; }
 
-  /* On a phone the window spans the screen. */
+  /* Until a service is connected: what Angelo needs, and the way there. */
+  .assistant-connect { display: grid; justify-items: center; gap: 10px; margin: auto 0; padding: 8px 12px; text-align: center; }
+  .assistant-connect-icon { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; background: var(--muted); }
+  .assistant-connect p { margin: 0; color: var(--muted-foreground); line-height: 1.45; }
+  .assistant-connect .button { margin-top: 6px; }
+
+  /* Settings page */
+  .assistant-settings { display: grid; gap: 18px; }
+  .assistant-summary { position: relative; display: flex; align-items: center; gap: 14px; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--muted); }
+  .assistant-summary .assistant-avatar { width: 44px; height: 44px; }
+  .assistant-summary > span:last-of-type { display: grid; gap: 2px; }
+  .assistant-summary > span:last-of-type > span { color: var(--muted-foreground); }
+  .assistant-summary::after { position: absolute; top: 16px; right: 16px; width: 9px; height: 9px; }
+  .assistant-badge { padding: 1px 8px; border-radius: 999px; background: var(--foreground); color: var(--background); font-size: 11px; font-style: normal; font-weight: 600; letter-spacing: .02em; }
+
+  /* The two ways to connect Angelo, while it is not connected. */
+  .assistant-paths { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; }
+  .assistant-path { position: relative; display: grid; align-content: start; justify-items: start; gap: 8px; padding: 18px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); }
+  .assistant-path[data-suggested] { border-color: var(--foreground); box-shadow: inset 0 0 0 1px var(--foreground); }
+  .assistant-path p { margin: 0 0 4px; color: var(--muted-foreground); line-height: 1.5; }
+  .assistant-path .assistant-badge { position: absolute; top: 16px; right: 16px; }
+
+  /* The AI server: resources, setup progress and protections. */
+  .assistant-server { display: grid; gap: 16px; padding: 18px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); }
+  .assistant-server > header { display: flex; align-items: center; gap: 12px; }
+  .assistant-server > header > span:last-child { display: grid; gap: 2px; }
+  .assistant-server > header > span:last-child > span { color: var(--muted-foreground); font-size: 13px; font-family: var(--font-mono); }
+  .assistant-server-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; background: var(--muted); }
+  .assistant-server-specs { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin: 0; }
+  .assistant-server-specs > div { padding: 10px 12px; border-radius: 8px; background: var(--muted); }
+  .assistant-server-specs dt { color: var(--muted-foreground); font-size: 12px; }
+  .assistant-server-specs dd { margin: 2px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+  .assistant-steps { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+  .assistant-steps li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .assistant-steps li > span { flex: none; width: 10px; height: 10px; border: 2px solid var(--field-border); border-radius: 50%; }
+  .assistant-steps li[data-status="succeeded"] > span { border-color: var(--success-foreground); background: var(--success-foreground); }
+  .assistant-steps li[data-status="running"] > span { border-color: var(--blue); border-right-color: transparent; animation: assistant-spin .9s linear infinite; }
+  .assistant-steps li[data-status="failed"] > span { border-color: var(--error-foreground); background: var(--error-foreground); }
+  .assistant-steps em { margin-left: auto; color: var(--muted-foreground); font-size: 13px; font-style: normal; }
+  .assistant-progress { display: grid; flex-basis: 100%; gap: 6px; padding-left: 20px; }
+  .assistant-progress [role="progressbar"] { height: 6px; overflow: hidden; border-radius: 999px; background: var(--muted); }
+  .assistant-progress i { display: block; height: 100%; border-radius: inherit; background: var(--blue); transition: width .6s ease; }
+  .assistant-progress small { color: var(--muted-foreground); font-size: 12px; font-variant-numeric: tabular-nums; }
+  @keyframes assistant-spin { to { transform: rotate(360deg); } }
+  .assistant-server-error { margin: 0; padding: 12px 14px; border-radius: 8px; background: color-mix(in srgb, var(--error-foreground) 10%, var(--card)); line-height: 1.5; }
+  .assistant-protections { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+  .assistant-protections li { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted-foreground); font-size: 12px; }
+  .assistant-protections li::before { width: 6px; height: 6px; border-radius: 50%; background: var(--success-foreground); content: ""; }
+
+  /* Choices in the guided creation: servers, sizes and models as selectable cards. */
+  .assistant-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 10px; margin: 0; padding: 0; border: 0; }
+  .assistant-choices > legend { margin-bottom: 10px; padding: 0; font-weight: 600; }
+  .assistant-models { grid-template-columns: 1fr; }
+  .assistant-choice { position: relative; display: grid; gap: 4px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); cursor: pointer; }
+  .assistant-choice:has(input:checked) { border-color: var(--foreground); box-shadow: inset 0 0 0 1px var(--foreground); }
+  .assistant-choice:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .assistant-choice:has(input:disabled) { cursor: not-allowed; opacity: .55; }
+  .assistant-choice input { position: absolute; opacity: 0; pointer-events: none; }
+  .assistant-choice > strong { display: flex; align-items: center; gap: 8px; }
+  .assistant-choice > span { color: var(--muted-foreground); font-size: 13px; }
+  .assistant-choice > small { font-size: 12px; }
+  .assistant-choice > small[data-fit="recommended"] { color: var(--success-foreground); }
+  .assistant-choice > small[data-fit="slow"] { color: var(--amber); }
+  .assistant-choice > small[data-fit="unavailable"] { color: var(--error-foreground); }
+  .assistant-choice meter { width: 100%; height: 6px; }
+  .assistant-warning { margin: 0; color: var(--amber); }
+  .assistant-test { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+  .assistant-test > span { color: var(--amber); font-size: 14px; }
+  .assistant-test > span[data-ok] { color: var(--success-foreground); }
+
   @media (max-width: 640px) {
     .assistant { right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom)); }
     .assistant-launcher { width: 48px; height: 48px; }
     .assistant-chat { width: calc(100vw - 32px); height: calc(100dvh - 32px); }
   }
   @media (prefers-reduced-motion: reduce) {
-    .assistant-launcher { transition: none; }
-    .assistant-chat { animation: none; }
+    .assistant-launcher, .assistant-reasoning { transition: none; }
+    .assistant-chat, .assistant-typing i, .assistant-steps li > span, .assistant-launcher[data-answering]::after { animation: none; }
+    .assistant-progress i { transition: none; }
   }
 }

@@ -13,10 +13,11 @@ import {Views} from './components/Views'
 import type {Application, Session, View} from './types'
 import {retriesOnlyClusterMesh} from './clusterRetry'
 import {hashView} from './detailRoute'
-import {currentSection, isNavigableView, navigationTargets, visibleNavigation} from './navigation'
+import {administratorView, currentSection, isNavigableView, navigationTargets, visibleNavigation} from './navigation'
 import {AccountMenu} from './components/AccountMenu'
 import {SectionContext} from './components/ResourceListHeading'
 import {CommandPalette, isPaletteShortcut, paletteShortcut} from './components/CommandPalette'
+import {forgetConversation} from './assistant/storage'
 
 const Assistant = lazy(() => import('./assistant/Assistant'))
 
@@ -101,6 +102,15 @@ function PlatformApp() {
     return () => window.removeEventListener('hashchange', update)
   }, [])
 
+  // Someone who is not an administrator and opens a page only administrators have, from a
+  // link or by typing its address, lands on the home page instead.
+  const memberSignedIn = Boolean(session?.authenticated) && session?.user?.role !== 'admin'
+  useEffect(() => {
+    if (!memberSignedIn || !administratorView(view)) return
+    window.history.replaceState(null, '', '#overview')
+    setView('overview')
+  }, [memberSignedIn, view])
+
   const navigate = (next: View, hash = next as string) => {
     if (mobileNavigationOpen) mobileNavigationButton.current?.focus()
     setMobileNavigationOpen(false)
@@ -119,6 +129,8 @@ function PlatformApp() {
   const common = useMemo(() => ({session: session ?? {authenticated: false}, applications: data.applications, artifacts: data.artifacts, connections: data.connections, credentials: data.credentials, onDone: afterMutation}), [afterMutation, data.applications, data.artifacts, data.connections, data.credentials, session])
 
   const logout = async () => {
+    // Angelo's conversation stays in the tab: it must not outlive the session.
+    forgetConversation()
     try {
 	  const result = await request<{logoutURL: string}>('/auth/logout', {method: 'POST', body: '{}'}, session?.csrfToken)
 	  window.location.assign(result.logoutURL)
@@ -216,7 +228,7 @@ function PlatformApp() {
   return <>
     {confirmationDialog}
     {paletteOpen && <CommandPalette items={navigationTargets(isAdmin)} close={() => setPaletteOpen(false)} select={navigate} />}
-    <Suspense fallback={null}><Assistant /></Suspense>
+    <Suspense fallback={null}><Assistant user={session.user?.id ?? ''} csrfToken={session.csrfToken} connect={isAdmin ? () => navigate('assistant') : undefined} /></Suspense>
     <div className={`app-shell${railCollapsed ? ' is-nav-collapsed' : ''}`}>
       <aside className="app-sidebar" onKeyDown={event => {if (event.key === 'Escape' && mobileNavigationOpen) closeMobileNavigation()}}>
         <div className="app-sidebar-head">

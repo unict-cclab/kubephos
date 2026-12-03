@@ -34,6 +34,25 @@ describe('application navigation', () => {
     window.location.hash = 'overview'
   })
 
+  it('opens the home page for a user who is not an administrator on a page only administrators have', async () => {
+    const usual = vi.mocked(request).getMockImplementation()!
+    vi.mocked(request).mockImplementation(async (path: string) => path === '/auth/status' ? {authenticated: true, user: {id: 'u1', username: 'bob', role: 'user'}} : usual(path))
+    try {
+      window.location.hash = 'assistant'
+      render(<App />)
+      expect(await screen.findByText('Current view: overview')).toBeInTheDocument()
+      expect(window.location.hash).toBe('#overview')
+    } finally {
+      vi.mocked(request).mockImplementation(usual)
+    }
+  })
+
+  it('lets administrators open their pages by address', async () => {
+    window.location.hash = 'assistant'
+    render(<App />)
+    expect(await screen.findByText('Current view: assistant')).toBeInTheDocument()
+  })
+
   it('closes the phone menu with Esc, also from the button that opened it', async () => {
     render(<App />)
     const toggle = await screen.findByRole('button', {name: 'Open navigation'})

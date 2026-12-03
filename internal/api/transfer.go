@@ -57,7 +57,7 @@ func transferError(response http.ResponseWriter, err error) {
 	// Database/storage failures can include secret JSON values in DETAIL. Only
 	// known, actionable errors may reach clients or logs.
 	message := "Could not transfer instance state. Check that the archive is valid and the destination is a fresh installation."
-	for _, known := range []error{storage.ErrTransferBusy, storage.ErrTransferTarget, storage.ErrTransferSchema, transfer.ErrArchive} {
+	for _, known := range []error{storage.ErrTransferBusy, storage.ErrTransferTarget, storage.ErrTransferSchema, storage.ErrTransferUpgrade, transfer.ErrArchive} {
 		if errors.Is(err, known) {
 			message = known.Error()
 		}

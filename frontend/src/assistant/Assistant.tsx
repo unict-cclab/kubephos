@@ -1,16 +1,20 @@
 import {useEffect, useRef, useState} from 'react'
+import {AngeloLogo} from './AngeloLogo'
 import {AssistantChat} from './AssistantChat'
-import {BotGlyph} from './BotGlyph'
+import {useConversation} from './useConversation'
 import './assistant.css'
 
 // Angelo, the KubePhos assistant: a button in the bottom-right corner that opens a chat in
-// its place. The answers will come from a local LLM; until then the chat only says it is
-// coming next. Everything lives in this folder; App.tsx loads it lazily, so it adds nothing
-// to the initial bundle.
+// its place. It answers through a local AI service that administrators connect in its
+// settings, which `connect` opens. The conversation lives here, so closing the window keeps
+// it and lets an answer finish meanwhile; the launcher shows that Angelo is still writing.
+// Everything lives in this folder; App.tsx loads it lazily, so it adds nothing to the
+// initial bundle.
 const name = 'Angelo'
 
-export default function Assistant() {
+export default function Assistant({user, csrfToken, connect}: {user: string; csrfToken?: string; connect?: () => void}) {
   const [open, setOpen] = useState(false)
+  const conversation = useConversation(user, csrfToken, `${name} could not answer.`)
   const launcher = useRef<HTMLButtonElement>(null)
   const opened = useRef(false)
   // Back on the launcher after closing, so keyboard users stay where they were.
@@ -24,9 +28,10 @@ export default function Assistant() {
     document.addEventListener('keydown', escape)
     return () => document.removeEventListener('keydown', escape)
   }, [open])
+  const label = conversation.answering ? `Open ${name}, still answering` : `Open ${name}`
   return <div className="assistant">
     {open
-      ? <AssistantChat name={name} close={() => setOpen(false)} />
-      : <button ref={launcher} type="button" className="assistant-launcher" aria-label={`Open ${name}`} title={name} aria-haspopup="dialog" onClick={() => setOpen(true)}><BotGlyph /></button>}
+      ? <AssistantChat name={name} conversation={conversation} close={() => setOpen(false)} connect={connect} />
+      : <button ref={launcher} type="button" className="assistant-launcher" aria-label={label} title={label} aria-haspopup="dialog" data-answering={conversation.answering || undefined} onClick={() => setOpen(true)}><AngeloLogo /></button>}
   </div>
 }

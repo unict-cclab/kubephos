@@ -144,8 +144,8 @@ type loadScenario struct {
 
 func (MaterializerPlugin) Manifest() plugins.Manifest {
 	return plugins.Manifest{
-		ID: materializerID, Name: "LocalAI application materializer", Version: materializerVersion,
-		Description:     "Materializes configurable LocalAI application resources into standard artifacts.",
+		ID: materializerID, Name: "AI model application materializer", Version: materializerVersion,
+		Description:     "Materializes configurable AI model application resources into standard artifacts.",
 		Schema:          json.RawMessage(`{"type":"object","required":["applicationRef"],"additionalProperties":false,"properties":{"applicationRef":{"type":"string","title":"Application","format":"kubephos-application-ref"},"values":{"type":"object","title":"Application settings","x-kubephos-schema-from-application":"applicationRef"}}}`),
 		ArtifactOutputs: []domain.ArtifactContract{{Type: "ManifestSet", Version: "v1alpha1"}, {Type: "WorkloadTargets", Version: "v1alpha1"}, {Type: "ServiceEndpoints", Version: "v1alpha1"}, {Type: "LoadScenarioSet", Version: "v1alpha1"}},
 		Capabilities:    []string{"applications.materialize"},
@@ -232,7 +232,7 @@ func (MaterializerPlugin) Verify(ctx context.Context, step domain.PlanStep, raw 
 	if err := ctx.Err(); err != nil {
 		return domain.HealthReport{}, err
 	}
-	return healthy("LocalAI application resources are reproducible and internally consistent"), nil
+	return healthy("AI model application resources are reproducible and internally consistent"), nil
 }
 
 func (MaterializerPlugin) Cleanup(context.Context, domain.PlanStep, json.RawMessage, plugins.Logger) error {

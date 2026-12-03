@@ -22,6 +22,7 @@ case "$*" in
   printf '2026-11-11|sha256:rollback|ghcr.io/unict-cclab/kubephos:v3\n'
   printf '2026-11-10|sha256:other-install|ghcr.io/unict-cclab/kubephos:v2\n'
   printf '2026-11-09|sha256:old|ghcr.io/unict-cclab/kubephos:v1\n'
+  printf '2026-11-08|sha256:untagged|ghcr.io/unict-cclab/kubephos:<none>\n'
   printf '2026-11-08|sha256:foreign|unrelated/service:v1\n';;
  'ps -aq') printf 'container1\ncontainer2\n';;
  'inspect '*)
@@ -41,8 +42,8 @@ esac
     def test_removes_only_old_unreferenced_release_and_retains_rollback(self):
         calls = self.run_update()
         removed = [c for c in calls if c.startswith('image rm')]
-        self.assertTrue(removed)
-        self.assertTrue(all(c == 'image rm ghcr.io/unict-cclab/kubephos:v1' for c in removed))
+        # Old releases go, tagged or left untagged by a newer pull of the same tag.
+        self.assertEqual(set(removed), {'image rm ghcr.io/unict-cclab/kubephos:v1', 'image rm sha256:untagged'})
         self.assertFalse(any('prune' in c or 'volume rm' in c or '--force' in c for c in calls))
 
     def test_failed_reference_inventory_never_deletes_images(self):

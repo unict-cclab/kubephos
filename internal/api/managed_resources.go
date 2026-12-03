@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 
@@ -167,10 +168,10 @@ func (s *Server) deleteMachineTemplate(response http.ResponseWriter, request *ht
 
 func (s *Server) listInfrastructureServices(response http.ResponseWriter, request *http.Request) {
 	kind := strings.TrimSpace(request.URL.Query().Get("kind"))
-	kinds := []string{"harbor", "nfs", "vm"}
+	kinds := []string{"harbor", "nfs", "vm", "ai-server"}
 	if kind != "" {
 		if !infrastructureServiceKind(kind) {
-			writeError(response, http.StatusUnprocessableEntity, "invalid_kind", "Resource kind must be harbor, nfs or vm.")
+			writeError(response, http.StatusUnprocessableEntity, "invalid_kind", "Resource kind must be harbor, nfs, vm or ai-server.")
 			return
 		}
 		kinds = []string{kind}
@@ -201,27 +202,45 @@ func (s *Server) getInfrastructureService(response http.ResponseWriter, request 
 	writeJSON(response, http.StatusOK, resource)
 }
 
+type infrastructureServiceInput struct {
+	Node         string `json:"node"`
+	WorkspaceID  string `json:"workspaceId"`
+	ConnectionID string `json:"connectionId"`
+	TemplateID   string `json:"templateId"`
+	Kind         string `json:"kind"`
+	Name         string `json:"name"`
+	VMID         int    `json:"vmid"`
+	Address      string `json:"address"`
+	PrefixLength int    `json:"prefixLength"`
+	Gateway      string `json:"gateway"`
+	DNSServer    string `json:"dnsServer"`
+	Cores        int    `json:"cores"`
+	MemoryMiB    int    `json:"memoryMiB"`
+	DiskGiB      int    `json:"diskGiB"`
+	// Model is the catalog model of an AI server.
+	Model string `json:"model,omitempty"`
+}
+
 func (s *Server) createInfrastructureService(response http.ResponseWriter, request *http.Request) {
-	var input struct {
-		Node         string `json:"node"`
-		WorkspaceID  string `json:"workspaceId"`
-		ConnectionID string `json:"connectionId"`
-		TemplateID   string `json:"templateId"`
-		Kind         string `json:"kind"`
-		Name         string `json:"name"`
-		VMID         int    `json:"vmid"`
-		Address      string `json:"address"`
-		PrefixLength int    `json:"prefixLength"`
-		Gateway      string `json:"gateway"`
-		DNSServer    string `json:"dnsServer"`
-		Cores        int    `json:"cores"`
-		MemoryMiB    int    `json:"memoryMiB"`
-		DiskGiB      int    `json:"diskGiB"`
-	}
+	var input infrastructureServiceInput
 	if err := decodeJSON(request, &input); err != nil {
 		writeError(response, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
+	// The AI server is created from the Angelo settings, which also check its model.
+	if kind := strings.TrimSpace(input.Kind); kind == "ai-server" || !infrastructureServiceKind(kind) {
+		writeError(response, http.StatusUnprocessableEntity, "invalid_kind", "Resource kind must be harbor, nfs or vm.")
+		return
+	}
+	if resource, ok := s.provisionInfrastructureService(response, request, input); ok {
+		writeJSON(response, http.StatusAccepted, resource)
+	}
+}
+
+// provisionInfrastructureService validates a dedicated machine service and queues its
+// workflow: the machine from the template, then the service installed on it. It writes
+// the error response itself when it fails.
+func (s *Server) provisionInfrastructureService(response http.ResponseWriter, request *http.Request, input infrastructureServiceInput) (domain.ManagedResource, bool) {
 	input.WorkspaceID = strings.TrimSpace(input.WorkspaceID)
 	input.ConnectionID = strings.TrimSpace(input.ConnectionID)
 	input.TemplateID = strings.TrimSpace(input.TemplateID)
@@ -232,38 +251,38 @@ func (s *Server) createInfrastructureService(response http.ResponseWriter, reque
 	input.Gateway = strings.TrimSpace(input.Gateway)
 	input.DNSServer = strings.TrimSpace(input.DNSServer)
 	if !infrastructureServiceKind(input.Kind) {
-		writeError(response, http.StatusUnprocessableEntity, "invalid_kind", "Resource kind must be harbor, nfs or vm.")
-		return
+		writeError(response, http.StatusUnprocessableEntity, "invalid_kind", "Resource kind must be harbor, nfs, vm or ai-server.")
+		return domain.ManagedResource{}, false
 	}
 	if input.Name == "" || len(input.Name) > 32 || !shortResourceNamePattern.MatchString(input.Name) {
 		writeError(response, http.StatusUnprocessableEntity, "invalid_name", "Service name must be a lowercase label with at most 32 characters.")
-		return
+		return domain.ManagedResource{}, false
 	}
 	connection, err := s.store.GetProviderConnectionConfiguration(request.Context(), input.ConnectionID)
 	if errors.Is(err, storage.ErrNotFound) {
 		writeError(response, http.StatusUnprocessableEntity, "invalid_connection", "Select an existing infrastructure connection.")
-		return
+		return domain.ManagedResource{}, false
 	}
 	if err != nil {
 		writeError(response, http.StatusInternalServerError, "database_error", "Could not validate the infrastructure connection.")
-		return
+		return domain.ManagedResource{}, false
 	}
 	template, err := s.store.GetManagedResource(request.Context(), input.TemplateID)
 	if errors.Is(err, storage.ErrNotFound) || err == nil && template.Kind != "machine-template" {
 		writeError(response, http.StatusUnprocessableEntity, "invalid_template", "Select an existing machine template.")
-		return
+		return domain.ManagedResource{}, false
 	}
 	if err != nil {
 		writeError(response, http.StatusInternalServerError, "database_error", "Could not validate the machine template.")
-		return
+		return domain.ManagedResource{}, false
 	}
 	if template.Status != "ready" || template.ArtifactID == "" {
 		writeError(response, http.StatusConflict, "template_not_ready", "The selected machine template is not ready.")
-		return
+		return domain.ManagedResource{}, false
 	}
 	if template.ConnectionID != connection.ID || template.Provider != connection.Provider || template.WorkspaceID != input.WorkspaceID {
 		writeError(response, http.StatusUnprocessableEntity, "template_mismatch", "The template must belong to the selected connection and workspace.")
-		return
+		return domain.ManagedResource{}, false
 	}
 	var templateSpec struct {
 		Node    string `json:"node"`
@@ -273,44 +292,44 @@ func (s *Server) createInfrastructureService(response http.ResponseWriter, reque
 	}
 	if err := json.Unmarshal(template.Spec, &templateSpec); err != nil || templateSpec.Node == "" || templateSpec.VMID < 100 || templateSpec.SSHUser == "" {
 		writeError(response, http.StatusConflict, "template_invalid", "The saved machine template configuration is incomplete.")
-		return
+		return domain.ManagedResource{}, false
 	}
 	if input.Node == "" {
 		input.Node = templateSpec.Node
 	}
 	if !regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`).MatchString(input.Node) {
 		writeError(response, 422, "invalid_node", "Select a valid Proxmox server.")
-		return
+		return domain.ManagedResource{}, false
 	}
 	if input.VMID < 100 || input.VMID > 999999999 {
 		writeError(response, http.StatusUnprocessableEntity, "invalid_vmid", "VM ID must be between 100 and 999999999.")
-		return
+		return domain.ManagedResource{}, false
 	}
 	if input.Cores == 0 {
-		input.Cores = map[string]int{"harbor": 4, "nfs": 2, "vm": 2}[input.Kind]
+		input.Cores = map[string]int{"harbor": 4, "nfs": 2, "vm": 2, "ai-server": 8}[input.Kind]
 	}
 	if input.MemoryMiB == 0 {
-		input.MemoryMiB = map[string]int{"harbor": 8192, "nfs": 4096, "vm": 2048}[input.Kind]
+		input.MemoryMiB = map[string]int{"harbor": 8192, "nfs": 4096, "vm": 2048, "ai-server": 16384}[input.Kind]
 	}
 	if input.DiskGiB == 0 {
-		input.DiskGiB = map[string]int{"harbor": 100, "nfs": 200, "vm": max(32, templateSpec.DiskGiB)}[input.Kind]
+		input.DiskGiB = map[string]int{"harbor": 100, "nfs": 200, "vm": max(32, templateSpec.DiskGiB), "ai-server": max(48, templateSpec.DiskGiB)}[input.Kind]
 	}
 	if input.Cores < 1 || input.Cores > 32 || input.MemoryMiB < 512 || input.MemoryMiB > 131072 || input.DiskGiB < templateSpec.DiskGiB || input.DiskGiB > 2048 {
 		writeError(response, http.StatusUnprocessableEntity, "invalid_capacity", "Capacity is outside the supported range or smaller than the template disk.")
-		return
+		return domain.ManagedResource{}, false
 	}
 	topologyPlugin, err := s.pluginForCapability(connection.Provider, "infrastructure.machine-topology.provision")
 	if err != nil {
 		writeError(response, http.StatusUnprocessableEntity, "capability_unavailable", err.Error())
-		return
+		return domain.ManagedResource{}, false
 	}
 	resourcePlugin := topologyPlugin
 	if input.Kind != "vm" {
-		serviceCapability := map[string]string{"harbor": "registry.oci.provision", "nfs": "storage.shared.provision"}[input.Kind]
+		serviceCapability := map[string]string{"harbor": "registry.oci.provision", "nfs": "storage.shared.provision", "ai-server": "assistant.model-server.provision"}[input.Kind]
 		resourcePlugin, err = s.pluginForCapability("", serviceCapability)
 		if err != nil {
 			writeError(response, http.StatusUnprocessableEntity, "capability_unavailable", err.Error())
-			return
+			return domain.ManagedResource{}, false
 		}
 	}
 
@@ -325,15 +344,15 @@ func (s *Server) createInfrastructureService(response http.ResponseWriter, reque
 	json.Unmarshal(topologySpec, &allocationSpec)
 	release, valid := s.validateProvisioning(response, request, connection.ID, allocationSpec, 1)
 	if !valid {
-		return
+		return domain.ManagedResource{}, false
 	}
 	defer release()
-	definition := infrastructureMachineDefinition(input.Kind, input.Name, topologyPlugin.Manifest().ID, resourcePlugin.Manifest().ID, topologySpec)
+	definition := infrastructureMachineDefinition(input.Kind, input.Name, input.Model, topologyPlugin.Manifest().ID, resourcePlugin.Manifest().ID, topologySpec)
 
 	validated, failure := s.validatedManagedPipeline(request.Context(), input.WorkspaceID, definition)
 	if failure != nil {
 		failure.write(response)
-		return
+		return domain.ManagedResource{}, false
 	}
 	resourceID := id.New("svc")
 	if input.Kind == "vm" {
@@ -351,12 +370,12 @@ func (s *Server) createInfrastructureService(response http.ResponseWriter, reque
 		var databaseError *pgconn.PgError
 		if errors.As(err, &databaseError) && databaseError.Code == "23505" {
 			writeError(response, http.StatusConflict, "service_conflict", "A service with this name already exists for the selected connection.")
-			return
+			return domain.ManagedResource{}, false
 		}
 		writeError(response, http.StatusInternalServerError, "database_error", "Could not create the infrastructure service workflow.")
-		return
+		return domain.ManagedResource{}, false
 	}
-	writeJSON(response, http.StatusAccepted, resource)
+	return resource, true
 }
 
 type managedNodePoolInput struct {
@@ -407,34 +426,33 @@ type managedKubernetesClusterInput struct {
 }
 
 func (s *Server) listKubernetesClusters(response http.ResponseWriter, request *http.Request) {
-	items, err := s.store.ListManagedResources(request.Context(), "kubernetes-cluster")
+	items, err := s.visibleKubernetesClusters(request.Context(), requestUser(request))
 	if err != nil {
 		writeError(response, http.StatusInternalServerError, "database_error", "Could not list Kubernetes clusters.")
 		return
-	}
-	user := requestUser(request)
-	if user.Role != "admin" {
-		assignments, assignmentErr := s.store.ListClusterAssignments(request.Context(), user.ID)
-		if assignmentErr != nil {
-			writeError(response, http.StatusInternalServerError, "database_error", "Could not list assigned Kubernetes clusters.")
-			return
-		}
-		allowed := map[string]bool{}
-		for _, assignment := range assignments {
-			allowed[assignment.ClusterResourceID] = true
-		}
-		filtered := items[:0]
-		for _, item := range items {
-			if allowed[item.ID] {
-				filtered = append(filtered, item)
-			}
-		}
-		items = filtered
 	}
 	for index := range items {
 		items[index] = withInstalledComponents(items[index])
 	}
 	writeJSON(response, http.StatusOK, map[string]any{"items": items})
+}
+
+// visibleKubernetesClusters are every cluster for an administrator, and the clusters
+// assigned to anyone else.
+func (s *Server) visibleKubernetesClusters(ctx context.Context, user domain.User) ([]domain.ManagedResource, error) {
+	items, err := s.store.ListManagedResources(ctx, "kubernetes-cluster")
+	if err != nil || user.Role == "admin" {
+		return items, err
+	}
+	assignments, err := s.store.ListClusterAssignments(ctx, user.ID)
+	if err != nil {
+		return nil, err
+	}
+	allowed := map[string]bool{}
+	for _, assignment := range assignments {
+		allowed[assignment.ClusterResourceID] = true
+	}
+	return slices.DeleteFunc(items, func(item domain.ManagedResource) bool { return !allowed[item.ID] }), nil
 }
 
 func (s *Server) getKubernetesCluster(response http.ResponseWriter, request *http.Request) {
@@ -455,10 +473,10 @@ func (s *Server) getKubernetesCluster(response http.ResponseWriter, request *htt
 }
 
 func infrastructureServiceKind(kind string) bool {
-	return kind == "harbor" || kind == "nfs" || kind == "vm"
+	return kind == "harbor" || kind == "nfs" || kind == "vm" || kind == "ai-server"
 }
 
-func infrastructureMachineDefinition(kind, name, topologyPluginID, servicePluginID string, topologySpec json.RawMessage) domain.PipelineDefinition {
+func infrastructureMachineDefinition(kind, name, model, topologyPluginID, servicePluginID string, topologySpec json.RawMessage) domain.PipelineDefinition {
 	definition := domain.PipelineDefinition{
 		Stages: []domain.PipelineStage{{ID: "machine", PluginID: topologyPluginID, Title: "Provision dedicated machine", Spec: topologySpec}},
 		Result: domain.PipelineOutput{Stage: "machine", Output: "machine-set"},
@@ -468,16 +486,19 @@ func infrastructureMachineDefinition(kind, name, topologyPluginID, servicePlugin
 		return definition
 	}
 	spec := map[string]any{"machineSetRef": "", "machineAccessRef": ""}
-	if kind == "harbor" {
+	switch kind {
+	case "harbor":
 		spec["registryName"] = name
-	} else {
+	case "nfs":
 		spec["storageName"] = name
+	case "ai-server":
+		spec["model"] = model
 	}
 	raw, _ := json.Marshal(spec)
 	definition.Stages = append(definition.Stages, domain.PipelineStage{
-		ID: "service", PluginID: servicePluginID, Title: "Install and verify " + kind, Spec: raw,
+		ID: "service", PluginID: servicePluginID, Title: map[string]string{"harbor": "Install and verify harbor", "nfs": "Install and verify nfs", "ai-server": "Install and verify the AI server"}[kind], Spec: raw,
 		Bindings: []domain.PipelineBinding{{Path: "/machineSetRef", FromStage: "machine", FromOutput: "machine-set"}, {Path: "/machineAccessRef", FromStage: "machine", FromOutput: "machine-access"}},
 	})
-	definition.Result = domain.PipelineOutput{Stage: "service", Output: map[string]string{"harbor": "registry-endpoint", "nfs": "shared-storage-endpoint"}[kind]}
+	definition.Result = domain.PipelineOutput{Stage: "service", Output: map[string]string{"harbor": "registry-endpoint", "nfs": "shared-storage-endpoint", "ai-server": "model-server"}[kind]}
 	return definition
 }
