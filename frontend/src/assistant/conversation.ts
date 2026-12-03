@@ -15,10 +15,14 @@ export interface AnswerEvents {piece: (text: string) => void; tool: (activity: s
 
 // streamAnswer sends the conversation and reports Angelo's answer as the server streams it,
 // one JSON object per line: {"delta": …} for each piece of text, {"tool": …} when Angelo
-// looks something up in KubePhos, {"error": …} when the answer cannot be completed.
-export async function streamAnswer(conversation: Message[], csrfToken: string | undefined, signal: AbortSignal, on: AnswerEvents): Promise<void> {
-  const messages = conversation.filter(message => !message.error && message.content.trim()).slice(-contextTurns).map(({role, content}) => ({role, content}))
-  const response = await requestResponse('/assistant/chat', {method: 'POST', body: JSON.stringify({messages})}, csrfToken, signal)
+// looks something up in KubePhos, {"error": …} when the answer cannot be completed. With
+// reasoning, Angelo thinks before it answers. Earlier answers go back without their
+// thinking, which the model does not need and which would fill its context.
+export async function streamAnswer(conversation: Message[], reasoning: boolean, csrfToken: string | undefined, signal: AbortSignal, on: AnswerEvents): Promise<void> {
+  const messages = conversation.filter(message => !message.error)
+    .map(({role, content}) => ({role, content: role === 'assistant' ? visibleAnswer(content).text : content.trim()}))
+    .filter(message => message.content).slice(-contextTurns)
+  const response = await requestResponse('/assistant/chat', {method: 'POST', body: JSON.stringify({messages, reasoning})}, csrfToken, signal)
   const reader = response.body?.getReader()
   if (!reader) throw new Error('KubePhos returned an incomplete answer. Try again.')
   const decoder = new TextDecoder()
@@ -41,9 +45,12 @@ export async function streamAnswer(conversation: Message[], csrfToken: string | 
 }
 
 // Reasoning models such as Qwen 3 and DeepSeek R1 may first think aloud between <think>
-// tags. The reasoning is hidden; while it is still open, the answer is "thinking".
-export function visibleAnswer(content: string): {text: string; thinking: boolean} {
-  const text = content.replace(/<think>[\s\S]*?<\/think>/g, '')
+// tags. The answer is the text around them; while a <think> is still open, the model is
+// "thinking". reasoning is what it thought, for whoever wants to read it.
+export function visibleAnswer(content: string): {text: string; thinking: boolean; reasoning: string} {
+  const thoughts: string[] = []
+  const text = content.replace(/<think>([\s\S]*?)<\/think>/g, (_, thought: string) => {thoughts.push(thought.trim()); return ''})
   const open = text.indexOf('<think>')
-  return open < 0 ? {text: text.trim(), thinking: false} : {text: text.slice(0, open).trim(), thinking: true}
+  if (open >= 0) thoughts.push(text.slice(open + '<think>'.length).trim())
+  return {text: (open < 0 ? text : text.slice(0, open)).trim(), thinking: open >= 0, reasoning: thoughts.filter(Boolean).join('\n\n')}
 }

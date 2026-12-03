@@ -41,3 +41,15 @@ const shown = (message: Message) => Boolean(message.error || (message.role === '
 export function forgetConversation() {
   try {window.sessionStorage.removeItem(key)} catch { /* Nothing was saved. */ }
 }
+
+// Whether Angelo reasons is a preference of the browser, kept until it is changed. Off,
+// Angelo answers sooner.
+const reasoningKey = 'kubephos.angelo.reasoning'
+
+export function loadReasoning(): boolean {
+  try {return window.localStorage.getItem(reasoningKey) === 'on'} catch {return false}
+}
+
+export function saveReasoning(on: boolean) {
+  try {window.localStorage.setItem(reasoningKey, on ? 'on' : 'off')} catch { /* It lasts as long as the page. */ }
+}

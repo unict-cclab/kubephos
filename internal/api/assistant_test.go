@@ -131,8 +131,12 @@ func TestAssistantChatStreamsTheModelAnswer(t *testing.T) {
 	if w.Code != 200 || w.Header().Get("Content-Type") != "application/x-ndjson" || w.Body.String() != "{\"delta\":\"Ciao\"}\n{\"delta\":\", sono\"}\n{\"delta\":\" Angelo.\"}\n" {
 		t.Fatalf("answer: %d %q", w.Code, w.Body.String())
 	}
-	if received.Model != "qwen3-8b" || !received.Stream || len(received.Messages) != 2 || received.Messages[0].Role != "system" || !strings.Contains(received.Messages[0].Content, "You are Angelo") || !strings.Contains(received.Messages[0].Content, "You answer only about KubePhos") || !strings.Contains(received.Messages[0].Content, "People use KubePhos in a web interface") || received.Messages[1].Content != "Chi sei?" {
+	if received.Model != "qwen3-8b" || !received.Stream || len(received.Messages) != 2 || received.Messages[0].Role != "system" || !strings.Contains(received.Messages[0].Content, "You are Angelo") || !strings.Contains(received.Messages[0].Content, "You answer only about KubePhos") || !strings.Contains(received.Messages[0].Content, "People use KubePhos in a web interface") || !strings.HasSuffix(received.Messages[0].Content, "\n\n/no_think") || received.Messages[1].Content != "Chi sei?" {
 		t.Fatalf("request to the service: %+v", received)
+	}
+	// With reasoning, the model is told to think.
+	if w = assistantCall(s.assistantChat, "user", `{"messages":[{"role":"user","content":"Chi sei?"}],"reasoning":true}`); w.Code != 200 || !strings.HasSuffix(received.Messages[0].Content, "\n\n/think") {
+		t.Fatalf("reasoning: %d %q", w.Code, received.Messages[0].Content[max(0, len(received.Messages[0].Content)-20):])
 	}
 	failing = true
 	if w = assistantCall(s.assistantChat, "user", question); !strings.Contains(w.Body.String(), `"error":"The service answered with status 500: model ran out of memory"`) {

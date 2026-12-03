@@ -1,10 +1,12 @@
 import {useCallback, useEffect, useRef, useState} from 'react'
 import {newMessageId, streamAnswer, visibleAnswer, type Message} from './conversation'
-import {loadConversation, saveConversation} from './storage'
+import {loadConversation, loadReasoning, saveConversation, saveReasoning} from './storage'
 
 export interface Conversation {
   messages: Message[]
   answering: boolean
+  reasoning: boolean
+  setReasoning: (on: boolean) => void
   ask: (question: string) => void
   retry: () => void
   stop: () => void
@@ -15,11 +17,14 @@ export interface Conversation {
 // with the launcher, not the window, so closing the window does not stop an answer: it is
 // there, finished or still being written, when the window opens again. The conversation is
 // saved in the tab for its user, so a reload keeps it; leaving KubePhos stops the answer.
+// Whether Angelo reasons before answering is the browser's preference.
 export function useConversation(user: string, csrfToken: string | undefined, failure: string): Conversation {
   const [messages, setMessages] = useState<Message[]>(() => loadConversation(user))
   const [answering, setAnswering] = useState(false)
+  const [reasoning, setReasoning] = useState(loadReasoning)
   const abort = useRef<AbortController | null>(null)
   useEffect(() => saveConversation(user, messages), [user, messages])
+  useEffect(() => saveReasoning(reasoning), [reasoning])
   useEffect(() => () => abort.current?.abort(), [])
 
   const answer = useCallback(async (history: Message[], question: string) => {
@@ -33,7 +38,7 @@ export function useConversation(user: string, csrfToken: string | undefined, fai
     const controller = new AbortController()
     abort.current = controller
     try {
-      await streamAnswer(conversation, csrfToken, controller.signal, {
+      await streamAnswer(conversation, reasoning, csrfToken, controller.signal, {
         piece: text => update(message => ({...message, content: message.content + text, activity: undefined})),
         tool: activity => update(message => ({...message, activity})),
       })
@@ -46,11 +51,13 @@ export function useConversation(user: string, csrfToken: string | undefined, fai
       setMessages(current => current.flatMap(message => message.id !== reply.id ? [message]
         : controller.signal.aborted && !visibleAnswer(message.content).text ? [] : [{...message, activity: undefined}]))
     }
-  }, [csrfToken, failure])
+  }, [csrfToken, failure, reasoning])
 
   return {
     messages,
     answering,
+    reasoning,
+    setReasoning,
     ask: question => void answer(messages, question),
     retry: () => {
       const index = messages.map(message => message.role).lastIndexOf('user')

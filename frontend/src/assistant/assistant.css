@@ -60,6 +60,15 @@
   .assistant-send:disabled { background: var(--muted); color: var(--muted-foreground); cursor: default; }
   .assistant-send svg { width: 18px; height: 18px; }
   .assistant-note { margin: 0; color: var(--muted-foreground); font-size: 12px; text-align: center; }
+  /* Reasoning: a switch beside Send, and what Angelo thought, folded above its answer. */
+  .assistant-reasoning { display: grid; flex: none; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted-foreground); cursor: pointer; }
+  .assistant-reasoning:hover:not(:disabled) { background: var(--muted); }
+  .assistant-reasoning svg { width: 18px; height: 18px; }
+  .assistant-reasoning[aria-pressed="true"] { background: var(--blue-background); color: var(--blue); }
+  .assistant-reasoning:disabled { cursor: default; opacity: .6; }
+  .assistant-thoughts { max-width: 100%; color: var(--muted-foreground); font-size: 13px; }
+  .assistant-thoughts summary { cursor: pointer; }
+  .assistant-thoughts p { margin: 6px 0 0; padding-left: 10px; border-left: 2px solid var(--border); white-space: pre-wrap; }
 
   /* Until a service is connected: what Angelo needs, and the way there. */
   .assistant-connect { display: grid; justify-items: center; gap: 10px; margin: auto 0; padding: 8px 12px; text-align: center; }
