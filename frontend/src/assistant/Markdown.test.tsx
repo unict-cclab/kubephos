@@ -13,6 +13,18 @@ it('splits an answer into paragraphs, headings, lists and code', () => {
   ])
 })
 
+it('reads tables and rules, while a row without its divider stays text', () => {
+  expect(blocks('Results:\n| Configuration | p95 | Runs |\n|---|---:|:---:|\n| **HPA** | 120 ms | 3 |\n| KEDA \\| custom | 98 ms |\n---\nOnly | one row')).toEqual([
+    {kind: 'paragraph', text: 'Results:'},
+    {kind: 'table', header: ['Configuration', 'p95', 'Runs'], align: [undefined, 'right', 'center'], rows: [['**HPA**', '120 ms', '3'], ['KEDA | custom', '98 ms', '']]},
+    {kind: 'rule'},
+    {kind: 'paragraph', text: 'Only | one row'},
+  ])
+  const {container} = render(<Markdown text={'| A | B |\n|---|---|\n| **1** | 2 |'} />)
+  expect([...container.querySelectorAll('th')].map(cell => cell.textContent)).toEqual(['A', 'B'])
+  expect(container.querySelector('td strong')?.textContent).toBe('1')
+})
+
 it('renders text, never markup from the model', () => {
   const {container} = render(<Markdown text={'**Bold** and `code` <img src=x onerror="alert(1)">'} />)
   expect(container.querySelector('strong')?.textContent).toBe('Bold')

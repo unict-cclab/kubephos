@@ -1,6 +1,7 @@
 import {useEffect, useRef, useState, type KeyboardEvent} from 'react'
 import {ActionIcon} from '../components/ActionIcon'
 import {AngeloLogo} from './AngeloLogo'
+import {DockEdge} from './DockEdge'
 import {Markdown} from './Markdown'
 import {visibleAnswer, type Message} from './conversation'
 import type {Conversation} from './useConversation'
@@ -13,15 +14,24 @@ const suggestions = ['What can KubePhos do?', 'Analyse my latest experiment', 'H
 // The conversation window. Angelo answers through the AI model an administrator connected;
 // until there is one, the window explains how, and administrators can open the settings
 // from here. Answers stream in as the model writes them, show what Angelo is looking up in
-// KubePhos meanwhile, and can be stopped; closing the window does not stop them.
-export function AssistantChat({name, status, conversation, close, connect}: {name: string; status: Status; conversation: Conversation; close: () => void; connect?: () => void}) {
+// KubePhos meanwhile, and can be stopped; closing the window does not stop them. The window
+// floats over the page or, docked, sits beside it as wide as the reader drags it; Esc closes
+// it from within.
+export function AssistantChat({name, status, conversation, docked, dock, width, resize, close, connect}: {name: string; status: Status; conversation: Conversation; docked: boolean; dock: (docked: boolean) => void; width: number | null; resize: (width: number | null) => void; close: () => void; connect?: () => void}) {
   const {messages, answering, reasoning, setReasoning, ask, retry, stop, clear} = conversation
   const [draft, setDraft] = useState('')
+  const chat = useRef<HTMLElement>(null)
   const closeButton = useRef<HTMLButtonElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const end = useRef<HTMLDivElement>(null)
   const connected = status.status === 'connected' ? status : null
-  useEffect(() => {(connected ? input.current : closeButton.current)?.focus()}, [connected, answering])
+  // Focus comes in when the window opens, and back to the message box when an answer ends,
+  // unless the reader went on working in the page meanwhile.
+  useEffect(() => {
+    const active = document.activeElement
+    if (active && active !== document.body && !chat.current?.contains(active)) return
+    ;(connected ? input.current : closeButton.current)?.focus()
+  }, [connected, answering])
   // Braces matter: browsers may return a promise from scrollIntoView, and an effect may only return a cleanup.
   useEffect(() => {end.current?.scrollIntoView?.({block: 'end'})}, [messages])
 
@@ -37,11 +47,13 @@ export function AssistantChat({name, status, conversation, close, connect}: {nam
   }
   const last = messages[messages.length - 1]
 
-  return <section className="assistant-chat" id="assistant-chat" role="dialog" aria-label={name}>
+  return <section ref={chat} className="assistant-chat" id="assistant-chat" role="dialog" aria-label={name} onKeyDown={event => {if (event.key === 'Escape') close()}}>
+    {docked && <DockEdge width={width} resize={resize} />}
     <header>
       <span className="assistant-avatar"><AngeloLogo /></span>
       <span className="assistant-title" data-status={status.status}><strong>{name}<em className="assistant-badge" title="Artificial intelligence">AI</em></strong><span>{headline[status.status]}{connected && ` · ${connected.model}`}</span></span>
       {connected && messages.length > 0 && <button type="button" className="icon-button" aria-label="New conversation" title="New conversation" disabled={answering} onClick={clear}><NewGlyph /></button>}
+      <button type="button" className="icon-button assistant-dock" aria-label="Dock beside the page" aria-pressed={docked} title={docked ? 'Float over the page' : 'Dock beside the page'} onClick={() => dock(!docked)}><DockGlyph /></button>
       <button ref={closeButton} type="button" className="icon-button" aria-label={`Close ${name}`} title="Close" onClick={close}><ActionIcon name="close" /></button>
     </header>
     <div className="assistant-messages" role="log" aria-label="Conversation" aria-busy={answering}>
@@ -102,4 +114,6 @@ const ThinkGlyph = ({on}: {on: boolean}) => <svg viewBox="0 0 24 24" aria-hidden
 const SendGlyph = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
 const StopGlyph = () => <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none" /></svg>
 const NewGlyph = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
-const PlugGlyph = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0zM12 17v5" /></svg>
+// A window with a panel on its right, as Angelo sits when docked.
+const DockGlyph = () => <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M14 4v16" /></svg>
+const PlugGlyph =() => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0zM12 17v5" /></svg>
