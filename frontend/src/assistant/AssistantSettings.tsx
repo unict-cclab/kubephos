@@ -1,9 +1,10 @@
 import {useEffect, useState} from 'react'
 import {request} from '../api'
-import type {Connection, ManagedResource, Session} from '../types'
+import type {Connection, ManagedResource, Session, User} from '../types'
 import {ErrorFeedback, useErrorState, useNotifications} from '../components/ToastRegion'
 import {ResourceListHeading} from '../components/ResourceListHeading'
 import {useDeleteConfirmation} from '../components/ConfirmationDialog'
+import {AccessCard} from './AccessCard'
 import {AngeloLogo} from './AngeloLogo'
 import {ServerCard} from './ServerCard'
 import {ServerDialog} from './ServerDialog'
@@ -15,8 +16,9 @@ import './assistant.css'
 const followEveryMs = 5000
 
 // Administration of Angelo's model server: create an AI server on Proxmox for it, or connect
-// an OpenAI-compatible model server that already runs. The page then follows that connection.
-export function AssistantSettings({session, connections, templates}: {session: Session; connections: Connection[]; templates: ManagedResource[]}) {
+// an OpenAI-compatible model server that already runs. The page then follows that connection,
+// and lets administrators choose who can chat with Angelo.
+export function AssistantSettings({session, connections, templates, users}: {session: Session; connections: Connection[]; templates: ManagedResource[]; users: User[]}) {
   const [state, setState] = useState<AssistantState | null>(null)
   const [existing, setExisting] = useState(false)
   const [creating, setCreating] = useState(false)
@@ -84,6 +86,8 @@ export function AssistantSettings({session, connections, templates}: {session: S
         <button type="button" className="button danger" disabled={busy} onClick={() => void disconnect()}>Disconnect</button>
       </div>
     </>}
+
+    {state.configured && <AccessCard session={session} users={users} />}
 
     {!state.configured && <div className="assistant-paths">
       <section className="assistant-path" data-suggested="">

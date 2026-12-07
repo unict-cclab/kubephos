@@ -1,13 +1,14 @@
 import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react'
 import {afterEach, expect, it, vi} from 'vitest'
 import Assistant from './Assistant'
-import {request, requestResponse} from '../api'
-vi.mock('../api', () => ({request: vi.fn(), requestResponse: vi.fn()}))
+import {ApiError, request, requestResponse} from '../api'
+vi.mock('../api', () => ({ApiError: class extends Error {constructor(public status: number) {super()}}, request: vi.fn(), requestResponse: vi.fn()}))
 afterEach(() => {vi.resetAllMocks(); sessionStorage.clear(); localStorage.clear()})
 
 const connected = {status: 'connected', model: 'qwen3-8b'}
-const open = () => {
-  fireEvent.click(screen.getByRole('button', {name: 'Open Angelo'}))
+// The launcher shows once KubePhos tells that Angelo may chat with this user.
+const open = async () => {
+  fireEvent.click(await screen.findByRole('button', {name: 'Open Angelo'}))
   return screen.getByRole('dialog', {name: 'Angelo'})
 }
 // A streamed answer, one JSON line per piece, as the server sends it.
@@ -17,7 +18,7 @@ it('reasons when asked to, shows the reasoning folded, and leaves it out of the 
   vi.mocked(request).mockResolvedValue(connected)
   vi.mocked(requestResponse).mockImplementation(async () => answer({delta: '<think>The user asks'}, {delta: ' about autoscalers.</think>'}, {delta: 'Use **Comparisons**.'}))
   render(<Assistant user="u1" />)
-  const chat = open()
+  const chat = await open()
   const toggle = await within(chat).findByRole('button', {name: 'Reasoning'})
   expect(toggle).toHaveAttribute('aria-pressed', 'false')
   fireEvent.click(toggle)
@@ -38,7 +39,7 @@ it('streams Angelo’s answer and keeps the conversation when the window closes'
   vi.mocked(request).mockResolvedValue(connected)
   vi.mocked(requestResponse).mockResolvedValue(answer({delta: 'KubePhos runs '}, {delta: '**performance** experiments.'}))
   render(<Assistant user="u1" csrfToken="csrf" />)
-  const chat = open()
+  const chat = await open()
   expect(await within(chat).findByText('Online · qwen3-8b')).toBeInTheDocument()
   const input = within(chat).getByRole('textbox', {name: 'Message Angelo'})
   await waitFor(() => expect(input).toHaveFocus())
@@ -47,27 +48,30 @@ it('streams Angelo’s answer and keeps the conversation when the window closes'
   expect(await within(chat).findByText('performance')).toHaveProperty('tagName', 'STRONG')
   expect(requestResponse).toHaveBeenCalledWith('/assistant/chat', {method: 'POST', body: JSON.stringify({messages: [{role: 'user', content: 'What is KubePhos?'}], reasoning: false})}, 'csrf', expect.any(AbortSignal))
   expect(input).toHaveValue('')
-  expect(within(chat).getByText(/runs on qwen3-8b on its AI server and can make mistakes/)).toBeInTheDocument()
+  // Everyone can tell that Angelo is an AI.
+  expect(within(chat).getByText('AI', {selector: '.assistant-title em'})).toBeInTheDocument()
+  expect(within(chat).getByText(/I’m Angelo, the AI assistant of KubePhos/)).toBeInTheDocument()
+  expect(within(chat).getByText('Angelo is an AI running qwen3-8b on its AI server. It can make mistakes: check important answers.')).toBeInTheDocument()
   fireEvent.keyDown(document, {key: 'Escape'})
-  expect(await within(open()).findByText('What is KubePhos?')).toBeInTheDocument()
+  expect(await within(await open()).findByText('What is KubePhos?')).toBeInTheDocument()
 })
 
 it('keeps the conversation through a reload of the tab, for its user only', async () => {
   vi.mocked(request).mockResolvedValue(connected)
   vi.mocked(requestResponse).mockResolvedValue(answer({delta: 'It runs experiments.'}))
   const first = render(<Assistant user="u1" />)
-  fireEvent.click(await within(open()).findByRole('button', {name: 'What can KubePhos do?'}))
+  fireEvent.click(await within(await open()).findByRole('button', {name: 'What can KubePhos do?'}))
   await screen.findByText('It runs experiments.')
   first.unmount()
 
   const reloaded = render(<Assistant user="u1" />)
-  const chat = open()
+  const chat = await open()
   expect(await within(chat).findByText('It runs experiments.')).toBeInTheDocument()
   expect(within(chat).getByText('What can KubePhos do?', {selector: '.assistant-message p'})).toBeInTheDocument()
   reloaded.unmount()
 
   render(<Assistant user="u2" />)
-  expect(await within(open()).findByRole('button', {name: 'What can KubePhos do?'})).toBeInTheDocument()
+  expect(await within(await open()).findByRole('button', {name: 'What can KubePhos do?'})).toBeInTheDocument()
   expect(screen.queryByText('It runs experiments.')).not.toBeInTheDocument()
   expect(sessionStorage.length).toBe(0)
 })
@@ -76,7 +80,7 @@ it('sends the earlier turns, starts over on request, and offers suggestions', as
   vi.mocked(request).mockResolvedValue(connected)
   vi.mocked(requestResponse).mockResolvedValueOnce(answer({delta: 'First answer'})).mockResolvedValueOnce(answer({delta: 'Second answer'}))
   render(<Assistant user="u1" />)
-  const chat = open()
+  const chat = await open()
   fireEvent.click(await within(chat).findByRole('button', {name: 'What can KubePhos do?'}))
   await within(chat).findByText('First answer')
   expect(within(chat).queryByLabelText('Suggested questions')).not.toBeInTheDocument()
@@ -94,7 +98,7 @@ it('explains a failed answer and tries again', async () => {
   vi.mocked(request).mockResolvedValue(connected)
   vi.mocked(requestResponse).mockResolvedValueOnce(answer({error: 'The model took too long to answer.'})).mockResolvedValueOnce(answer({delta: 'Here it is.'}))
   render(<Assistant user="u1" />)
-  const chat = open()
+  const chat = await open()
   fireEvent.click(await within(chat).findByRole('button', {name: 'What can KubePhos do?'}))
   expect(await within(chat).findByRole('alert')).toHaveTextContent('The model took too long to answer.')
   fireEvent.click(within(chat).getByRole('button', {name: 'Try again'}))
@@ -115,7 +119,7 @@ it('stops an answer, and hides a reasoning model’s thinking', async () => {
     }}))
   })
   render(<Assistant user="u1" />)
-  const chat = open()
+  const chat = await open()
   fireEvent.click(await within(chat).findByRole('button', {name: 'What can KubePhos do?'}))
   expect(await within(chat).findByLabelText('Thinking')).toBeInTheDocument()
   expect(within(chat).queryByText(/Let me see/)).not.toBeInTheDocument()
@@ -130,7 +134,7 @@ it('shows what Angelo is looking up until it writes again', async () => {
   let stream!: ReadableStreamDefaultController<Uint8Array>
   vi.mocked(requestResponse).mockResolvedValue(new Response(new ReadableStream({start(controller) {stream = controller}})))
   render(<Assistant user="u1" />)
-  const chat = open()
+  const chat = await open()
   fireEvent.click(await within(chat).findByRole('button', {name: 'Analyse my latest experiment'}))
   await waitFor(() => expect(stream).toBeDefined())
   await act(async () => stream.enqueue(encoder.encode('{"tool":"Looking at your experiments"}\n')))
@@ -150,14 +154,14 @@ it('goes on answering while the window is closed', async () => {
     return new Response(new ReadableStream({start(controller) {stream = controller}}))
   })
   render(<Assistant user="u1" />)
-  fireEvent.click(await within(open()).findByRole('button', {name: 'What can KubePhos do?'}))
+  fireEvent.click(await within(await open()).findByRole('button', {name: 'What can KubePhos do?'}))
   await waitFor(() => expect(stream).toBeDefined())
   await act(async () => stream.enqueue(encoder.encode('{"delta":"<think>Let me see"}\n')))
   fireEvent.keyDown(document, {key: 'Escape'})
   expect(screen.getByRole('button', {name: 'Open Angelo, still answering'})).toHaveAttribute('data-answering')
   await act(async () => {stream.enqueue(encoder.encode('{"delta":"</think>It runs **experiments**."}\n')); stream.close()})
   expect(signal?.aborted).toBe(false)
-  const chat = open()
+  const chat = await open()
   expect(await within(chat).findByText('experiments')).toHaveProperty('tagName', 'STRONG')
   expect(within(chat).getByRole('button', {name: 'Send'})).toBeInTheDocument()
 })
@@ -166,7 +170,7 @@ it('leads an administrator to connect a service', async () => {
   vi.mocked(request).mockResolvedValue({status: 'disconnected'})
   const connect = vi.fn()
   render(<Assistant user="u1" connect={connect} />)
-  const chat = open()
+  const chat = await open()
   expect(await within(chat).findByText('Connect Angelo to an AI model')).toBeInTheDocument()
   expect(within(chat).getByRole('textbox', {name: 'Message Angelo'})).toBeDisabled()
   fireEvent.click(within(chat).getByRole('button', {name: 'Set up Angelo'}))
@@ -177,7 +181,7 @@ it('leads an administrator to connect a service', async () => {
 it('tells other users to ask an administrator', async () => {
   vi.mocked(request).mockResolvedValue({status: 'disabled'})
   render(<Assistant user="u1" />)
-  const chat = open()
+  const chat = await open()
   expect(await within(chat).findByText('Angelo is turned off')).toBeInTheDocument()
   expect(within(chat).getByText('Ask an administrator to turn it on.')).toBeInTheDocument()
   expect(within(chat).queryByRole('button', {name: /Connect|Open settings/})).not.toBeInTheDocument()
@@ -186,22 +190,44 @@ it('tells other users to ask an administrator', async () => {
 it('tells everyone that Angelo is getting ready while its AI server is prepared', async () => {
   vi.mocked(request).mockResolvedValue({status: 'preparing', model: 'qwen3-8b'})
   render(<Assistant user="u1" />)
-  const chat = open()
+  const chat = await open()
   expect(await within(chat).findByText('Angelo is getting ready')).toBeInTheDocument()
   expect(within(chat).getByText('Getting ready')).toBeInTheDocument()
   expect(within(chat).getByText('Check back in a little while.')).toBeInTheDocument()
   expect(within(chat).getByRole('textbox', {name: 'Message Angelo'})).toBeDisabled()
 })
 
-it('takes the place of the launcher and gives it back on Esc or close', async () => {
+it('stays hidden from someone the administrators did not let chat with Angelo', async () => {
+  vi.mocked(request).mockRejectedValue(new ApiError(403, {}))
+  render(<Assistant user="u1" />)
+  await act(async () => {})
+  expect(request).toHaveBeenCalledWith('/assistant', {}, undefined, expect.any(AbortSignal))
+  expect(screen.queryByRole('button', {name: 'Open Angelo'})).not.toBeInTheDocument()
+})
+
+it('stays hidden from users until an administrator sets Angelo up', async () => {
   vi.mocked(request).mockResolvedValue({status: 'disconnected'})
   render(<Assistant user="u1" />)
-  open()
+  await act(async () => {})
+  expect(request).toHaveBeenCalledWith('/assistant', {}, undefined, expect.any(AbortSignal))
+  expect(screen.queryByRole('button', {name: 'Open Angelo'})).not.toBeInTheDocument()
+})
+
+it('shows when KubePhos cannot tell whether Angelo can answer', async () => {
+  vi.mocked(request).mockRejectedValue(new ApiError(500, {}))
+  render(<Assistant user="u1" />)
+  expect(await within(await open()).findByText('Status unavailable')).toBeInTheDocument()
+})
+
+it('takes the place of the launcher and gives it back on Esc or close', async () => {
+  vi.mocked(request).mockResolvedValue({status: 'disabled'})
+  render(<Assistant user="u1" />)
+  await open()
   expect(screen.queryByRole('button', {name: 'Open Angelo'})).not.toBeInTheDocument()
   fireEvent.keyDown(document, {key: 'Escape'})
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   expect(screen.getByRole('button', {name: 'Open Angelo'})).toHaveFocus()
-  fireEvent.click(within(open()).getByRole('button', {name: 'Close Angelo'}))
+  fireEvent.click(within(await open()).getByRole('button', {name: 'Close Angelo'}))
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   await screen.findByRole('button', {name: 'Open Angelo'})
 })

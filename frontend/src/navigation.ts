@@ -25,7 +25,7 @@ const destinations: NavigationItem[] = [
   {view: 'users', label: 'Users', description: 'Accounts and cluster access', adminOnly: true},
   {view: 'requests', label: 'Requests', description: 'Messages from users to the administrators', memberLabel: 'Ask an admin', memberDescription: 'Send a message to the administrators'},
   {view: 'notifications', label: 'Notifications', description: 'Telegram bot settings', adminOnly: true},
-  {view: 'assistant', label: 'Angelo', description: 'Connect the assistant to a local AI service', adminOnly: true},
+  {view: 'assistant', label: 'Angelo', description: 'Connect the assistant to a local AI service and choose who can chat with it', adminOnly: true},
   {view: 'administration', label: 'Import and export', description: 'Export and import platform state', adminOnly: true},
 ]
 

@@ -445,3 +445,10 @@ databaseChangeLog:
         - sqlFile:
             path: changes/062-assistant-server.sql
             relativeToChangelogFile: true
+  - changeSet:
+      id: 063-assistant-access
+      author: kubephos
+      changes:
+        - sqlFile:
+            path: changes/063-assistant-access.sql
+            relativeToChangelogFile: true

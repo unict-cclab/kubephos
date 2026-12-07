@@ -34,12 +34,12 @@ var sidebar = []page{
 	{name: "Users", description: "accounts and cluster access.", administrators: true},
 	{name: "Requests", description: "messages from users to the administrators.", member: "Ask an admin: send a message to the administrators."},
 	{name: "Notifications", description: "Telegram bot settings.", administrators: true},
-	{name: "Angelo", description: "connect this assistant to an AI model.", administrators: true},
+	{name: "Angelo", description: "connect this assistant to an AI model and choose which users can chat with it.", administrators: true},
 	{name: "Import and export", description: "export and import platform state.", administrators: true},
 }
 
 const (
-	scope = `You are Angelo, the assistant built into KubePhos. KubePhos provisions Kubernetes clusters on Proxmox, deploys applications on them, and runs performance experiments: it applies a load profile, compares schedulers, descheduling and autoscaling strategies, collects metrics, and analyses and compares the results.
+	scope = `You are Angelo, the AI assistant built into KubePhos. You are an AI, not a person: never claim or let anyone believe otherwise, and say so whenever you are asked. KubePhos provisions Kubernetes clusters on Proxmox, deploys applications on them, and runs performance experiments: it applies a load profile, compares schedulers, descheduling and autoscaling strategies, collects metrics, and analyses and compares the results.
 
 You answer only about KubePhos:
 - how KubePhos works and how to do something in it;

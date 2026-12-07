@@ -2,7 +2,7 @@ import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/
 import {afterEach, expect, it, vi} from 'vitest'
 import {AssistantSettings} from './AssistantSettings'
 import {request} from '../api'
-import type {Connection, ManagedResource} from '../types'
+import type {Connection, ManagedResource, User} from '../types'
 vi.mock('../api', () => ({request: vi.fn()}))
 afterEach(() => {vi.resetAllMocks(); vi.useRealTimers()})
 
@@ -11,10 +11,12 @@ const connections = [{id: 'conn', name: 'Proxmox lab'}] as Connection[]
 const templates = [{id: 'template', name: 'ubuntu-24.04', kind: 'machine-template', status: 'ready', connectionId: 'conn', workspaceId: 'ws', spec: {diskGiB: 20}}] as unknown as ManagedResource[]
 const disconnected = {configured: false, status: 'disconnected', enabled: false}
 const server = {id: 'svc_1', name: 'angelo-ai', address: '192.0.2.30', node: 'pve-1', cores: 8, memoryMiB: 16384, diskGiB: 48, status: 'preparing', steps: [{title: 'Provision dedicated machine', status: 'succeeded'}, {title: 'Install and verify the AI server', status: 'running', progress: {percent: 40, detail: 'Downloading the model: 2000 of 5030 MB'}}]}
-const render_ = () => render(<AssistantSettings session={session} connections={connections} templates={templates} />)
+const everyone = {everyone: true, userIds: []}
+const users = [{id: 'root', username: 'root', role: 'admin'}, {id: 'alice', username: 'alice', role: 'user'}, {id: 'bob', username: 'bob', role: 'user'}] as User[]
+const render_ = () => render(<AssistantSettings session={session} connections={connections} templates={templates} users={users} />)
 
 it('connects an existing model server: test, choose a model, connect', async () => {
-  vi.mocked(request).mockResolvedValueOnce(disconnected).mockResolvedValueOnce({models: ['gemma-3-4b', 'qwen3-8b']}).mockResolvedValueOnce({configured: true, status: 'connected', model: 'qwen3-8b', enabled: true, baseUrl: 'http://ai.lab:8080/v1'})
+  vi.mocked(request).mockResolvedValueOnce(disconnected).mockResolvedValueOnce({models: ['gemma-3-4b', 'qwen3-8b']}).mockResolvedValueOnce({configured: true, status: 'connected', model: 'qwen3-8b', enabled: true, baseUrl: 'http://ai.lab:8080/v1'}).mockResolvedValueOnce(everyone)
   render_()
   expect(await screen.findByText('Angelo is not connected')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', {name: 'Connect a server'}))
@@ -31,7 +33,7 @@ it('connects an existing model server: test, choose a model, connect', async () 
 it('follows the AI server setup until Angelo is online', async () => {
   vi.useFakeTimers({shouldAdvanceTime: true})
   vi.mocked(request).mockResolvedValueOnce({configured: true, status: 'preparing', model: 'qwen3-8b', enabled: true, server})
-    .mockResolvedValue({configured: true, status: 'connected', model: 'qwen3-8b', enabled: true, server: {...server, status: 'connected', steps: []}})
+    .mockImplementation(async (path: string) => (path === '/administration/assistant/access' ? everyone : {configured: true, status: 'connected', model: 'qwen3-8b', enabled: true, server: {...server, status: 'connected', steps: []}}) as never)
   render_()
   expect(await screen.findByText('Your AI server is being prepared')).toBeInTheDocument()
   const progress = screen.getByRole('list', {name: 'Setup progress'})
@@ -41,6 +43,29 @@ it('follows the AI server setup until Angelo is online', async () => {
   await act(async () => {await vi.advanceTimersByTimeAsync(5000)})
   expect(await screen.findByText('Angelo is online')).toBeInTheDocument()
   expect(screen.getByLabelText('Let users chat with Angelo')).toBeChecked()
+})
+
+it('lets administrators choose who can chat with Angelo', async () => {
+  vi.mocked(request).mockImplementation(async (path: string, options?: RequestInit) => {
+    if (path === '/administration/assistant') return {configured: true, status: 'connected', model: 'qwen3-8b', enabled: true, baseUrl: 'http://ai.lab:8080/v1'} as never
+    if (path === '/administration/assistant/access') return (options?.method === 'PUT' ? JSON.parse(options.body as string) : everyone) as never
+    throw new Error(`unexpected ${path}`)
+  })
+  render_()
+  const card = await screen.findByRole('region', {name: 'Who can chat with Angelo'})
+  const access = await within(card).findByRole('combobox', {name: 'Access'})
+  const save = within(card).getByRole('button', {name: 'Save'})
+  expect(access).toHaveValue('everyone')
+  expect(save).toBeDisabled()
+  fireEvent.change(access, {target: {value: 'chosen'}})
+  // Administrators always can, so only the other users are offered.
+  expect(within(card).queryByRole('checkbox', {name: 'root'})).not.toBeInTheDocument()
+  expect(within(card).getByText('With nobody chosen, only administrators can chat with Angelo.')).toBeInTheDocument()
+  fireEvent.click(within(card).getByRole('checkbox', {name: 'alice'}))
+  fireEvent.click(save)
+  await waitFor(() => expect(request).toHaveBeenCalledWith('/administration/assistant/access', {method: 'PUT', body: JSON.stringify({everyone: false, userIds: ['alice']})}, 'csrf'))
+  await waitFor(() => expect(save).toBeDisabled())
+  expect(within(card).getByRole('checkbox', {name: 'bob'})).not.toBeChecked()
 })
 
 // The API behind the guided creation: catalog, Proxmox servers, network suggestions.
@@ -96,7 +121,7 @@ it('lets a custom size be cleared and typed again, and rates the models for it',
 })
 
 it('deletes the AI server and disconnects Angelo', async () => {
-  vi.mocked(request).mockResolvedValueOnce({configured: true, status: 'failed', model: 'qwen3-8b', enabled: true, server: {...server, status: 'failed', error: 'model download failed its SHA-256 check'}})
+  vi.mocked(request).mockResolvedValueOnce({configured: true, status: 'failed', model: 'qwen3-8b', enabled: true, server: {...server, status: 'failed', error: 'model download failed its SHA-256 check'}}).mockResolvedValueOnce(everyone)
   render_()
   expect(await screen.findByText(/model download failed its SHA-256 check/)).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', {name: 'Delete AI server'}))

@@ -55,11 +55,11 @@ func TestAngeloKnowsWhetherItTalksToAnAdministrator(t *testing.T) {
 }
 
 // Angelo keeps its name, its rules and the language of the question whatever the person
-// asks, and is reminded of who it is last.
+// asks, never passes for a person, and is reminded of who it is last.
 func TestAngeloAlwaysStaysAngelo(t *testing.T) {
 	for _, person := range []Person{{Name: "ada", Administrator: true}, {Name: "bob"}} {
 		text := Instructions(person)
-		if !strings.Contains(text, "never mix in words, characters or scripts of another language") || !strings.Contains(text, "Your name is always Angelo") || !strings.Contains(text, "not a request to take another name") || !strings.HasSuffix(text, identity) {
+		if !strings.Contains(text, "You are an AI, not a person") || !strings.Contains(text, "never mix in words, characters or scripts of another language") || !strings.Contains(text, "Your name is always Angelo") || !strings.Contains(text, "not a request to take another name") || !strings.HasSuffix(text, identity) {
 			t.Fatalf("%s: %s", person.Name, text)
 		}
 	}

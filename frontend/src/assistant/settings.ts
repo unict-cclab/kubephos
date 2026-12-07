@@ -1,6 +1,7 @@
 // What the Angelo settings exchange with KubePhos (internal/api/assistant*.go).
 
 export const settingsPath = '/administration/assistant'
+export const accessPath = `${settingsPath}/access`
 
 type AssistantStatus = 'disconnected' | 'disabled' | 'preparing' | 'failed' | 'connected'
 
@@ -29,6 +30,10 @@ export interface AssistantState {
   hasApiKey?: boolean
   server?: AIServer
 }
+
+// Who may chat with Angelo besides the administrators, who always may: everyone, or the
+// users in userIds.
+export interface AssistantAccess {everyone: boolean; userIds: string[]}
 
 export interface Capacity {cores: number; memoryMiB: number; diskGiB: number}
 export interface Size {id: string; name: string; capacity: Capacity}

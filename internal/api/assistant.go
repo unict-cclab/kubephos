@@ -29,9 +29,12 @@ func administrator(w http.ResponseWriter, r *http.Request) bool {
 	return false
 }
 
-// assistantStatus tells any user whether Angelo can answer, and with which model; never
-// where the service is or how to reach it.
+// assistantStatus tells a user who may chat with Angelo whether it can answer, and with
+// which model; never where the service is or how to reach it.
 func (s *Server) assistantStatus(w http.ResponseWriter, r *http.Request) {
+	if !s.assistantAllowed(w, r, requestUser(r)) {
+		return
+	}
 	state, err := s.assistantState(r.Context())
 	if err != nil {
 		writeError(w, 500, "database_error", "Could not load the assistant status.")
