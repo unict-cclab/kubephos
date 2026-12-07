@@ -1,3 +1,4 @@
+import {useEffect, useState} from 'react'
 import {newMessageId, visibleAnswer, type Message} from './conversation'
 
 // The conversation with Angelo survives a reload of the tab, not the closing of the browser:
@@ -42,14 +43,32 @@ export function forgetConversation() {
   try {window.sessionStorage.removeItem(key)} catch { /* Nothing was saved. */ }
 }
 
-// Whether Angelo reasons is a preference of the browser, kept until it is changed. Off,
-// Angelo answers sooner.
-const reasoningKey = 'kubephos.angelo.reasoning'
+// Preferences of the browser, kept until they change: whether Angelo reasons before it
+// answers (off, it answers sooner), and whether its window is docked beside the page.
+const preferences = {reasoning: 'kubephos.angelo.reasoning', docked: 'kubephos.angelo.docked'}
 
-export function loadReasoning(): boolean {
-  try {return window.localStorage.getItem(reasoningKey) === 'on'} catch {return false}
+export function usePreference(name: keyof typeof preferences): [boolean, (on: boolean) => void] {
+  const [on, setOn] = useState(() => {
+    try {return window.localStorage.getItem(preferences[name]) === 'on'} catch {return false}
+  })
+  useEffect(() => {
+    try {window.localStorage.setItem(preferences[name], on ? 'on' : 'off')} catch { /* It lasts as long as the page. */ }
+  }, [name, on])
+  return [on, setOn]
 }
 
-export function saveReasoning(on: boolean) {
-  try {window.localStorage.setItem(reasoningKey, on ? 'on' : 'off')} catch { /* It lasts as long as the page. */ }
+// The width, in pixels, the reader gave the docked window; null for the usual one.
+const widthKey = 'kubephos.angelo.width'
+
+export function useDockedWidth(): [number | null, (width: number | null) => void] {
+  const [width, setWidth] = useState(() => {
+    try {return Number(window.localStorage.getItem(widthKey)) || null} catch {return null}
+  })
+  useEffect(() => {
+    try {
+      if (width) window.localStorage.setItem(widthKey, String(width))
+      else window.localStorage.removeItem(widthKey)
+    } catch { /* It lasts as long as the page. */ }
+  }, [width])
+  return [width, setWidth]
 }

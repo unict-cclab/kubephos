@@ -1,6 +1,6 @@
 import {useCallback, useEffect, useRef, useState} from 'react'
 import {newMessageId, streamAnswer, visibleAnswer, type Message} from './conversation'
-import {loadConversation, loadReasoning, saveConversation, saveReasoning} from './storage'
+import {loadConversation, saveConversation, usePreference} from './storage'
 
 export interface Conversation {
   messages: Message[]
@@ -21,10 +21,9 @@ export interface Conversation {
 export function useConversation(user: string, csrfToken: string | undefined, failure: string): Conversation {
   const [messages, setMessages] = useState<Message[]>(() => loadConversation(user))
   const [answering, setAnswering] = useState(false)
-  const [reasoning, setReasoning] = useState(loadReasoning)
+  const [reasoning, setReasoning] = usePreference('reasoning')
   const abort = useRef<AbortController | null>(null)
   useEffect(() => saveConversation(user, messages), [user, messages])
-  useEffect(() => saveReasoning(reasoning), [reasoning])
   useEffect(() => () => abort.current?.abort(), [])
 
   const answer = useCallback(async (history: Message[], question: string) => {
