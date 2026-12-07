@@ -1,5 +1,4 @@
 import {useEffect, useRef, useState, type KeyboardEvent} from 'react'
-import {request} from '../api'
 import {ActionIcon} from '../components/ActionIcon'
 import {AngeloLogo} from './AngeloLogo'
 import {Markdown} from './Markdown'
@@ -7,26 +6,20 @@ import {visibleAnswer, type Message} from './conversation'
 import type {Conversation} from './useConversation'
 
 type Waiting = 'disconnected' | 'disabled' | 'preparing' | 'failed'
-type Status = {status: Waiting | 'connected'; model?: string} | {status: 'checking' | 'unknown'}
-const headline: Record<Status['status'], string> = {checking: 'Checking…', unknown: 'Status unavailable', disconnected: 'Not connected', disabled: 'Turned off', preparing: 'Getting ready', failed: 'Unavailable', connected: 'Online'}
+export type Status = {status: Waiting | 'connected'; model?: string} | {status: 'unknown'}
+const headline: Record<Status['status'], string> = {unknown: 'Status unavailable', disconnected: 'Not connected', disabled: 'Turned off', preparing: 'Getting ready', failed: 'Unavailable', connected: 'Online'}
 const suggestions = ['What can KubePhos do?', 'Analyse my latest experiment', 'How do I compare two autoscalers?']
 
 // The conversation window. Angelo answers through the AI model an administrator connected;
 // until there is one, the window explains how, and administrators can open the settings
 // from here. Answers stream in as the model writes them, show what Angelo is looking up in
 // KubePhos meanwhile, and can be stopped; closing the window does not stop them.
-export function AssistantChat({name, conversation, close, connect}: {name: string; conversation: Conversation; close: () => void; connect?: () => void}) {
+export function AssistantChat({name, status, conversation, close, connect}: {name: string; status: Status; conversation: Conversation; close: () => void; connect?: () => void}) {
   const {messages, answering, reasoning, setReasoning, ask, retry, stop, clear} = conversation
-  const [status, setStatus] = useState<Status>({status: 'checking'})
   const [draft, setDraft] = useState('')
   const closeButton = useRef<HTMLButtonElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const end = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const controller = new AbortController()
-    void request<Status>('/assistant', {}, undefined, controller.signal).then(setStatus).catch(() => {if (!controller.signal.aborted) setStatus({status: 'unknown'})})
-    return () => controller.abort()
-  }, [])
   const connected = status.status === 'connected' ? status : null
   useEffect(() => {(connected ? input.current : closeButton.current)?.focus()}, [connected, answering])
   // Braces matter: browsers may return a promise from scrollIntoView, and an effect may only return a cleanup.
@@ -47,13 +40,13 @@ export function AssistantChat({name, conversation, close, connect}: {name: strin
   return <section className="assistant-chat" id="assistant-chat" role="dialog" aria-label={name}>
     <header>
       <span className="assistant-avatar"><AngeloLogo /></span>
-      <span className="assistant-title" data-status={status.status}><strong>{name}</strong><span>{headline[status.status]}{connected && ` · ${connected.model}`}</span></span>
+      <span className="assistant-title" data-status={status.status}><strong>{name}<em className="assistant-badge" title="Artificial intelligence">AI</em></strong><span>{headline[status.status]}{connected && ` · ${connected.model}`}</span></span>
       {connected && messages.length > 0 && <button type="button" className="icon-button" aria-label="New conversation" title="New conversation" disabled={answering} onClick={clear}><NewGlyph /></button>}
       <button ref={closeButton} type="button" className="icon-button" aria-label={`Close ${name}`} title="Close" onClick={close}><ActionIcon name="close" /></button>
     </header>
     <div className="assistant-messages" role="log" aria-label="Conversation" aria-busy={answering}>
       {connected && <>
-        <div className="assistant-message" data-author="assistant"><p>Hi, I’m {name}, the KubePhos assistant. Ask me how KubePhos works, or about your clusters, experiments and results: I can look them up and analyze them with you.</p></div>
+        <div className="assistant-message" data-author="assistant"><p>Hi, I’m {name}, the AI assistant of KubePhos. Ask me how KubePhos works, or about your clusters, experiments and results: I can look them up and analyze them with you.</p></div>
         {messages.length === 0 && <div className="assistant-suggestions" aria-label="Suggested questions">{suggestions.map(suggestion => <button key={suggestion} type="button" onClick={() => send(suggestion)}>{suggestion}</button>)}</div>}
         {messages.map(message => <Bubble key={message.id} message={message} answering={answering && message === last} retry={message === last && message.error ? retry : undefined} />)}
       </>}
@@ -68,7 +61,7 @@ export function AssistantChat({name, conversation, close, connect}: {name: strin
           ? <button type="button" className="assistant-send" aria-label="Stop answer" title="Stop" onClick={stop}><StopGlyph /></button>
           : <button type="submit" className="assistant-send" aria-label="Send" title="Send" disabled={!connected || !draft.trim()}><SendGlyph /></button>}
       </div>
-      {connected && <p className="assistant-note">{name} runs on {connected.model} on its AI server and can make mistakes.</p>}
+      {connected && <p className="assistant-note">{name} is an AI running {connected.model} on its AI server. It can make mistakes: check important answers.</p>}
     </form>
   </section>
 }

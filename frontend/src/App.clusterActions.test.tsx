@@ -5,7 +5,7 @@ import {request} from './api'
 import {emptyData, usePlatformData} from './hooks/usePlatformData'
 import type {ManagedResource, Session} from './types'
 
-vi.mock('./api', () => ({request: vi.fn()}))
+vi.mock('./api', async importOriginal => ({...await importOriginal<typeof import('./api')>(), request: vi.fn()}))
 vi.mock('./hooks/usePlatformData', async importOriginal => ({...await importOriginal<typeof import('./hooks/usePlatformData')>(), usePlatformData: vi.fn()}))
 
 const session = {authenticated: true, csrfToken: 'csrf', user: {id: 'admin', username: 'admin', role: 'admin'}} as Session

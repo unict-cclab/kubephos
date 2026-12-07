@@ -18,6 +18,7 @@
   .assistant-chat > header { display: flex; align-items: center; gap: 4px; padding: 12px 10px 12px 16px; border-bottom: 1px solid var(--border); }
   .assistant-chat > header .assistant-avatar { margin-right: 8px; }
   .assistant-title { display: grid; flex: 1; min-width: 0; line-height: 1.3; }
+  .assistant-title .assistant-badge { margin-left: 6px; vertical-align: 1px; }
   .assistant-title > span { display: inline-flex; align-items: center; gap: 6px; overflow: hidden; color: var(--muted-foreground); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
   /* Status dots: grey by default, green when online, amber when not connected. */
   .assistant-title > span::before, .assistant-summary::after { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--muted-foreground); content: ""; }
@@ -92,6 +93,14 @@
   .assistant-path[data-suggested] { border-color: var(--foreground); box-shadow: inset 0 0 0 1px var(--foreground); }
   .assistant-path p { margin: 0 0 4px; color: var(--muted-foreground); line-height: 1.5; }
   .assistant-path .assistant-badge { position: absolute; top: 16px; right: 16px; }
+
+  /* Who can chat with Angelo. */
+  .assistant-access { display: grid; gap: 14px; padding: 18px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); }
+  .assistant-access > header { display: grid; gap: 2px; }
+  .assistant-access > header > span { color: var(--muted-foreground); }
+  .assistant-access > label { display: grid; gap: 6px; max-width: 320px; margin: 0; }
+  .assistant-access .sharing-recipients { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+  .assistant-access .sharing-recipient-list .checkbox-field { gap: 12px; margin: 0; padding: 12px 14px; cursor: pointer; }
 
   /* The AI server: resources, setup progress and protections. */
   .assistant-server { display: grid; gap: 16px; padding: 18px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); }

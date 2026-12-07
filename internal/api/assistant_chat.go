@@ -30,6 +30,10 @@ const (
 // a local model is not flooded. With reasoning, a model that can think does so before it
 // answers, and has longer to do it.
 func (s *Server) assistantChat(w http.ResponseWriter, r *http.Request) {
+	user := requestUser(r)
+	if !s.assistantAllowed(w, r, user) {
+		return
+	}
 	var input struct {
 		Messages  []modelai.Message `json:"messages"`
 		Reasoning bool              `json:"reasoning"`
@@ -52,7 +56,6 @@ func (s *Server) assistantChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 409, "assistant_unavailable", "Angelo’s AI server is not ready.")
 		return
 	}
-	user := requestUser(r)
 	if _, busy := s.assistantAnswers.LoadOrStore(user.ID, true); busy {
 		writeError(w, 429, "assistant_busy", "Angelo is still answering your previous message.")
 		return
