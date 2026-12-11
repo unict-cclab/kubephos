@@ -17,12 +17,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"syscall"
 	"time"
 
 	"kubephos.dev/kubephos/internal/domain"
+	"kubephos.dev/kubephos/internal/gitsource"
 	"kubephos.dev/kubephos/internal/plugins"
 )
 
@@ -70,6 +70,10 @@ type registryEndpoint struct {
 		CABundle string   `json:"caBundle"`
 		Insecure bool     `json:"insecure"`
 		Projects []string `json:"projects"`
+		Mirrors  []struct {
+			Source        string `json:"source"`
+			RewritePrefix string `json:"rewritePrefix"`
+		} `json:"mirrors"`
 	} `json:"spec"`
 }
 
@@ -178,11 +182,8 @@ func (Plugin) Plan(ctx context.Context, raw json.RawMessage) (domain.Plan, error
 	}
 	return domain.Plan{PluginID: pluginID, Steps: []domain.PlanStep{{
 		ID: "build-and-publish", Name: "Build and publish immutable OCI image", Input: input, Mutating: true,
-		ArtifactInputs: []domain.ArtifactInput{
-			{Name: "registry-endpoint", Type: "RegistryEndpoint", Version: "v1alpha1", ArtifactID: spec.RegistryEndpointRef},
-			{Name: "registry-credential", Type: "RegistryCredential", Version: "v1alpha1", ArtifactID: spec.RegistryCredentialRef},
-		},
-		Outputs: []domain.ArtifactOutput{{Name: "oci-image", Type: "OCIImage", Version: "v1alpha1", MediaType: "application/json", Source: "/image"}},
+		ArtifactInputs: TargetInputs(spec.RegistryEndpointRef, spec.RegistryCredentialRef),
+		Outputs:        []domain.ArtifactOutput{{Name: "oci-image", Type: "OCIImage", Version: "v1alpha1", MediaType: "application/json", Source: "/image"}},
 	}}}, nil
 }
 
@@ -247,26 +248,31 @@ func (plugin Plugin) runner() buildRunner {
 
 func resolve(step domain.PlanStep) (Spec, registryEndpoint, registryCredential, error) {
 	var spec Spec
+	if err := json.Unmarshal(step.Input, &spec); err != nil {
+		return spec, registryEndpoint{}, registryCredential{}, err
+	}
+	endpoint, credential, err := resolveRegistry(step)
+	return spec, endpoint, credential, err
+}
+
+func resolveRegistry(step domain.PlanStep) (registryEndpoint, registryCredential, error) {
 	var endpoint registryEndpoint
 	var credential registryCredential
-	if err := json.Unmarshal(step.Input, &spec); err != nil {
-		return spec, endpoint, credential, err
-	}
 	endpointInput, found := step.ResolvedInputs["registry-endpoint"]
 	if !found {
-		return spec, endpoint, credential, errors.New("verified registry endpoint is missing")
+		return endpoint, credential, errors.New("verified registry endpoint is missing")
 	}
 	credentialInput, found := step.ResolvedInputs["registry-credential"]
 	if !found {
-		return spec, endpoint, credential, errors.New("verified registry credential is missing")
+		return endpoint, credential, errors.New("verified registry credential is missing")
 	}
 	if err := json.Unmarshal(endpointInput.Value, &endpoint); err != nil {
-		return spec, endpoint, credential, errors.New("registry endpoint artifact is invalid")
+		return endpoint, credential, errors.New("registry endpoint artifact is invalid")
 	}
 	if err := json.Unmarshal(credentialInput.Value, &credential); err != nil {
-		return spec, endpoint, credential, errors.New("registry credential artifact is invalid")
+		return endpoint, credential, errors.New("registry credential artifact is invalid")
 	}
-	return spec, endpoint, credential, nil
+	return endpoint, credential, nil
 }
 
 func validateSpec(spec Spec) []domain.ValidationIssue {
@@ -315,6 +321,10 @@ func validateResolved(spec Spec, endpoint registryEndpoint, credential registryC
 	if len(validateSpec(spec)) != 0 {
 		return errors.New("build configuration is invalid")
 	}
+	return validateTarget(endpoint, credential)
+}
+
+func validateTarget(endpoint registryEndpoint, credential registryCredential) error {
 	if endpoint.APIVersion != artifactAPI || endpoint.Kind != "RegistryEndpoint" || endpoint.Metadata.Version == "" || endpoint.Spec.Protocol != "oci" || endpoint.Spec.Host == "" || endpoint.Spec.URL == "" || endpoint.Spec.Insecure {
 		return errors.New("registry endpoint does not implement RegistryEndpoint/v1alpha1")
 	}
@@ -337,7 +347,7 @@ func validateImage(spec Spec, endpoint registryEndpoint, credential registryCred
 	}
 	repository := credential.Spec.Project + "/" + spec.ImageName
 	expectedPrefix := endpoint.Spec.Host + "/" + repository + "@"
-	if image.Spec.Registry != endpoint.Spec.Host || image.Spec.Repository != repository || image.Spec.Tag != tag(spec) || !strings.HasPrefix(image.Spec.Reference, expectedPrefix) || image.Spec.Reference != endpoint.Spec.Host+"/"+repository+"@"+image.Spec.Digest || !regexp.MustCompile(`^sha256:[0-9a-f]{64}$`).MatchString(image.Spec.Digest) {
+	if image.Spec.Registry != endpoint.Spec.Host || image.Spec.Repository != repository || image.Spec.Tag != tag(spec) || !strings.HasPrefix(image.Spec.Reference, expectedPrefix) || image.Spec.Reference != endpoint.Spec.Host+"/"+repository+"@"+image.Spec.Digest || !digestExpression.MatchString(image.Spec.Digest) {
 		return errors.New("OCI image artifact does not contain a valid immutable registry reference")
 	}
 	if image.Spec.Source.RepositoryURL != spec.RepositoryURL || image.Spec.Source.Commit != spec.Commit || image.Spec.Source.ContextPath != spec.ContextPath || image.Spec.Source.Dockerfile != spec.Dockerfile {
@@ -389,24 +399,8 @@ func (systemBuildRunner) Precheck(ctx context.Context, spec Spec, endpoint regis
 	if err := validateGitHost(spec.RepositoryURL); err != nil {
 		return err
 	}
-	settings, runner, err := configuredRunner()
-	if err != nil {
-		return err
-	}
-	if err := plugins.ValidateRuntimeImage(runner, endpoint.Spec.Host+"/policy-check@sha256:"+strings.Repeat("0", 64)); err != nil {
-		return err
-	}
-	readyContext, cancel := context.WithTimeout(ctx, 10*time.Second)
-	err = runner.Ready(readyContext)
-	cancel()
-	if err != nil {
-		return err
-	}
 	if err := log("info", "Checking access to the exact source repository and managed registry"); err != nil {
 		return err
-	}
-	if _, err := exec.LookPath("skopeo"); err != nil {
-		return errors.New("OCI registry client is unavailable")
 	}
 	sourceContext, sourceCancel := context.WithTimeout(ctx, 20*time.Second)
 	defer sourceCancel()
@@ -418,38 +412,18 @@ func (systemBuildRunner) Precheck(ctx context.Context, spec Spec, endpoint regis
 	if err := command.Run(); err != nil {
 		return commandError("source repository is unavailable", stderr.Bytes(), err)
 	}
-	if err := registryPing(ctx, endpoint, credential, settings); err != nil {
-		return err
-	}
-	files, err := prepareRegistryClient(endpoint)
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(files.root)
-	return registryLogin(ctx, files, endpoint, credential)
+	return Target{endpoint: endpoint, credential: credential}.Ready(ctx)
 }
 
 func (systemBuildRunner) Build(ctx context.Context, spec Spec, endpoint registryEndpoint, credential registryCredential, log plugins.Logger) (ociImage, error) {
 	if err := validateGitHost(spec.RepositoryURL); err != nil {
 		return ociImage{}, err
 	}
-	settings, runner, err := configuredRunner()
-	if err != nil {
-		return ociImage{}, err
-	}
-	if err := plugins.ValidateRuntimeImage(runner, endpoint.Spec.Host+"/policy-check@sha256:"+strings.Repeat("0", 64)); err != nil {
-		return ociImage{}, err
-	}
-	readyContext, cancel := context.WithTimeout(ctx, 10*time.Second)
-	err = runner.Ready(readyContext)
-	cancel()
-	if err != nil {
-		return ociImage{}, err
-	}
 	directory, err := os.MkdirTemp("", "kubephos-build-")
 	if err != nil {
 		return ociImage{}, err
 	}
+	defer os.RemoveAll(directory)
 	if err := log("info", "Fetching immutable source commit "+spec.Commit[:12]); err != nil {
 		return ociImage{}, err
 	}
@@ -465,68 +439,18 @@ func (systemBuildRunner) Build(ctx context.Context, spec Spec, endpoint registry
 	if err != nil || strings.TrimSpace(string(output)) != spec.Commit {
 		return ociImage{}, errors.New("fetched source does not match the validated commit")
 	}
-	if err := os.RemoveAll(filepath.Join(directory, ".git")); err != nil {
-		return ociImage{}, errors.New("could not remove source-control metadata from the build context")
-	}
-	contextDirectory, dockerfile, err := buildPaths(directory, spec)
+	published, err := Target{endpoint: endpoint, credential: credential}.Publish(ctx, directory, Source{ContextPath: spec.ContextPath, Dockerfile: spec.Dockerfile, Commit: spec.Commit}, spec.ImageName, tag(spec), log)
 	if err != nil {
 		return ociImage{}, err
 	}
-	if err := validateBuildContext(contextDirectory); err != nil {
-		return ociImage{}, err
-	}
-	dockerConfig, err := os.MkdirTemp("", "kubephos-docker-config-")
-	if err != nil {
-		os.RemoveAll(directory)
-		return ociImage{}, err
-	}
-	repository := credential.Spec.Project + "/" + spec.ImageName
-	taggedReference := endpoint.Spec.Host + "/" + repository + ":" + tag(spec)
-	defer func() {
-		removeLocalImage(settings, dockerConfig, taggedReference)
-		os.RemoveAll(dockerConfig)
-		os.RemoveAll(directory)
-	}()
-	registryFiles, err := prepareRegistryClient(endpoint)
-	if err != nil {
-		return ociImage{}, err
-	}
-	defer os.RemoveAll(registryFiles.root)
-	if err := registryLogin(ctx, registryFiles, endpoint, credential); err != nil {
-		return ociImage{}, err
-	}
-	if err := log("info", "Building "+taggedReference+" on the dedicated rootless executor"); err != nil {
-		return ociImage{}, err
-	}
-	if err := runLogged(ctx, dockerArguments(settings, "build", "--pull", "--label", "io.kubephos.source="+spec.Commit, "--file", dockerfile, "--tag", taggedReference, contextDirectory), dockerConfig, log); err != nil {
-		return ociImage{}, err
-	}
-	if err := log("info", "Publishing image to the managed registry"); err != nil {
-		return ociImage{}, err
-	}
-	archive := filepath.Join(registryFiles.root, "image.tar")
-	if output, err := exec.CommandContext(ctx, "docker", dockerArguments(settings, "save", "--output", archive, taggedReference)...).CombinedOutput(); err != nil {
-		return ociImage{}, commandError("export built image", output, err)
-	}
-	if err := runLoggedProgram(ctx, "skopeo", []string{"copy", "--retry-times", "3", "--authfile", registryFiles.authFile, "--dest-cert-dir", registryFiles.certDir, "docker-archive:" + archive, "docker://" + taggedReference}, nil, log); err != nil {
-		return ociImage{}, err
-	}
-	digest, err := repositoryDigest(ctx, registryFiles, taggedReference)
-	if err != nil {
-		return ociImage{}, err
-	}
-	image := ociImage{
+	return ociImage{
 		APIVersion: artifactAPI, Kind: "OCIImage", Metadata: ociImageMetadata{Name: spec.ImageName, Version: tag(spec)},
-		Spec: ociImageSpec{Reference: endpoint.Spec.Host + "/" + repository + "@" + digest, Registry: endpoint.Spec.Host, Repository: repository, Tag: tag(spec), Digest: digest, Source: ociImageSource{RepositoryURL: spec.RepositoryURL, Commit: spec.Commit, ContextPath: spec.ContextPath, Dockerfile: spec.Dockerfile}},
-	}
-	if err := log("info", "Published immutable image "+image.Spec.Reference); err != nil {
-		return ociImage{}, err
-	}
-	return image, nil
+		Spec: ociImageSpec{Reference: published.Reference, Registry: published.Registry, Repository: published.Repository, Tag: published.Tag, Digest: published.Digest, Source: ociImageSource{RepositoryURL: spec.RepositoryURL, Commit: spec.Commit, ContextPath: spec.ContextPath, Dockerfile: spec.Dockerfile}},
+	}, nil
 }
 
 func (systemBuildRunner) Verify(ctx context.Context, image ociImage, endpoint registryEndpoint, credential registryCredential, log plugins.Logger) error {
-	if err := registryManifest(ctx, image, endpoint, credential); err != nil {
+	if err := (Target{endpoint: endpoint, credential: credential}).Verify(ctx, Image{Reference: image.Spec.Reference, Digest: image.Spec.Digest}); err != nil {
 		return err
 	}
 	return log("info", "Registry returned the exact published manifest digest")
@@ -555,31 +479,13 @@ func validateGitHost(repositoryURL string) error {
 	if err != nil || parsed.Hostname() == "" {
 		return errors.New("source repository URL is invalid")
 	}
-	allowed := map[string]bool{"github.com": true}
-	if configured := strings.TrimSpace(os.Getenv("KUBEPHOS_BUILD_ALLOWED_GIT_HOSTS")); configured != "" {
-		allowed = map[string]bool{}
-		for _, host := range strings.Split(configured, ",") {
-			if host = strings.ToLower(strings.TrimSpace(host)); host != "" {
-				allowed[host] = true
-			}
-		}
-	}
-	host := strings.ToLower(parsed.Host)
-	if !allowed[host] {
-		values := make([]string, 0, len(allowed))
-		for value := range allowed {
-			values = append(values, value)
-		}
-		sort.Strings(values)
-		return fmt.Errorf("Git host %q is not allowed; allowed hosts: %s", host, strings.Join(values, ", "))
-	}
-	return nil
+	return gitsource.ValidateHost(parsed.Host)
 }
 
-func buildPaths(root string, spec Spec) (string, string, error) {
+func buildPaths(root, contextPath, dockerfilePath string) (string, string, error) {
 	contextDirectory := root
-	if spec.ContextPath != "." {
-		contextDirectory = filepath.Join(root, filepath.FromSlash(spec.ContextPath))
+	if contextPath != "." {
+		contextDirectory = filepath.Join(root, filepath.FromSlash(contextPath))
 	}
 	resolvedContext, err := filepath.EvalSymlinks(contextDirectory)
 	if err != nil {
@@ -593,7 +499,7 @@ func buildPaths(root string, spec Spec) (string, string, error) {
 	if err != nil || !info.IsDir() {
 		return "", "", errors.New("build context is not a directory")
 	}
-	dockerfile := filepath.Join(resolvedContext, filepath.FromSlash(spec.Dockerfile))
+	dockerfile := filepath.Join(resolvedContext, filepath.FromSlash(dockerfilePath))
 	resolvedDockerfile, err := filepath.EvalSymlinks(dockerfile)
 	if err != nil || !strings.HasPrefix(resolvedDockerfile, resolvedContext+string(os.PathSeparator)) {
 		return "", "", errors.New("Dockerfile is unavailable or escapes the build context")
@@ -733,7 +639,7 @@ func repositoryDigest(ctx context.Context, files registryClientFiles, taggedRefe
 		return "", commandError("inspect published image", output, err)
 	}
 	digest := strings.TrimSpace(string(output))
-	if !regexp.MustCompile(`^sha256:[0-9a-f]{64}$`).MatchString(digest) {
+	if !digestExpression.MatchString(digest) {
 		return "", errors.New("published image returned an invalid digest")
 	}
 	return digest, nil
@@ -749,7 +655,7 @@ func removeLocalImage(settings dockerSettings, dockerConfig, reference string) {
 	_ = command.Run()
 }
 
-func registryPing(ctx context.Context, endpoint registryEndpoint, credential registryCredential, _ dockerSettings) error {
+func registryPing(ctx context.Context, endpoint registryEndpoint, credential registryCredential) error {
 	requestContext, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	request, err := http.NewRequestWithContext(requestContext, http.MethodGet, strings.TrimSuffix(endpoint.Spec.URL, "/")+"/v2/", nil)
@@ -771,25 +677,6 @@ func registryPing(ctx context.Context, endpoint registryEndpoint, credential reg
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return fmt.Errorf("registry API returned %s", response.Status)
-	}
-	return nil
-}
-
-func registryManifest(ctx context.Context, image ociImage, endpoint registryEndpoint, credential registryCredential) error {
-	files, err := prepareRegistryClient(endpoint)
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(files.root)
-	if err := registryLogin(ctx, files, endpoint, credential); err != nil {
-		return err
-	}
-	digest, err := repositoryDigest(ctx, files, image.Spec.Reference)
-	if err != nil {
-		return err
-	}
-	if digest != image.Spec.Digest {
-		return errors.New("registry manifest digest does not match the build result")
 	}
 	return nil
 }

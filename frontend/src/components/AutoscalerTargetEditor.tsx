@@ -14,6 +14,8 @@ const shortLabels: Record<string, string> = {intervalSeconds: 'Interval (s)', mi
 export function AutoscalerTargetEditor({prefix, schema, components, defaults, resetKey, excluded = [], targetOverrides = {}, overridable = true}: {prefix: string; schema: JsonSchema; components: ApplicationComponent[]; defaults: Record<string, unknown>; resetKey: string; excluded?: string[]; targetOverrides?: Record<string, unknown>; overridable?: boolean}) {
   const targets = useMemo(() => components.filter(component => component.traits?.includes('scalable')), [components])
   const fields = useMemo(() => overrideFields(schema), [schema])
+  // An autoscaler for the whole application, such as an autoscaler controller, has no per-microservice values.
+  const customizable = overridable && Boolean(schema.properties?.targetOverrides)
   const [selected, setSelected] = useState<Record<string, boolean>>({})
   const [custom, setCustom] = useState<Record<string, boolean>>({})
   const [overrides, setOverrides] = useState<Record<string, Settings>>({})
@@ -24,7 +26,7 @@ export function AutoscalerTargetEditor({prefix, schema, components, defaults, re
     setOverrides(Object.fromEntries(targets.map(target => [target.id, settings(fields, record(targetOverrides[target.id]), initial)])))
   }, [resetKey, targets.map(target => target.id).join('|')])
   const excludedTargets = targets.filter(target => selected[target.id] === false).map(target => target.id)
-  const configured = !overridable ? {} : Object.fromEntries(targets.filter(target => selected[target.id] !== false && custom[target.id]).map(target => [target.id, overrides[target.id] ?? settings(fields, defaults)]))
+  const configured = !customizable ? {} : Object.fromEntries(targets.filter(target => selected[target.id] !== false && custom[target.id]).map(target => [target.id, overrides[target.id] ?? settings(fields, defaults)]))
   const update = (id: string, current: Settings, name: string, value: number | string) => setOverrides(values => ({...values, [id]: {...current, [name]: value}}))
   return <div className="autoscaler-target-editor">
     <input type="hidden" name={`exclude-${prefix.replace('component-', '')}`} value={excludedTargets.join(',')} readOnly />
@@ -34,8 +36,8 @@ export function AutoscalerTargetEditor({prefix, schema, components, defaults, re
       const values = overrides[target.id] ?? settings(fields, defaults)
       const enabled = selected[target.id] !== false
       return <article className={enabled ? 'enabled' : ''} key={target.id}>
-        <div className="target-editor-row"><label className="checkbox-field"><input type="checkbox" data-review-skip="true" checked={enabled} onChange={event => setSelected(current => ({...current, [target.id]: event.target.checked}))} /><span>{target.id}</span></label>{overridable && <label className="checkbox-field target-override-toggle"><input type="checkbox" data-review-skip="true" checked={Boolean(custom[target.id])} disabled={!enabled} onChange={event => setCustom(current => ({...current, [target.id]: event.target.checked}))} /><span>Custom values</span></label>}</div>
-        {overridable && enabled && custom[target.id] && <div className="target-override-fields" data-review-group={`Override · ${target.id}`}>{fields.map(([name, property]) => {
+        <div className="target-editor-row"><label className="checkbox-field"><input type="checkbox" data-review-skip="true" checked={enabled} onChange={event => setSelected(current => ({...current, [target.id]: event.target.checked}))} /><span>{target.id}</span></label>{customizable && <label className="checkbox-field target-override-toggle"><input type="checkbox" data-review-skip="true" checked={Boolean(custom[target.id])} disabled={!enabled} onChange={event => setCustom(current => ({...current, [target.id]: event.target.checked}))} /><span>Custom values</span></label>}</div>
+        {customizable && enabled && custom[target.id] && <div className="target-override-fields" data-review-group={`Override · ${target.id}`}>{fields.map(([name, property]) => {
           const label = shortLabels[name] ?? property.title ?? name
           if (property.type !== 'integer') return <label key={name}>{label}<textarea value={String(values[name])} rows={3} spellCheck={false} onChange={event => update(target.id, values, name, event.target.value)} /></label>
           const minimum = name === 'maxReplicas' ? Number(values.minReplicas ?? property.minimum) : property.minimum

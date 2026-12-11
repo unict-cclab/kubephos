@@ -20,6 +20,7 @@ func TestStrategyLogTargetFromArtifact(t *testing.T) {
 		{name: "scheduler", kind: "scheduler", raw: `{"kind":"SchedulerDeployment","spec":{"namespace":"kubephos-run"}}`, resource: "deployment/scheduler", arg: "logs deployment/scheduler -n kubephos-run -c scheduler"},
 		{name: "descheduler", kind: "descheduler", raw: `{"kind":"StrategyDeployment","metadata":{"name":"kubephos-descheduler-run"},"spec":{"strategyKind":"descheduler","namespace":"kubephos-control-run"}}`, resource: "deployment/descheduler", arg: "logs deployment/descheduler -n kubephos-control-run -c descheduler"},
 		{name: "autoscaler", kind: "autoscaler", raw: `{"kind":"StrategyDeployment","metadata":{"name":"kubephos-run"},"spec":{"strategyKind":"autoscaler","namespace":"application","targets":["frontend","checkout"]}}`, resource: "kubephos-run-checkout, kubephos-run-frontend", arg: "v1.custompodautoscaler.com/owned-by in (kubephos-run-checkout,kubephos-run-frontend)"},
+		{name: "autoscaler controller", kind: "autoscaler", raw: `{"kind":"StrategyDeployment","metadata":{"name":"kubephos-autoscaler-run"},"spec":{"strategyKind":"autoscaler","runtime":"controller","namespace":"application","targets":["frontend","checkout"]}}`, resource: "deployment/kubephos-autoscaler-run", arg: "logs deployment/kubephos-autoscaler-run -n application -c autoscaler"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

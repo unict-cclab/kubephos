@@ -128,6 +128,7 @@ Do not apply the development override to an installed instance.
 - [Development and checks](docs/development.md)
 - [Architecture and configuration](docs/architecture.md)
 - [Experiments, applications and metrics](docs/experiments.md)
+- [Autoscaler controllers: running your own autoscaler](docs/autoscaler-controller.md)
 - [Repository review and verification](docs/review.md)
 - [Contributing](CONTRIBUTING.md)
 - [Security reporting](SECURITY.md)

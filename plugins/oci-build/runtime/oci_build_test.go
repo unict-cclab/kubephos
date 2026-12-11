@@ -158,7 +158,7 @@ func TestBuildPathsRejectsSymlinkEscape(t *testing.T) {
 	}
 	spec, _, _ := validInputs()
 	spec.ContextPath = "context"
-	if _, _, err := buildPaths(root, spec); err == nil {
+	if _, _, err := buildPaths(root, spec.ContextPath, spec.Dockerfile); err == nil {
 		t.Fatal("expected escaped context rejection")
 	}
 }

@@ -504,6 +504,10 @@ func (s *Server) validatedExperimentConfiguration(ctx context.Context, input exp
 			if image != "" {
 				merged["image"] = image
 			}
+			if strategy.Source != nil {
+				// The image is built from the repository when each run starts.
+				delete(merged, "image")
+			}
 			component.Configuration, _ = json.Marshal(merged)
 		}
 		configSchema, err := experimentComponentSchema(manifest.Schema)

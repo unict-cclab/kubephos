@@ -12,6 +12,12 @@ export function runsStrategyImage(plugin: Plugin | undefined): boolean {
   return Object.values(plugin?.schema.properties ?? {}).some(property => property.format === 'kubephos-strategy-image')
 }
 
+// buildsFromRepository tells whether the plugin can run an image built from a Git
+// repository at the start of each run, such as the autoscaler controller.
+export function buildsFromRepository(plugin: Plugin | undefined): boolean {
+  return Boolean(plugin?.schema.properties?.buildRef)
+}
+
 // strategySettingsSchema keeps the settings a catalog entry can default: references,
 // images and per-microservice overrides are chosen in each experiment.
 export function strategySettingsSchema(plugin: Plugin): JsonSchema {

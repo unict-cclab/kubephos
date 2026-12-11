@@ -12,10 +12,10 @@ import (
 
 func (s *Store) CreateCredential(ctx context.Context, credential domain.EncryptedCredential) (domain.Credential, error) {
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO credentials (id, name, kind, fingerprint, nonce, ciphertext)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		INSERT INTO credentials (id, name, kind, fingerprint, nonce, ciphertext, owner_user_id)
+		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''))
 		RETURNING created_at, updated_at
-	`, credential.ID, credential.Name, credential.Kind, credential.Fingerprint, credential.Nonce, credential.Ciphertext).Scan(&credential.CreatedAt, &credential.UpdatedAt)
+	`, credential.ID, credential.Name, credential.Kind, credential.Fingerprint, credential.Nonce, credential.Ciphertext, credential.OwnerUserID).Scan(&credential.CreatedAt, &credential.UpdatedAt)
 	return credential.Credential, err
 }
 
@@ -23,6 +23,7 @@ func (s *Store) ListCredentials(ctx context.Context) ([]domain.Credential, error
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, name, kind, fingerprint, created_at, updated_at
 		FROM credentials
+		WHERE owner_user_id IS NULL
 		ORDER BY name
 	`)
 	if err != nil {
@@ -43,10 +44,10 @@ func (s *Store) ListCredentials(ctx context.Context) ([]domain.Credential, error
 func (s *Store) GetEncryptedCredential(ctx context.Context, credentialID string) (domain.EncryptedCredential, error) {
 	var credential domain.EncryptedCredential
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, name, kind, fingerprint, nonce, ciphertext, created_at, updated_at
+		SELECT id, name, kind, fingerprint, nonce, ciphertext, COALESCE(owner_user_id, ''), created_at, updated_at
 		FROM credentials
 		WHERE id = $1
-	`, credentialID).Scan(&credential.ID, &credential.Name, &credential.Kind, &credential.Fingerprint, &credential.Nonce, &credential.Ciphertext, &credential.CreatedAt, &credential.UpdatedAt)
+	`, credentialID).Scan(&credential.ID, &credential.Name, &credential.Kind, &credential.Fingerprint, &credential.Nonce, &credential.Ciphertext, &credential.OwnerUserID, &credential.CreatedAt, &credential.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.EncryptedCredential{}, ErrNotFound
 	}

@@ -86,6 +86,14 @@ describe('autoscaler targets', () => {
     const overrides = view.container.querySelector<HTMLInputElement>('input[name="component-2.targetOverrides"]')
     expect(JSON.parse(overrides?.value ?? '{}').frontend).toEqual({minReplicas: 1, maxReplicas: 10, cpuUtilization: 50})
   })
+
+  it('chooses only the services of an autoscaler for the whole application', () => {
+    const {targetOverrides: _, ...controller} = cpa.properties!
+    const view = render(<form><AutoscalerTargetEditor prefix="component-3" schema={{properties: controller}} resetKey="controller" defaults={{}} components={components} /></form>)
+    expect(screen.getByRole('checkbox', {name: 'frontend'})).toBeChecked()
+    expect(screen.queryByRole('checkbox', {name: 'Custom values'})).not.toBeInTheDocument()
+    expect(view.container.querySelector<HTMLInputElement>('input[name="component-3.targetOverrides"]')?.value).toBe('{}')
+  })
 })
 
 it('shows the live preview beside the workload and keeps edits across tabs', () => {

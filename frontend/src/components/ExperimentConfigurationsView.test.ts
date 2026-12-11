@@ -238,7 +238,7 @@ describe('experiment configuration helpers', () => {
     expect(screen.queryByRole('button', {name: 'Add custom pod autoscaler'})).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', {name: 'Add autoscaler'}))
     expect(screen.getByRole('combobox', {name: 'Type'})).toHaveValue('hpa')
-    expect(screen.getByRole('option', {name: 'Custom autoscaler'})).toBeDisabled()
+    expect(screen.getByRole('option', {name: 'Custom Pod Autoscaler'})).toBeDisabled()
     const settings = screen.getByRole('combobox', {name: 'Settings'})
     expect(settings).toHaveValue('hpa-50')
     expect(within(settings).getAllByRole('option').map(option => option.textContent)).toEqual(['Custom', 'hpa-50'])

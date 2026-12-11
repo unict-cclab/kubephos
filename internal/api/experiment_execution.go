@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 
@@ -532,6 +533,20 @@ func (s *Server) experimentPipelineForCluster(ctx context.Context, configuration
 			definitionResult.Stages = append(definitionResult.Stages, domain.PipelineStage{ID: bindingID, PluginID: bindingPlugin.Manifest().ID, Title: "Select targets for " + component.ID, Spec: marshalRaw(bindingSpec), Bindings: bindings})
 			registerExperimentOutputs(sources, bindingID, bindingPlugin.Manifest())
 		}
+		if component.StrategyID != "" {
+			stage, failure := s.strategyBuildStage(ctx, component.StrategyID, cluster, clusterConnection.ID, index)
+			if failure != nil {
+				return failure
+			}
+			if stage != nil {
+				buildPlugin, err := s.registry.Get(stage.PluginID)
+				if err != nil {
+					return &managedOperationFailure{status: http.StatusConflict, code: "plugin_changed", message: err.Error()}
+				}
+				definitionResult.Stages = append(definitionResult.Stages, *stage)
+				registerExperimentOutputs(sources, stage.ID, buildPlugin.Manifest())
+			}
+		}
 		var componentSpec map[string]any
 		if err := json.Unmarshal(component.Configuration, &componentSpec); err != nil || componentSpec == nil {
 			return &managedOperationFailure{status: http.StatusConflict, code: "invalid_snapshot", message: "Component configuration " + component.ID + " is invalid."}
@@ -740,6 +755,7 @@ func experimentArtifactBindings(spec map[string]any, manifest plugins.Manifest, 
 			Type    string `json:"x-kubephos-artifact-type"`
 			Version string `json:"x-kubephos-artifact-version"`
 		} `json:"properties"`
+		Required []string `json:"required"`
 	}
 	if err := json.Unmarshal(manifest.Schema, &schemaDefinition); err != nil {
 		return nil, &managedOperationFailure{status: http.StatusConflict, code: "invalid_plugin", message: "Plugin " + manifest.ID + " has an invalid schema."}
@@ -759,6 +775,11 @@ func experimentArtifactBindings(spec map[string]any, manifest plugins.Manifest, 
 			spec[name] = applicationRef
 		case "kubephos-artifact-ref":
 			source, ok := sources[artifactContractKey(property.Type, property.Version)]
+			if !ok && !slices.Contains(schemaDefinition.Required, name) {
+				// An optional input, such as an image built from a repository, is bound
+				// only when an earlier stage produces it.
+				continue
+			}
 			if !ok {
 				return nil, &managedOperationFailure{status: http.StatusUnprocessableEntity, code: "missing_input", message: "Plugin " + manifest.ID + " requires unavailable " + property.Type + "/" + property.Version + "."}
 			}
