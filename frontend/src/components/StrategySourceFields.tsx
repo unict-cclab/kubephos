@@ -1,6 +1,7 @@
 import {useState} from 'react'
 import {request} from '../api'
 import type {CatalogStrategy, Session, StrategySourceDescriptor} from '../types'
+import {RepositoryPreparationGuide} from './RepositoryPreparationGuide'
 
 // The permissions a repository autoscaler may ask for in its kubephos-autoscaler.yaml.
 export const sourcePermissionLabels: Record<string, string> = {
@@ -61,6 +62,7 @@ export function StrategySourceFields({editing, session, inspected, failed}: {edi
   }
   return <fieldset className="form-stack" disabled={locked}>
     <legend>Git repository</legend>
+    {!locked && <RepositoryPreparationGuide />}
     {locked && <p className="field-help" role="note">Another user added the access token of this private repository: only they can change the repository, the branch or the token. The other settings stay editable.</p>}
     <label>Repository URL<input name="repositoryURL" type="url" defaultValue={source?.repositoryURL} placeholder="https://github.com/team/autoscaler" pattern="https://.+" required autoFocus /></label>
     <div className="field-row">
