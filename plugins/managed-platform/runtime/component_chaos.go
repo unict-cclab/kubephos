@@ -13,7 +13,7 @@ const (
 	chaosVersion       = "2.8.3"
 	chaosNamespace     = "chaos-mesh"
 	chaosRelease       = "kubephos-chaos"
-	chaosDashboardPort = 32300
+	chaosDashboardPort = managedcomponents.ChaosDashboardPort
 )
 
 var chaosValues = []byte("dnsServer:\n  nodeSelector:\n    kubephos.dev/role: management\nchaosDaemon:\n  runtime: containerd\n  socketPath: /run/k3s/containerd/containerd.sock\ncontrollerManager:\n  replicaCount: 1\n  nodeSelector:\n    kubephos.dev/role: management\ndashboard:\n  enabled: true\n  replicaCount: 1\n  nodeSelector:\n    kubephos.dev/role: management\n  securityMode: false\n  service:\n    type: NodePort\n    port: 2333\n    nodePort: 32300\n")

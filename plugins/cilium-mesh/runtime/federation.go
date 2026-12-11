@@ -8,9 +8,12 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"kubephos.dev/kubephos/internal/managedcomponents"
 )
 
 func configureMeshFederation(ctx context.Context, runner Runner, source string, configs map[string]string) error {
@@ -82,7 +85,7 @@ func configureMeshFederation(ctx context.Context, runner Runner, source string, 
 		if err != nil || endpoint.Hostname() == "" {
 			return errors.New("invalid peer API server")
 		}
-		filtered = append(filtered, map[string]any{"job_name": "kubephos-mesh-" + name, "honor_labels": true, "metrics_path": "/federate", "params": map[string][]string{"match[]": {fmt.Sprintf(`{__name__=~"cluster_network_.*",measurement_cluster=%q}`, name)}}, "static_configs": []map[string]any{{"targets": []string{net.JoinHostPort(endpoint.Hostname(), "32090")}}}})
+		filtered = append(filtered, map[string]any{"job_name": "kubephos-mesh-" + name, "honor_labels": true, "metrics_path": "/federate", "params": map[string][]string{"match[]": {fmt.Sprintf(`{__name__=~"cluster_network_.*",measurement_cluster=%q}`, name)}}, "static_configs": []map[string]any{{"targets": []string{net.JoinHostPort(endpoint.Hostname(), strconv.Itoa(managedcomponents.PrometheusPort))}}}})
 	}
 	value, err := yaml.Marshal(filtered)
 	if err != nil {
