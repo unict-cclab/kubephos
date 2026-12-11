@@ -21,7 +21,8 @@ RUN set -eu; \
     for manifest in plugins/*/plugin.yaml plugins/autoscalers/*/plugin.yaml; do \
       plugin_dir="${manifest%/plugin.yaml}"; \
       plugin_name="${plugin_dir##*/}"; \
-      executable="${plugin_name}-plugin"; \
+      executable=$(sed -n 's/.*executable: *\([a-z0-9-][a-z0-9-]*\).*/\1/p' "${manifest}"); \
+      test -n "${executable}"; \
       test -d "cmd/${executable}"; \
       target="/out/plugins/${plugin_name}"; \
       mkdir -p "${target}"; \
