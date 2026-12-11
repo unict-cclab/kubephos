@@ -161,6 +161,11 @@ export interface CatalogStrategy extends ResourceAttributionFields {
   sourceDigest?: string
   mirroredImage?: string
   mirroredDigest?: string
+  // A Git repository the entry is built from at every run, instead of sourceImage.
+  source?: StrategySource
+  // Whether the repository needs an access token, and whether the reader added it.
+  sourcePrivate?: boolean
+  sourceTokenOwned?: boolean
   defaultConfiguration: Record<string, unknown>
   operationId?: string
   artifactId?: string
@@ -168,6 +173,24 @@ export interface CatalogStrategy extends ResourceAttributionFields {
   error?: string
   createdAt: string
   updatedAt: string
+}
+
+export interface StrategySource {
+  repositoryURL: string
+  branch: string
+  commit?: string
+  permissions: string[]
+}
+
+// StrategySourceDescriptor is the kubephos-autoscaler.yaml of a commit.
+export interface StrategySourceDescriptor {
+  metadata: {name: string; description?: string}
+  spec: {
+    build: {context: string; dockerfile: string}
+    defaults: {intervalSeconds: number; minReplicas?: number; maxReplicas?: number}
+    parameters: Record<string, {title?: string; description?: string; default: string; enum?: string[]}>
+    permissions: string[]
+  }
 }
 
 export interface PluginRuntimeRegistry {

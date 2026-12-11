@@ -37,7 +37,7 @@ func TestSynchronizeStrategyConfigurations(t *testing.T) {
 		}
 	}
 	for _, imageChanged := range []bool{false, true} {
-		if _, err := tx.Exec(ctx, synchronizeStrategyConfigurationsSQL, "strategy", json.RawMessage(`{"configFile":"new","intervalSeconds":120}`), imageChanged, "source:new", "workspace", json.RawMessage(`{"configFile":"old","intervalSeconds":60,"obsolete":true}`)); err != nil {
+		if _, err := tx.Exec(ctx, synchronizeStrategyConfigurationsSQL, "strategy", json.RawMessage(`{"configFile":"new","intervalSeconds":120}`), imageChanged, "source:new", "workspace", json.RawMessage(`{"configFile":"old","intervalSeconds":60,"obsolete":true}`), false); err != nil {
 			t.Fatal(err)
 		}
 		var raw []byte
@@ -106,7 +106,7 @@ func TestSynchronizeBuiltinStrategyReplacesConfigurationSettings(t *testing.T) {
 	if _, err := tx.Exec(ctx, `INSERT INTO experiment_configurations VALUES ('configuration','workspace',$1,now())`, definition); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec(ctx, synchronizeStrategyConfigurationsSQL, "hpa-70", json.RawMessage(`{"minReplicas":2,"maxReplicas":10,"cpuUtilization":60}`), false, "", "workspace", json.RawMessage(`{"minReplicas":1,"maxReplicas":10,"cpuUtilization":70}`)); err != nil {
+	if _, err := tx.Exec(ctx, synchronizeStrategyConfigurationsSQL, "hpa-70", json.RawMessage(`{"minReplicas":2,"maxReplicas":10,"cpuUtilization":60}`), false, "", "workspace", json.RawMessage(`{"minReplicas":1,"maxReplicas":10,"cpuUtilization":70}`), true); err != nil {
 		t.Fatal(err)
 	}
 	var configuration map[string]any
@@ -115,5 +115,41 @@ func TestSynchronizeBuiltinStrategyReplacesConfigurationSettings(t *testing.T) {
 	}
 	if configuration["minReplicas"] != float64(2) || configuration["cpuUtilization"] != float64(60) || configuration["targetOverrides"] != "{}" {
 		t.Fatalf("catalog settings did not replace the configuration values: %v", configuration)
+	}
+}
+
+// An entry that switches from an image to a repository leaves no image in the
+// configurations that use it, since each run builds one.
+func TestSynchronizeStrategyBuiltFromARepositoryDropsTheImage(t *testing.T) {
+	url := os.Getenv("KUBEPHOS_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("KUBEPHOS_TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `CREATE TEMP TABLE experiment_configurations (id text, workspace_id text, definition jsonb, updated_at timestamptz)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO experiment_configurations VALUES ('workspace','workspace',$1,now())`, `{"components":[{"id":"autoscaler","strategyId":"git","configuration":{"image":"ghcr.io/example/old:v1","intervalSeconds":10}}]}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, synchronizeStrategyConfigurationsSQL, "git", json.RawMessage(`{"intervalSeconds":30}`), true, "", "workspace", json.RawMessage(`{"intervalSeconds":15}`), false); err != nil {
+		t.Fatal(err)
+	}
+	var configuration string
+	if err := tx.QueryRow(ctx, `SELECT definition->'components'->0->>'configuration' FROM experiment_configurations`).Scan(&configuration); err != nil {
+		t.Fatal(err)
+	}
+	if configuration != `{"intervalSeconds": 10}` {
+		t.Fatalf("configuration = %s, want the own interval kept and no image", configuration)
 	}
 }

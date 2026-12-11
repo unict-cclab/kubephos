@@ -160,6 +160,7 @@ func NewServer(store *storage.Store, registry *plugins.Registry, artifactStore *
 	router.HandleFunc("GET /api/v1/catalog/strategies", server.listCatalogStrategies)
 	router.HandleFunc("POST /api/v1/catalog/strategies", server.importCatalogStrategy)
 	router.HandleFunc("PUT /api/v1/catalog/strategies/{id}", server.importCatalogStrategy)
+	router.HandleFunc("POST /api/v1/catalog/strategy-sources/inspect", server.inspectStrategySource)
 	router.HandleFunc("DELETE /api/v1/catalog/strategies/{id}", server.deleteCatalogStrategy)
 	router.HandleFunc("GET /api/v1/credentials", server.listCredentials)
 	router.HandleFunc("POST /api/v1/credentials", server.createCredential)

@@ -1,0 +1,44 @@
+apiVersion: plugins.kubephos.io/v1alpha1
+kind: Plugin
+metadata:
+  id: io.kubephos.autoscaler.kubernetes.controller
+  name: Autoscaler controller
+  version: 0.1.0
+  description: Runs a catalogued autoscaler, published as an image or built from a Git repository, as one controller for every selected scalable workload, with only the permissions it asks for.
+spec:
+  protocol: v1alpha1
+  commands: [describe, validate, plan, precheck, execute, verify, status, cancel, cleanup]
+  configurationSchema:
+    type: object
+    additionalProperties: false
+    required: [clusterConnectionRef, applicationDeploymentRef, targetBindingRef, intervalSeconds, parameters]
+    properties:
+      clusterConnectionRef: {type: string, format: kubephos-artifact-ref, x-kubephos-artifact-type: ClusterConnection, x-kubephos-artifact-version: v1alpha1}
+      applicationDeploymentRef: {type: string, format: kubephos-artifact-ref, x-kubephos-artifact-type: ApplicationDeployment, x-kubephos-artifact-version: v1alpha1}
+      targetBindingRef: {type: string, format: kubephos-artifact-ref, x-kubephos-artifact-type: TargetBinding, x-kubephos-artifact-version: v1alpha1}
+      image: {type: string, format: kubephos-strategy-image}
+      buildRef: {type: string, format: kubephos-artifact-ref, x-kubephos-artifact-type: AutoscalerImage, x-kubephos-artifact-version: v1alpha1}
+      intervalSeconds: {type: integer, title: Evaluation interval in seconds, minimum: 5, maximum: 3600, default: 15, x-kubephos-order: 3}
+      minReplicas: {type: integer, title: Minimum replicas, description: 'Optional: leave it out for an autoscaler with bounds of its own.', minimum: 1, maximum: 1000, x-kubephos-order: 1}
+      maxReplicas: {type: integer, title: Maximum replicas, description: 'Optional: leave it out for an autoscaler with bounds of its own.', minimum: 1, maximum: 1000, x-kubephos-order: 2}
+      parameters:
+        type: string
+        title: Autoscaler parameters
+        description: JSON object of names and values, each passed to the autoscaler as an environment variable.
+        x-kubephos-multiline: true
+        minLength: 2
+        maxLength: 131072
+        default: '{}'
+        x-kubephos-order: 4
+  runtime: {executable: controller-plugin, timeout: 20m}
+  artifacts:
+    inputs:
+      - {type: ClusterConnection, version: v1alpha1}
+      - {type: ApplicationDeployment, version: v1alpha1}
+      - {type: TargetBinding, version: v1alpha1}
+      - {type: AutoscalerImage, version: v1alpha1}
+    outputs:
+      - {type: StrategyDeployment, version: v1alpha1}
+  targeting: {requiredTrait: scalable}
+  capabilities: [autoscaler.kubernetes.install, autoscaler.kubernetes.preflight, autoscaler.kubernetes.cleanup, lifecycle.cleanup]
+  permissions: [cluster.admin]

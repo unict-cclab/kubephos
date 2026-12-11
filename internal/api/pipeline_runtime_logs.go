@@ -168,7 +168,7 @@ func strategyStageIdentity(stage domain.PipelineRunStage) (string, string) {
 		return "scheduler", "Custom scheduler"
 	case "io.kubephos.descheduler.kubernetes.managed":
 		return "descheduler", "Descheduler"
-	case "io.kubephos.autoscaler.kubernetes.cpa":
+	case "io.kubephos.autoscaler.kubernetes.cpa", "io.kubephos.autoscaler.kubernetes.controller":
 		return "autoscaler", "Autoscaler"
 	default:
 		return "", ""
@@ -221,12 +221,25 @@ func strategyLogTargetFromArtifact(kind, title string, raw []byte) (strategyLogT
 		} `json:"metadata"`
 		Spec struct {
 			StrategyKind string   `json:"strategyKind"`
+			Runtime      string   `json:"runtime"`
 			Namespace    string   `json:"namespace"`
 			Targets      []string `json:"targets"`
 		} `json:"spec"`
 	}
 	if json.Unmarshal(raw, &artifact) != nil || artifact.Kind != "StrategyDeployment" || artifact.Spec.StrategyKind != kind || artifact.Metadata.Name == "" {
 		return strategyLogTarget{}, errors.New("invalid strategy deployment artifact")
+	}
+	// An autoscaler controller is one deployment, named after its run, for every target.
+	if kind == "autoscaler" && artifact.Spec.Runtime == "controller" {
+		if artifact.Spec.Namespace == "" {
+			return strategyLogTarget{}, errors.New("invalid autoscaler controller namespace")
+		}
+		resource := "deployment/" + artifact.Metadata.Name
+		return strategyLogTarget{
+			pipelineStrategyLog: pipelineStrategyLog{Kind: kind, Title: title, Namespace: artifact.Spec.Namespace, Resource: resource, State: "waiting", Lines: []string{}},
+			Args:                []string{"logs", resource, "-n", artifact.Spec.Namespace, "-c", "autoscaler", "--tail=200", "--timestamps=true"},
+			LokiQuery:           `{namespace=` + strconv.Quote(artifact.Spec.Namespace) + `,container="autoscaler",pod=~` + strconv.Quote("^"+regexp.QuoteMeta(artifact.Metadata.Name)+"-.+$") + `}`,
+		}, nil
 	}
 	if kind == "descheduler" {
 		if artifact.Spec.Namespace == "" {

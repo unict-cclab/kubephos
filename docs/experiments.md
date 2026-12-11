@@ -18,6 +18,7 @@ same application, cluster and load, then compare the results:
 1. In **Catalog**, open **Autoscalers** (or **Schedulers**, **Deschedulers**) and check
    that both strategies are there and ready. Administrators add one with **Add
    autoscaler**, setting its interval, minimum and maximum replicas and configuration.
+   To run your own autoscaler, see [Autoscaler controllers](autoscaler-controller.md).
 2. In **Configurations**, create a **Single experiment** for the first strategy:
    choose the application, cluster, monitoring and load profile, then, under
    **Scheduling and scaling settings → Autoscaler**, choose **Add autoscaler**, pick

@@ -452,3 +452,10 @@ databaseChangeLog:
         - sqlFile:
             path: changes/063-assistant-access.sql
             relativeToChangelogFile: true
+  - changeSet:
+      id: 064-autoscaler-sources
+      author: kubephos
+      changes:
+        - sqlFile:
+            path: changes/064-autoscaler-sources.sql
+            relativeToChangelogFile: true

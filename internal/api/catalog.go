@@ -17,6 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"kubephos.dev/kubephos/internal/autoscalersource"
 	"kubephos.dev/kubephos/internal/catalog"
 	"kubephos.dev/kubephos/internal/domain"
 	"kubephos.dev/kubephos/internal/id"
@@ -354,7 +355,9 @@ func (s *Server) listCatalogStrategies(response http.ResponseWriter, request *ht
 		writeError(response, http.StatusInternalServerError, "database_error", "Could not list strategy images.")
 		return
 	}
+	user := requestUser(request)
 	for index := range items {
+		describeStrategySource(&items[index], user)
 		if items[index].ArtifactID == "" {
 			continue
 		}
@@ -386,12 +389,13 @@ func (s *Server) listCatalogStrategies(response http.ResponseWriter, request *ht
 
 func (s *Server) importCatalogStrategy(response http.ResponseWriter, request *http.Request) {
 	var input struct {
-		WorkspaceID          string          `json:"workspaceId"`
-		Name                 string          `json:"name"`
-		Kind                 string          `json:"kind"`
-		PluginID             string          `json:"pluginId"`
-		SourceImage          string          `json:"sourceImage"`
-		DefaultConfiguration json.RawMessage `json:"defaultConfiguration"`
+		WorkspaceID          string               `json:"workspaceId"`
+		Name                 string               `json:"name"`
+		Kind                 string               `json:"kind"`
+		PluginID             string               `json:"pluginId"`
+		SourceImage          string               `json:"sourceImage"`
+		Source               *strategySourceInput `json:"source"`
+		DefaultConfiguration json.RawMessage      `json:"defaultConfiguration"`
 	}
 	if err := decodeJSON(request, &input); err != nil {
 		writeError(response, http.StatusBadRequest, "invalid_request", err.Error())
@@ -429,15 +433,47 @@ func (s *Server) importCatalogStrategy(response http.ResponseWriter, request *ht
 		return
 	}
 	strategyPlugin, err := s.strategyPlugin(input.Kind, input.PluginID)
+	if errors.Is(err, errStrategyPluginAmbiguous) {
+		writeError(response, http.StatusUnprocessableEntity, "strategy_plugin_required", "Several plugins can run this strategy type: choose one.")
+		return
+	}
 	if err != nil {
 		writeError(response, http.StatusUnprocessableEntity, "strategy_unsupported", "No installed plugin can run this strategy type.")
 		return
 	}
 	input.PluginID = strategyPlugin.Manifest().ID
 	runsImage := strategyRunsImage(strategyPlugin.Manifest())
-	if runsImage && (input.SourceImage == "" || len(input.SourceImage) > 512 || strings.ContainsAny(input.SourceImage, "\n\r\t ")) || !runsImage && input.SourceImage != "" {
+	user := requestUser(request)
+	// An entry runs a published image or builds from a repository. Without either, an
+	// existing entry keeps its repository.
+	var connected *connectedSource
+	switch {
+	case input.Source != nil:
+		if input.SourceImage != "" || !manifestNeedsArtifact(strategyPlugin.Manifest(), autoscalersource.ArtifactType, autoscalersource.ArtifactVersion) {
+			writeError(response, http.StatusUnprocessableEntity, "invalid_strategy", "This strategy type cannot be built from a repository.")
+			return
+		}
+		value, failure := s.connectStrategySource(request.Context(), user, *input.Source, existing)
+		if failure != nil {
+			failure.write(response)
+			return
+		}
+		connected = &value
+	case input.SourceImage != "" && existing.Source != nil && !sourceTokenEditable(existing, user):
+		writeError(response, http.StatusForbidden, "source_token_owner", "Only the person who added the access token can change the repository of this entry.")
+		return
+	case input.SourceImage == "" && existing.Source != nil:
+		connected = &connectedSource{Source: *existing.Source}
+	}
+	if connected == nil && (runsImage && (input.SourceImage == "" || len(input.SourceImage) > 512 || strings.ContainsAny(input.SourceImage, "\n\r\t ")) || !runsImage && input.SourceImage != "") {
 		writeError(response, http.StatusUnprocessableEntity, "invalid_strategy", "The Docker image is invalid for this strategy type.")
 		return
+	}
+	if connected != nil && connected.Descriptor.Metadata.Name != "" && (request.Method == http.MethodPost || string(input.DefaultConfiguration) == "{}") {
+		defaults := connected.Descriptor.Spec.Defaults
+		settings := defaults.Settings()
+		settings["parameters"] = connected.Descriptor.ParameterDefaults()
+		input.DefaultConfiguration, _ = json.Marshal(settings)
 	}
 	strategyConfiguration := map[string]any{}
 	if json.Unmarshal(input.DefaultConfiguration, &strategyConfiguration) != nil {
@@ -447,7 +483,9 @@ func (s *Server) importCatalogStrategy(response http.ResponseWriter, request *ht
 	strategyConfiguration["clusterConnectionRef"] = "art_validation_cluster"
 	strategyConfiguration["applicationDeploymentRef"] = "art_validation_application"
 	strategyConfiguration["targetBindingRef"] = "art_validation_binding"
-	if runsImage {
+	if connected != nil {
+		strategyConfiguration["buildRef"] = "art_validation_build"
+	} else if runsImage {
 		strategyConfiguration["image"] = input.SourceImage
 	}
 	strategyRaw, _ := json.Marshal(strategyConfiguration)
@@ -457,6 +495,9 @@ func (s *Server) importCatalogStrategy(response http.ResponseWriter, request *ht
 		return
 	}
 	strategy := domain.CatalogStrategy{ID: id.New("strategy"), WorkspaceID: input.WorkspaceID, Name: input.Name, Kind: input.Kind, PluginID: input.PluginID, SourceImage: input.SourceImage, DefaultConfiguration: input.DefaultConfiguration}
+	if connected != nil {
+		strategy.Source = &connected.Source
+	}
 	if request.Method == http.MethodPut {
 		strategy.ID = existing.ID
 		strategy, err = s.store.UpdateCatalogStrategy(request.Context(), strategy)
@@ -476,6 +517,24 @@ func (s *Server) importCatalogStrategy(response http.ResponseWriter, request *ht
 		writeError(response, http.StatusInternalServerError, "database_error", "Could not save the strategy image.")
 		return
 	}
+	// The token follows the repository: it is saved again when the repository is
+	// connected, and removed when the entry no longer builds from it.
+	if input.Source != nil || input.SourceImage != "" && existing.SourceTokenID != "" {
+		token := ""
+		if input.Source != nil {
+			token = connected.Token
+		}
+		strategy.SourceTokenID = existing.SourceTokenID
+		if err := s.saveStrategySourceToken(request.Context(), user, strategy, token); err != nil {
+			writeError(response, http.StatusInternalServerError, "database_error", "Could not store the access token of the repository.")
+			return
+		}
+		if strategy, err = s.store.GetCatalogStrategy(request.Context(), strategy.ID); err != nil {
+			writeError(response, http.StatusInternalServerError, "database_error", "Could not read the saved strategy.")
+			return
+		}
+	}
+	describeStrategySource(&strategy, user)
 	if request.Method == http.MethodPut {
 		writeJSON(response, http.StatusOK, strategy)
 	} else {
@@ -483,8 +542,12 @@ func (s *Server) importCatalogStrategy(response http.ResponseWriter, request *ht
 	}
 }
 
+// errStrategyPluginAmbiguous means that several installed plugins can run images of a
+// strategy kind, such as the Custom Pod Autoscaler and the autoscaler controller.
+var errStrategyPluginAmbiguous = errors.New("several plugins run images of this strategy type")
+
 // strategyPlugin returns the plugin that runs a catalog strategy of the kind. Without an
-// explicit plugin, the image-based implementation of the kind is used.
+// explicit plugin, the only installed plugin that runs images of the kind is used.
 func (s *Server) strategyPlugin(kind, pluginID string) (plugins.Plugin, error) {
 	capability := kind + ".kubernetes.install"
 	if pluginID != "" {
@@ -494,12 +557,20 @@ func (s *Server) strategyPlugin(kind, pluginID string) (plugins.Plugin, error) {
 		}
 		return plugin, nil
 	}
+	var candidates []string
 	for _, manifest := range s.registry.Manifests() {
 		if manifest.HasCapability(capability) && strategyRunsImage(manifest) {
-			return s.registry.Get(manifest.ID)
+			candidates = append(candidates, manifest.ID)
 		}
 	}
-	return nil, fmt.Errorf("no installed plugin runs %s images", kind)
+	switch len(candidates) {
+	case 0:
+		return nil, fmt.Errorf("no installed plugin runs %s images", kind)
+	case 1:
+		return s.registry.Get(candidates[0])
+	default:
+		return nil, errStrategyPluginAmbiguous
+	}
 }
 
 // strategyRunsImage reports whether the plugin runs a catalog image, such as the Custom

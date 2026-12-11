@@ -231,6 +231,9 @@ type ExperimentConfiguration struct {
 }
 
 type Credential struct {
+	// OwnerUserID is set on a credential that only its owner sees, such as the access
+	// token of a private repository; such credentials are not listed with the others.
+	OwnerUserID string    `json:"-"`
 	ID          string    `json:"id"`
 	Name        string    `json:"name"`
 	Kind        string    `json:"kind"`
@@ -312,16 +315,25 @@ type CatalogApplication struct {
 }
 
 type CatalogStrategy struct {
-	ID                   string          `json:"id"`
-	WorkspaceID          string          `json:"workspaceId"`
-	HarborResourceID     string          `json:"harborResourceId,omitempty"`
-	Name                 string          `json:"name"`
-	Kind                 string          `json:"kind"`
-	PluginID             string          `json:"pluginId"`
-	SourceImage          string          `json:"sourceImage"`
-	SourceDigest         string          `json:"sourceDigest,omitempty"`
-	MirroredImage        string          `json:"mirroredImage,omitempty"`
-	MirroredDigest       string          `json:"mirroredDigest,omitempty"`
+	ID               string `json:"id"`
+	WorkspaceID      string `json:"workspaceId"`
+	HarborResourceID string `json:"harborResourceId,omitempty"`
+	Name             string `json:"name"`
+	Kind             string `json:"kind"`
+	PluginID         string `json:"pluginId"`
+	SourceImage      string `json:"sourceImage"`
+	SourceDigest     string `json:"sourceDigest,omitempty"`
+	MirroredImage    string `json:"mirroredImage,omitempty"`
+	MirroredDigest   string `json:"mirroredDigest,omitempty"`
+	// Source is the Git repository the entry is built from at every run, instead of an image.
+	Source *StrategySource `json:"source,omitempty"`
+	// SourceTokenID is the credential with the access token of a private repository, and
+	// SourceTokenOwnerID the person who added it: the only one who may see or change it.
+	SourceTokenID      string `json:"-"`
+	SourceTokenOwnerID string `json:"-"`
+	// SourcePrivate and SourceTokenOwned describe the token to the person reading the entry.
+	SourcePrivate        bool            `json:"sourcePrivate,omitempty"`
+	SourceTokenOwned     bool            `json:"sourceTokenOwned,omitempty"`
 	DefaultConfiguration json.RawMessage `json:"defaultConfiguration"`
 	OperationID          string          `json:"operationId,omitempty"`
 	ArtifactID           string          `json:"artifactId,omitempty"`
@@ -329,6 +341,16 @@ type CatalogStrategy struct {
 	Error                string          `json:"error,omitempty"`
 	CreatedAt            time.Time       `json:"createdAt"`
 	UpdatedAt            time.Time       `json:"updatedAt"`
+}
+
+// StrategySource is a Git repository with a kubephos-autoscaler.yaml descriptor. Each run
+// builds the latest commit of Branch, or Commit when it is pinned. Permissions are those
+// approved when the repository was connected.
+type StrategySource struct {
+	RepositoryURL string   `json:"repositoryURL"`
+	Branch        string   `json:"branch"`
+	Commit        string   `json:"commit,omitempty"`
+	Permissions   []string `json:"permissions"`
 }
 
 type EncryptedCredential struct {
