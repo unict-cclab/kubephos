@@ -24,6 +24,10 @@ func TestPackagedManifestsLoad(t *testing.T) {
 			if err := yaml.Unmarshal(raw, &definition); err != nil {
 				t.Fatal(err)
 			}
+			// The image builds every plugin from the command its manifest names.
+			if info, err := os.Stat(filepath.Join("../../cmd", definition.Spec.Runtime.Executable)); err != nil || !info.IsDir() {
+				t.Fatalf("cmd/%s is missing", definition.Spec.Runtime.Executable)
+			}
 			directory := t.TempDir()
 			if err := os.WriteFile(filepath.Join(directory, definition.Spec.Runtime.Executable), []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
 				t.Fatal(err)

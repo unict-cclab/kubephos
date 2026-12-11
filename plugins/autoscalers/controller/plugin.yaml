@@ -30,7 +30,7 @@ spec:
         maxLength: 131072
         default: '{}'
         x-kubephos-order: 4
-  runtime: {executable: controller-plugin, timeout: 20m}
+  runtime: {executable: autoscaler-controller-plugin, timeout: 20m}
   artifacts:
     inputs:
       - {type: ClusterConnection, version: v1alpha1}
