@@ -1,0 +1,30 @@
+/* How to prepare a repository for an autoscaler built by KubePhos, in the Catalog. */
+.repository-guide { display: grid; gap: 18px; min-width: 0; }
+.repository-guide p { margin: 0; }
+.repository-guide-intro { color: var(--muted-foreground); font-size: 13px; line-height: 1.5; }
+
+.repository-guide-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
+.repository-guide-steps li { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; align-content: start; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); min-width: 0; }
+.repository-guide-step-number { grid-row: span 2; display: grid; place-items: center; width: 24px; height: 24px; border-radius: var(--radius-full); background: var(--primary); color: var(--primary-foreground); font-size: 12px; font-weight: 600; }
+.repository-guide-steps strong { font-size: 13px; overflow-wrap: anywhere; }
+.repository-guide-steps small { color: var(--muted-foreground); font-size: 12px; line-height: 1.45; }
+.repository-guide-optional { display: inline-block; margin-left: 6px; white-space: nowrap; vertical-align: 1px; padding: 1px 6px; border-radius: var(--radius-full); background: var(--muted); color: var(--muted-foreground); font-size: 11px; font-weight: 500; }
+
+.repository-guide-section { display: grid; gap: 10px; min-width: 0; }
+.repository-guide-section > h4 { margin: 0; font-size: 13px; }
+
+.repository-guide-panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.repository-guide-panel { display: grid; gap: 10px; align-content: start; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-md); min-width: 0; }
+.repository-guide-panel > h4 { margin: 0; font-size: 13px; }
+.repository-guide-facts { display: grid; grid-template-columns: minmax(80px, auto) 1fr; gap: 8px 14px; margin: 0; font-size: 12px; line-height: 1.45; }
+.repository-guide-facts > div { display: contents; }
+.repository-guide-facts dt { color: var(--muted-foreground); font-weight: 500; }
+.repository-guide-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.repository-guide-variables { grid-template-columns: 1fr; gap: 10px; }
+.repository-guide-variables > div { display: grid; gap: 2px; }
+.repository-guide-variables dt { color: var(--foreground); }
+.repository-guide-variables dd { color: var(--muted-foreground); }
+.repository-guide code { padding: 1px 5px; border-radius: var(--radius-sm); background: var(--muted); font: 11.5px/1.5 var(--font-mono); overflow-wrap: anywhere; }
+.repository-guide .code-block code { padding: 0; background: transparent; font: inherit; }
+
+.repository-guide-next { display: grid; gap: 4px; padding: 12px 14px; border-left: 3px solid var(--primary); border-radius: var(--radius-sm); background: var(--primary-soft); font-size: 13px; line-height: 1.5; }
