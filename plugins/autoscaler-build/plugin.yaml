@@ -11,11 +11,12 @@ spec:
   configurationSchema:
     type: object
     additionalProperties: false
-    required: [clusterConnectionRef, registryEndpointRef, registryCredentialRef, repositoryURL, branch, permissions]
+    required: [clusterConnectionRef, registryEndpointRef, registryCredentialRef, registryManagementCredentialRef, repositoryURL, branch, permissions]
     properties:
       clusterConnectionRef: {type: string, title: Build cluster, format: kubephos-artifact-ref, x-kubephos-artifact-type: ClusterConnection, x-kubephos-artifact-version: v1alpha1}
       registryEndpointRef: {type: string, title: Target registry, format: kubephos-artifact-ref, x-kubephos-artifact-type: RegistryEndpoint, x-kubephos-artifact-version: v1alpha1}
       registryCredentialRef: {type: string, title: Push credential, format: kubephos-artifact-ref, x-kubephos-artifact-type: RegistryCredential, x-kubephos-artifact-version: v1alpha1}
+      registryManagementCredentialRef: {type: string, title: Registry management credential, format: kubephos-artifact-ref, x-kubephos-artifact-type: RegistryCredential, x-kubephos-artifact-version: v1alpha1}
       repositoryURL: {type: string, title: Git repository, pattern: "^https://[^[:space:]]+$", maxLength: 2048}
       branch: {type: string, title: Branch, minLength: 1, maxLength: 200}
       commit: {type: string, title: Pinned commit, pattern: "^[0-9a-f]{40}$"}
@@ -34,4 +35,4 @@ spec:
     outputs:
       - {type: AutoscalerImage, version: v1alpha1}
   capabilities: [autoscaler.source.build]
-  permissions: [network.git.read, registry.push, cluster.admin, "secrets.read:git-access-token"]
+  permissions: [network.git.read, registry.push, registry.manage, cluster.admin, "secrets.read:git-access-token"]

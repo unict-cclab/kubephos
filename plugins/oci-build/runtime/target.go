@@ -3,6 +3,7 @@ package ocibuild
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -112,6 +113,16 @@ func (t Target) Access() Access {
 		}
 	}
 	return access
+}
+
+// URL is the HTTPS address of the registry, without a trailing slash.
+func (t Target) URL() string {
+	return strings.TrimSuffix(t.endpoint.Spec.URL, "/")
+}
+
+// Client returns an HTTPS client that trusts the certificate authority of the registry.
+func (t Target) Client() (*http.Client, error) {
+	return registryHTTPClient(t.endpoint)
 }
 
 // Reference is where an image of the target is pushed by tag.

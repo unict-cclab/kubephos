@@ -4,7 +4,8 @@
 // the cluster of the run, which pushes it to the managed registry, unless an earlier run
 // already built the same commit. KubePhos fetches the code itself, so the access token of
 // a private repository never reaches the cluster. A commit whose descriptor asks for
-// permissions not approved in the Catalog stops the run.
+// permissions not approved in the Catalog stops the run. The registry keeps the latest
+// images of each repository: see retention.go.
 package autoscalerbuild
 
 import (
@@ -44,14 +45,15 @@ type Invocation struct {
 
 // Spec is the source of a Catalog autoscaler and the registry project to publish into.
 type Spec struct {
-	ClusterConnectionRef  string   `json:"clusterConnectionRef"`
-	RegistryEndpointRef   string   `json:"registryEndpointRef"`
-	RegistryCredentialRef string   `json:"registryCredentialRef"`
-	RepositoryURL         string   `json:"repositoryURL"`
-	Branch                string   `json:"branch"`
-	Commit                string   `json:"commit,omitempty"`
-	TokenRef              string   `json:"tokenRef,omitempty"`
-	Permissions           []string `json:"permissions"`
+	ClusterConnectionRef            string   `json:"clusterConnectionRef"`
+	RegistryEndpointRef             string   `json:"registryEndpointRef"`
+	RegistryCredentialRef           string   `json:"registryCredentialRef"`
+	RegistryManagementCredentialRef string   `json:"registryManagementCredentialRef"`
+	RepositoryURL                   string   `json:"repositoryURL"`
+	Branch                          string   `json:"branch"`
+	Commit                          string   `json:"commit,omitempty"`
+	TokenRef                        string   `json:"tokenRef,omitempty"`
+	Permissions                     []string `json:"permissions"`
 }
 
 // Token is the value of a git-access-token credential.
@@ -70,6 +72,7 @@ type builder interface {
 	Find(context.Context, domain.PlanStep, string, string) (ocibuild.Image, bool, error)
 	Publish(context.Context, domain.PlanStep, string, ocibuild.Source, string, string, plugins.Logger) (ocibuild.Image, error)
 	Verify(context.Context, domain.PlanStep, ocibuild.Image) error
+	Retain(context.Context, domain.PlanStep) error
 	Repository(gitsource.Repository) source
 }
 
@@ -83,11 +86,11 @@ func (Plugin) Manifest() plugins.Manifest {
 	return plugins.Manifest{
 		ID: pluginID, Name: "Autoscaler build from Git", Version: "0.1.0",
 		Description:     "Builds the latest commit of an autoscaler repository, or a pinned one, as described by its kubephos-autoscaler.yaml, in a temporary pod of the cluster, and publishes it to the managed registry.",
-		Schema:          json.RawMessage(`{"type":"object","additionalProperties":false,"required":["clusterConnectionRef","registryEndpointRef","registryCredentialRef","repositoryURL","branch","permissions"],"properties":{"clusterConnectionRef":{"type":"string","title":"Build cluster","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"ClusterConnection","x-kubephos-artifact-version":"v1alpha1"},"registryEndpointRef":{"type":"string","title":"Target registry","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"RegistryEndpoint","x-kubephos-artifact-version":"v1alpha1"},"registryCredentialRef":{"type":"string","title":"Push credential","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"RegistryCredential","x-kubephos-artifact-version":"v1alpha1"},"repositoryURL":{"type":"string","title":"Git repository","pattern":"^https://[^[:space:]]+$","maxLength":2048},"branch":{"type":"string","title":"Branch","minLength":1,"maxLength":200},"commit":{"type":"string","title":"Pinned commit","pattern":"^[0-9a-f]{40}$"},"tokenRef":{"type":"string","title":"Access token","format":"kubephos-secret-ref","x-kubephos-secret-kind":"git-access-token"},"permissions":{"type":"array","title":"Approved permissions","maxItems":4,"items":{"type":"string","enum":["manage-hpas","read-metrics","resize-pods","scale-workloads"]}}}}`),
+		Schema:          json.RawMessage(`{"type":"object","additionalProperties":false,"required":["clusterConnectionRef","registryEndpointRef","registryCredentialRef","registryManagementCredentialRef","repositoryURL","branch","permissions"],"properties":{"clusterConnectionRef":{"type":"string","title":"Build cluster","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"ClusterConnection","x-kubephos-artifact-version":"v1alpha1"},"registryEndpointRef":{"type":"string","title":"Target registry","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"RegistryEndpoint","x-kubephos-artifact-version":"v1alpha1"},"registryCredentialRef":{"type":"string","title":"Push credential","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"RegistryCredential","x-kubephos-artifact-version":"v1alpha1"},"registryManagementCredentialRef":{"type":"string","title":"Registry management credential","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"RegistryCredential","x-kubephos-artifact-version":"v1alpha1"},"repositoryURL":{"type":"string","title":"Git repository","pattern":"^https://[^[:space:]]+$","maxLength":2048},"branch":{"type":"string","title":"Branch","minLength":1,"maxLength":200},"commit":{"type":"string","title":"Pinned commit","pattern":"^[0-9a-f]{40}$"},"tokenRef":{"type":"string","title":"Access token","format":"kubephos-secret-ref","x-kubephos-secret-kind":"git-access-token"},"permissions":{"type":"array","title":"Approved permissions","maxItems":4,"items":{"type":"string","enum":["manage-hpas","read-metrics","resize-pods","scale-workloads"]}}}}`),
 		ArtifactInputs:  []domain.ArtifactContract{{Type: "ClusterConnection", Version: "v1alpha1"}, {Type: "RegistryEndpoint", Version: "v1alpha1"}, {Type: "RegistryCredential", Version: "v1alpha1"}},
 		ArtifactOutputs: []domain.ArtifactContract{{Type: autoscalersource.ArtifactType, Version: autoscalersource.ArtifactVersion}},
 		Capabilities:    []string{"autoscaler.source.build"},
-		Permissions:     []string{"network.git.read", "registry.push", "cluster.admin", "secrets.read:" + TokenKind},
+		Permissions:     []string{"network.git.read", "registry.push", "registry.manage", "cluster.admin", "secrets.read:" + TokenKind},
 	}
 }
 
@@ -119,9 +122,12 @@ func (Plugin) Plan(ctx context.Context, raw json.RawMessage) (domain.Plan, error
 		return domain.Plan{}, err
 	}
 	input, _ := json.Marshal(spec)
+	inputs := []domain.ArtifactInput{{Name: "cluster-connection", Type: "ClusterConnection", Version: "v1alpha1", ArtifactID: spec.ClusterConnectionRef}}
+	inputs = append(inputs, ocibuild.TargetInputs(spec.RegistryEndpointRef, spec.RegistryCredentialRef)...)
+	inputs = append(inputs, domain.ArtifactInput{Name: "registry-management-credential", Type: "RegistryCredential", Version: "v1alpha1", ArtifactID: spec.RegistryManagementCredentialRef})
 	return domain.Plan{PluginID: pluginID, Steps: []domain.PlanStep{{
 		ID: "build-autoscaler", Name: "Build the autoscaler from its repository", Input: input,
-		ArtifactInputs: append([]domain.ArtifactInput{{Name: "cluster-connection", Type: "ClusterConnection", Version: "v1alpha1", ArtifactID: spec.ClusterConnectionRef}}, ocibuild.TargetInputs(spec.RegistryEndpointRef, spec.RegistryCredentialRef)...),
+		ArtifactInputs: inputs,
 		Outputs:        []domain.ArtifactOutput{{Name: "autoscaler-image", Type: autoscalersource.ArtifactType, Version: autoscalersource.ArtifactVersion, MediaType: "application/json", Source: "/image"}},
 	}}}, nil
 }
@@ -185,6 +191,12 @@ func (plugin Plugin) Execute(ctx context.Context, step domain.PlanStep, secrets 
 			return nil, err
 		}
 	}
+	// A registry that cannot be cleaned up still serves the image: the run goes on.
+	if err := plugin.builder().Retain(ctx, step); err != nil {
+		_ = log("warning", "Older images of the repository are not removed from the registry: "+err.Error())
+	} else {
+		_ = log("info", fmt.Sprintf("The registry keeps the latest %d images of the repository and frees the space of older ones every Sunday", keptImages))
+	}
 	artifact := autoscalersource.NewArtifact(descriptor, image.Reference, autoscalersource.Source{RepositoryURL: spec.RepositoryURL, Branch: spec.Branch, Commit: commit}, found)
 	return json.Marshal(result{Image: artifact})
 }
@@ -221,6 +233,9 @@ func (spec Spec) validate() error {
 	}
 	if !strings.HasPrefix(spec.RegistryEndpointRef, "art_") || !strings.HasPrefix(spec.RegistryCredentialRef, "art_") || spec.RegistryEndpointRef == spec.RegistryCredentialRef {
 		return errors.New("select the managed registry and its push credential")
+	}
+	if !strings.HasPrefix(spec.RegistryManagementCredentialRef, "art_") || spec.RegistryManagementCredentialRef == spec.RegistryCredentialRef || spec.RegistryManagementCredentialRef == spec.RegistryEndpointRef {
+		return errors.New("select the management credential of the managed registry")
 	}
 	if err := gitsource.ValidateURL(spec.RepositoryURL); err != nil {
 		return err

@@ -37,6 +37,8 @@ spec:
 type fakeBuild struct {
 	published  []string
 	existing   bool
+	retained   int
+	retainErr  error
 	repository gitsource.Repository
 }
 
@@ -58,6 +60,11 @@ func (f *fakeBuild) Publish(_ context.Context, _ domain.PlanStep, root string, s
 }
 
 func (f *fakeBuild) Verify(context.Context, domain.PlanStep, ocibuild.Image) error { return nil }
+
+func (f *fakeBuild) Retain(context.Context, domain.PlanStep) error {
+	f.retained++
+	return f.retainErr
+}
 
 func (f *fakeBuild) Repository(repository gitsource.Repository) source {
 	f.repository = repository
@@ -96,7 +103,7 @@ func step(t *testing.T, spec Spec) domain.PlanStep {
 }
 
 func validSpec() Spec {
-	return Spec{ClusterConnectionRef: "art_cluster", RegistryEndpointRef: "art_endpoint", RegistryCredentialRef: "art_credential", RepositoryURL: repositoryURL, Branch: "main", Permissions: []string{"read-metrics", "scale-workloads"}}
+	return Spec{ClusterConnectionRef: "art_cluster", RegistryEndpointRef: "art_endpoint", RegistryCredentialRef: "art_credential", RegistryManagementCredentialRef: "art_management", RepositoryURL: repositoryURL, Branch: "main", Permissions: []string{"read-metrics", "scale-workloads"}}
 }
 
 func TestEachRunBuildsTheLatestCommitOnceAndReusesItAfterwards(t *testing.T) {
@@ -131,6 +138,36 @@ func TestEachRunBuildsTheLatestCommitOnceAndReusesItAfterwards(t *testing.T) {
 	health, err := plugin.Verify(context.Background(), step(t, validSpec()), raw, func(string, string) error { return nil })
 	if err != nil || health.Status != domain.HealthHealthy {
 		t.Fatalf("verify = %+v, %v", health, err)
+	}
+}
+
+func TestEveryBuildKeepsTheRegistryCleanedUpWithoutStoppingTheRun(t *testing.T) {
+	fake := &fakeBuild{retainErr: errors.New("Harbor is busy")}
+	var warnings []string
+	_, err := (Plugin{Builder: fake}).Execute(context.Background(), step(t, validSpec()), nil, func(level, message string) error {
+		if level == "warning" {
+			warnings = append(warnings, message)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("a registry that cannot be cleaned up stopped the run: %v", err)
+	}
+	if fake.retained != 1 || len(warnings) != 1 || !strings.Contains(warnings[0], "Harbor is busy") {
+		t.Fatalf("retained %d times, warnings %v", fake.retained, warnings)
+	}
+}
+
+func TestABuildNeedsTheManagementCredentialOfTheRegistry(t *testing.T) {
+	spec := validSpec()
+	spec.RegistryManagementCredentialRef = spec.RegistryCredentialRef
+	raw, _ := json.Marshal(spec)
+	if _, err := (Plugin{}).Plan(context.Background(), raw); err == nil {
+		t.Fatal("the push credential was accepted as the management credential")
+	}
+	inputs := step(t, validSpec()).ArtifactInputs
+	if inputs[len(inputs)-1].Name != "registry-management-credential" || inputs[len(inputs)-1].ArtifactID != "art_management" {
+		t.Fatalf("inputs = %+v", inputs)
 	}
 }
 
