@@ -55,6 +55,9 @@ every result names the code that produced it. If the build fails, the run stops:
 never falls back to an older commit. For final results, enter a **Pinned
 commit**: every run then builds that commit instead of the branch.
 
+Harbor keeps the 3 latest images of each repository. Every Sunday it deletes older ones
+at 02:00 and frees their space at 03:00; a run of an older commit builds it again.
+
 The descriptor travels with the code, so code and instructions always match:
 
 ```yaml

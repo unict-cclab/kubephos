@@ -184,35 +184,44 @@ func (s *Server) strategyBuildStage(ctx context.Context, strategyID string, clus
 	if err != nil {
 		return nil, &managedOperationFailure{status: http.StatusConflict, code: "capability_unavailable", message: err.Error()}
 	}
-	endpointRef, credentialRef, failure := s.clusterRegistry(ctx, cluster)
+	registry, failure := s.clusterRegistry(ctx, cluster)
 	if failure != nil {
 		return nil, failure
 	}
 	spec := autoscalerbuild.Spec{
-		ClusterConnectionRef: clusterConnectionID, RegistryEndpointRef: endpointRef, RegistryCredentialRef: credentialRef,
+		ClusterConnectionRef: clusterConnectionID, RegistryEndpointRef: registry.endpoint, RegistryCredentialRef: registry.push, RegistryManagementCredentialRef: registry.management,
 		RepositoryURL: strategy.Source.RepositoryURL, Branch: strategy.Source.Branch, Commit: strategy.Source.Commit,
 		TokenRef: strategy.SourceTokenID, Permissions: strategy.Source.Permissions,
 	}
 	return &domain.PipelineStage{ID: fmt.Sprintf("autoscaler-build-%d", index+1), PluginID: plugin.Manifest().ID, Title: "Build " + strategy.Name + " from its repository", Spec: marshalRaw(spec)}, nil
 }
 
-// clusterRegistry returns the registry endpoint and push credential of the managed Harbor
-// the cluster pulls its images from.
-func (s *Server) clusterRegistry(ctx context.Context, cluster domain.ManagedResource) (string, string, *managedOperationFailure) {
+// managedRegistry is the managed Harbor of a cluster: its endpoint, the push credential of
+// its project and its management credential, as artifact IDs.
+type managedRegistry struct {
+	endpoint, push, management string
+}
+
+// clusterRegistry returns the managed Harbor the cluster pulls its images from.
+func (s *Server) clusterRegistry(ctx context.Context, cluster domain.ManagedResource) (managedRegistry, *managedOperationFailure) {
 	unavailable := &managedOperationFailure{status: http.StatusConflict, code: "registry_invalid", message: "The managed registry of the cluster is unavailable, so the autoscaler cannot be built."}
 	var spec struct {
 		HarborID string `json:"harborId"`
 	}
 	if json.Unmarshal(cluster.Spec, &spec) != nil || spec.HarborID == "" {
-		return "", "", unavailable
+		return managedRegistry{}, unavailable
 	}
 	harbor, err := s.store.GetManagedResource(ctx, spec.HarborID)
 	if err != nil || harbor.Status != "ready" || harbor.ArtifactID == "" || harbor.PipelineRunID == "" {
-		return "", "", unavailable
+		return managedRegistry{}, unavailable
 	}
-	credential, err := s.store.GetPipelineRunArtifact(ctx, harbor.PipelineRunID, "registry-push-credential")
-	if err != nil || credential.Type != "RegistryCredential" || !credential.Sensitive {
-		return "", "", unavailable
+	registry := managedRegistry{endpoint: harbor.ArtifactID}
+	for name, id := range map[string]*string{"registry-push-credential": &registry.push, "registry-management-credential": &registry.management} {
+		credential, err := s.store.GetPipelineRunArtifact(ctx, harbor.PipelineRunID, name)
+		if err != nil || credential.Type != "RegistryCredential" || !credential.Sensitive {
+			return managedRegistry{}, unavailable
+		}
+		*id = credential.ID
 	}
-	return harbor.ArtifactID, credential.ID, nil
+	return registry, nil
 }
