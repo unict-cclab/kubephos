@@ -227,6 +227,13 @@ func (plugin Plugin) Precheck(ctx context.Context, step domain.PlanStep, log plu
 			return unhealthy("The application deployment does not declare the expected experiment control namespace", "controlNamespace", "invalid"), nil
 		}
 		owned, ownershipErr := namespaceOwnership(ctx, runner, cluster.Spec.Kubeconfig, input.Namespace, application.Metadata.OwnershipMarker, applicationOwnershipKey)
+		if ownershipErr == nil && !owned && step.Cleanup {
+			// An earlier cleanup can already have removed the shared namespace.
+			// Still check the remaining resources, including cluster-scoped bindings.
+			var namespace string
+			namespace, ownershipErr = runner.Run(ctx, cluster.Spec.Kubeconfig, nil, "get", "namespace", input.Namespace, "--ignore-not-found", "-o", "name")
+			owned = ownershipErr == nil && strings.TrimSpace(namespace) == ""
+		}
 		if ownershipErr != nil || !owned {
 			return unhealthy("The shared experiment control namespace failed ownership verification", "controlNamespace", "unowned"), nil
 		}

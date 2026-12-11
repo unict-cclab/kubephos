@@ -3,6 +3,7 @@ package strategycontroller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -142,6 +143,79 @@ func TestDeschedulerPrecheckValidatesSharedControlNamespace(t *testing.T) {
 	}
 	if !strings.Contains(string(runner.manifests[3]), `"kind":"Deployment"`) {
 		t.Fatal("client-side validation did not receive the complete manifest")
+	}
+}
+
+type cleanupPrecheckRunner struct {
+	namespaceExists bool
+	namespaceMarker string
+	resourceMarker  string
+	namespaceError  error
+	commands        []string
+}
+
+func (runner *cleanupPrecheckRunner) Run(_ context.Context, _ string, _ []byte, args ...string) (string, error) {
+	command := strings.Join(args, " ")
+	runner.commands = append(runner.commands, command)
+	if len(args) > 1 && args[0] == "get" && args[1] == "namespace" {
+		if runner.namespaceError != nil {
+			return "", runner.namespaceError
+		}
+		if !runner.namespaceExists {
+			return "", nil
+		}
+		if strings.HasSuffix(command, "-o name") {
+			return "namespace/kubephos-control-test", nil
+		}
+		return runner.namespaceMarker, nil
+	}
+	if strings.Contains(command, "strategy-ownership") {
+		return runner.resourceMarker, nil
+	}
+	return "ready", nil
+}
+
+func TestDeschedulerCleanupAfterSharedNamespaceRemoval(t *testing.T) {
+	input := stepInput{Spec: Spec{Image: testImage, ConfigFile: testDeschedulerPolicy, IntervalSeconds: 5}, Name: "kubephos-descheduler-test", Namespace: "kubephos-control-test", Marker: "owner"}
+	cluster := clusterConnection{APIVersion: artifactAPI, Kind: "ClusterConnection"}
+	cluster.Spec.Server, cluster.Spec.Kubeconfig = "https://cluster.example", "kubeconfig"
+	application := applicationDeployment{APIVersion: artifactAPI, Kind: "ApplicationDeployment"}
+	application.Metadata.OwnershipMarker = "application-owner"
+	application.Spec.ClusterServer, application.Spec.Namespace, application.Spec.ControlNamespace = cluster.Spec.Server, "application-test", input.Namespace
+	binding := targetBinding{APIVersion: artifactAPI, Kind: "TargetBinding"}
+	binding.Spec.RequiredTrait = "deschedulable"
+	binding.Spec.Targets = []workloadTarget{{ID: "frontend", APIVersion: "apps/v1", Kind: "Deployment", Name: "frontend", Traits: []string{"deschedulable"}}}
+	for _, test := range []struct {
+		name    string
+		cleanup bool
+		runner  cleanupPrecheckRunner
+		healthy bool
+	}{
+		{"missing namespace with owned bindings", true, cleanupPrecheckRunner{resourceMarker: "owner"}, true},
+		{"already removed resources", true, cleanupPrecheckRunner{}, true},
+		{"foreign remaining binding", true, cleanupPrecheckRunner{resourceMarker: "another-operation"}, false},
+		{"existing owned namespace", true, cleanupPrecheckRunner{namespaceExists: true, namespaceMarker: "application-owner", resourceMarker: "owner"}, true},
+		{"existing foreign namespace", true, cleanupPrecheckRunner{namespaceExists: true, namespaceMarker: "another-application"}, false},
+		{"existing unmarked namespace", true, cleanupPrecheckRunner{namespaceExists: true}, false},
+		{"missing namespace during installation", false, cleanupPrecheckRunner{}, false},
+		{"namespace lookup failed", true, cleanupPrecheckRunner{namespaceError: errors.New("API unavailable")}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			step := domain.PlanStep{Cleanup: test.cleanup, Input: marshal(t, input), ResolvedInputs: map[string]domain.ResolvedArtifact{
+				"cluster-connection": {Value: marshal(t, cluster)}, "application-deployment": {Value: marshal(t, application)}, "target-binding": {Value: marshal(t, binding)},
+			}}
+			report, err := (Plugin{Kind: "descheduler", Runner: &test.runner}).Precheck(context.Background(), step, func(string, string) error { return nil })
+			if err != nil || (report.Status == domain.HealthHealthy) != test.healthy {
+				t.Fatalf("unexpected precheck result %#v: %v", report, err)
+			}
+			commands := strings.Join(test.runner.commands, "\n")
+			if test.healthy && !strings.Contains(commands, "get clusterrolebinding kubephos-descheduler-test") {
+				t.Fatal("cleanup skipped the ownership check for remaining cluster-scoped bindings")
+			}
+			if strings.Contains(commands, "apply ") || strings.Contains(commands, "delete ") {
+				t.Fatalf("precheck mutated resources: %s", commands)
+			}
+		})
 	}
 }
 
