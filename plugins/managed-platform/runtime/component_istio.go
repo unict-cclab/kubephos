@@ -17,13 +17,20 @@ const (
 	istiodRelease    = "kubephos-istiod"
 )
 
-var istiodChart = chartSpec{ID: "istiod", URL: "https://istio-release.storage.googleapis.com/charts/istiod-1.30.0.tgz", Digest: "7a34c7688da34107841e9585b226b94357769749f82502fdc4fb43a6bc3db320"}
+// istioChart is an Istio chart downloaded from its OCI repository on gcr.io, as the blob
+// with the given digest: the istio-release storage bucket no longer serves anonymous
+// downloads.
+func istioChart(id, name, digest string) chartSpec {
+	return chartSpec{ID: id, URL: "https://gcr.io/v2/istio-release/charts/" + name + "/blobs/sha256:" + digest, Digest: digest}
+}
+
+var istiodChart = istioChart("istiod", "istiod", "7a34c7688da34107841e9585b226b94357769749f82502fdc4fb43a6bc3db320")
 
 var istioComponent = platformComponent{
 	enabled:   selection.istio,
 	namespace: istioNamespace,
 	charts: []chartSpec{
-		{ID: "istio-base", URL: "https://istio-release.storage.googleapis.com/charts/base-1.30.0.tgz", Digest: "aef833a87ed0022114c5759fe3ec6af7862c2a224d4c60e40ebaaef825e1e39d"},
+		istioChart("istio-base", "base", "aef833a87ed0022114c5759fe3ec6af7862c2a224d4c60e40ebaaef825e1e39d"),
 		istiodChart,
 	},
 	releases: []releaseRef{{istioBaseRelease, istioNamespace}, {istiodRelease, istioNamespace}},

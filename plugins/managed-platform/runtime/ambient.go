@@ -24,8 +24,8 @@ const (
 )
 
 var ambientCharts = []chartSpec{
-	{ID: "istio-cni", URL: "https://istio-release.storage.googleapis.com/charts/cni-1.30.0.tgz", Digest: "a758c61b07514aec6de9e91a04a54ab665e701eb1c0e4ec357f6ab62d51a3d5e"},
-	{ID: "ztunnel", URL: "https://istio-release.storage.googleapis.com/charts/ztunnel-1.30.0.tgz", Digest: "41a591e342d4e4cffe29b9795884e4182fc55b301eb67466ad2b336c575457d2"},
+	istioChart("istio-cni", "cni", "a758c61b07514aec6de9e91a04a54ab665e701eb1c0e4ec357f6ab62d51a3d5e"),
+	istioChart("ztunnel", "ztunnel", "41a591e342d4e4cffe29b9795884e4182fc55b301eb67466ad2b336c575457d2"),
 	// Waypoints are Gateway API resources; the CRDs are applied only when the cluster has none.
 	{ID: "gateway-api", URL: "https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.3.0/standard-install.yaml", Digest: "78796d5c51450fc55d8dc8092ba8137f8c807982d7508d7875d5c537a24082b9"},
 }
