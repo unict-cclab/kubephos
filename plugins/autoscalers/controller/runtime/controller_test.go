@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -60,21 +61,28 @@ func TestResourcesConfineTheController(t *testing.T) {
 	for _, object := range objects {
 		kinds = append(kinds, object["kind"].(string))
 		metadata := object["metadata"].(map[string]any)
-		if metadata["name"] != input.Name || metadata["namespace"] != application.Spec.Namespace || metadata["annotations"].(map[string]any)[ownershipKey] != input.Marker {
+		name, namespace := input.Name, application.Spec.Namespace
+		if strings.HasPrefix(object["kind"].(string), "ValidatingAdmissionPolicy") {
+			name, namespace = policyName(application.Spec.Namespace, input.Name), ""
+		}
+		if metadata["name"] != name || (metadata["namespace"] != nil) != (namespace != "") || namespace != "" && metadata["namespace"] != namespace || metadata["annotations"].(map[string]any)[ownershipKey] != input.Marker {
 			t.Fatalf("%s is not named, placed and marked for the run: %v", object["kind"], metadata)
 		}
 	}
-	if strings.Join(kinds, ",") != "ServiceAccount,Role,RoleBinding,NetworkPolicy,Deployment" {
+	if strings.Join(kinds, ",") != "ValidatingAdmissionPolicy,ValidatingAdmissionPolicyBinding,ServiceAccount,Role,RoleBinding,NetworkPolicy,Deployment" {
 		t.Fatalf("unexpected resources %v", kinds)
 	}
 	text := string(raw)
-	for _, forbidden := range []string{"ClusterRole", "cluster-admin", "secrets", `"privileged":true`} {
+	for _, forbidden := range []string{"ClusterRole", "cluster-admin", `"privileged":true`} {
 		if strings.Contains(text, forbidden) {
 			t.Fatalf("the controller may reach beyond an autoscaler: %s", forbidden)
 		}
 	}
+	if role := string(marshal(t, kind(t, objects, "Role")["rules"])); strings.Contains(role, "secrets") {
+		t.Fatalf("the controller may read secrets: %s", role)
+	}
 
-	policy := string(marshal(t, objects[3]["spec"]))
+	policy := string(marshal(t, kind(t, objects, "NetworkPolicy")["spec"]))
 	for _, expected := range []string{`"ingress":[]`, `"cidr":"10.0.0.10/32"`, `"port":6443`, `"port":53`, `"kubernetes.io/metadata.name":"kube-system"`, `"kubernetes.io/metadata.name":"kubephos-observability"`, `"port":9090`, `"policyTypes":["Ingress","Egress"]`} {
 		if !strings.Contains(policy, expected) {
 			t.Fatalf("network policy is missing %s: %s", expected, policy)
@@ -112,7 +120,7 @@ func TestResourcesConfineTheController(t *testing.T) {
 			} `json:"template"`
 		} `json:"spec"`
 	}
-	if err := json.Unmarshal(marshal(t, objects[4]), &deployment); err != nil {
+	if err := json.Unmarshal(marshal(t, kind(t, objects, "Deployment")), &deployment); err != nil {
 		t.Fatal(err)
 	}
 	pod := deployment.Spec.Template
@@ -164,7 +172,7 @@ func TestABuiltImageRunsWithOnlyThePermissionsItsDescriptorAsksFor(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	role := string(marshal(t, documents(t, raw)[1]["rules"]))
+	role := string(marshal(t, kind(t, documents(t, raw), "Role")["rules"]))
 	for _, expected := range []string{"deployments/scale", `"pods"`} {
 		if !strings.Contains(role, expected) {
 			t.Fatalf("the role is missing %s: %s", expected, role)
@@ -257,7 +265,7 @@ func TestLifecycleInstallsVerifiesAndRemovesOnlyItsOwnResources(t *testing.T) {
 			deleted = append(deleted, strings.Fields(command)[1])
 		}
 	}
-	if strings.Join(deleted, ",") != "deployment,networkpolicy,rolebinding,role,serviceaccount" {
+	if strings.Join(deleted, ",") != "deployment,networkpolicy,rolebinding,role,validatingadmissionpolicybinding,validatingadmissionpolicy,serviceaccount" {
 		t.Fatalf("resources were not removed controller first: %v", deleted)
 	}
 
@@ -265,6 +273,48 @@ func TestLifecycleInstallsVerifiesAndRemovesOnlyItsOwnResources(t *testing.T) {
 	if report, _ := plugin.Precheck(context.Background(), cleanupStep(step), silent); report.Status == domain.HealthHealthy {
 		t.Fatal("cleanup was allowed on resources of another run")
 	}
+}
+
+func TestTheControllerMayChangeOnlyReplicasAndResourcesOfItsApplication(t *testing.T) {
+	input, application, binding := fixture()
+	raw, err := resources(input, application, binding, network{API: []endpoint{{IP: "10.0.0.10", Port: 6443}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	objects := documents(t, raw)
+	policy, policyBinding := kind(t, objects, "ValidatingAdmissionPolicy"), kind(t, objects, "ValidatingAdmissionPolicyBinding")
+	spec := policy["spec"].(map[string]any)
+	condition := marshal(t, spec["matchConditions"])
+	scope := marshal(t, spec["matchConstraints"])
+	if spec["failurePolicy"] != "Fail" || !strings.Contains(string(condition), `system:serviceaccount:online-boutique:`+input.Name) || !strings.Contains(string(scope), `"kubernetes.io/metadata.name":"online-boutique"`) || !strings.Contains(string(scope), `"resources":["deployments","statefulsets"]`) {
+		t.Fatalf("the policy does not bind the controller of the run to its namespace: %s %s", condition, scope)
+	}
+	if binding := policyBinding["spec"].(map[string]any); binding["policyName"] != policyName("online-boutique", input.Name) || fmt.Sprint(binding["validationActions"]) != "[Deny]" {
+		t.Fatalf("binding = %v", binding)
+	}
+	rules := string(marshal(t, spec["validations"]))
+	for _, kept := range []string{"image", "command", "volumes", "serviceAccountName", "hostNetwork", "securityContext", "envFrom", "initContainers"} {
+		if !strings.Contains(rules, "."+kept+")") {
+			t.Fatalf("the policy lets the controller change %s", kept)
+		}
+	}
+	if strings.Contains(rules, "has(c.resources)") || strings.Contains(rules, "has(c.resizePolicy)") {
+		t.Fatalf("the policy keeps the controller from changing container resources: %s", rules)
+	}
+	if !strings.Contains(rules, `object.metadata.name != \"`+input.Name+`\"`) {
+		t.Fatalf("the controller may change its own deployment: %s", rules)
+	}
+}
+
+func kind(t *testing.T, objects []map[string]any, name string) map[string]any {
+	t.Helper()
+	for _, object := range objects {
+		if object["kind"] == name {
+			return object
+		}
+	}
+	t.Fatalf("%s is missing", name)
+	return nil
 }
 
 func fixture() (stepInput, applicationDeployment, targetBinding) {

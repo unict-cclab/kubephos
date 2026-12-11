@@ -13,8 +13,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -40,9 +44,12 @@ const (
 )
 
 // clusterBuilder builds in a temporary namespace of the cluster of the run: KubePhos sends
-// the checked-out code to a Kaniko pod, which builds it and pushes the image with the
-// push credential of the managed registry. The namespace, the pod and the credential are
-// removed after the build.
+// the checked-out code to a Kaniko pod, which builds it and pushes the image to the build
+// project of the managed registry, with a robot created for that build alone. The code of
+// the Dockerfile runs in that pod, so the pod reaches only the DNS, the registry and the
+// Internet: not the cluster, nor the private networks around it. KubePhos then copies the
+// image, by its digest, into the project the clusters pull from. The namespace, the pod,
+// the robot and the staged image are removed after the build.
 type clusterBuilder struct{}
 
 type clusterConnection struct {
@@ -58,6 +65,13 @@ func (clusterBuilder) Ready(ctx context.Context, step domain.PlanStep) error {
 	}
 	if output, err := kubeconfigutil.RunKubectl(ctx, cluster.Spec.Kubeconfig, nil, "get", "--raw=/readyz"); err != nil {
 		return fmt.Errorf("the Kubernetes API is not ready: %s", strings.TrimSpace(string(output)))
+	}
+	api, err := newHarborAPI(step, target)
+	if err != nil {
+		return err
+	}
+	if err := api.call(ctx, http.MethodGet, "/users/current", nil, nil, http.StatusOK); err != nil {
+		return fmt.Errorf("the management credential cannot sign in to the registry: %w", err)
 	}
 	return target.CheckAccess(ctx)
 }
@@ -75,6 +89,14 @@ func (clusterBuilder) Publish(ctx context.Context, step domain.PlanStep, root st
 	if err != nil {
 		return ocibuild.Image{}, err
 	}
+	api, err := newHarborAPI(step, target)
+	if err != nil {
+		return ocibuild.Image{}, err
+	}
+	registry, err := registryAddress(ctx, target.URL())
+	if err != nil {
+		return ocibuild.Image{}, err
+	}
 	archive, err := contextArchive(filepath.Join(root, filepath.FromSlash(source.ContextPath)))
 	if err != nil {
 		return ocibuild.Image{}, err
@@ -83,9 +105,29 @@ func (clusterBuilder) Publish(ctx context.Context, step domain.PlanStep, root st
 	if _, err := rand.Read(random); err != nil {
 		return ocibuild.Image{}, err
 	}
-	namespace := "kubephos-build-" + hex.EncodeToString(random)
+	suffix := hex.EncodeToString(random)
+	if err := api.ensureProject(ctx, buildProject); err != nil {
+		return ocibuild.Image{}, err
+	}
+	builder, err := api.createRobot(ctx, buildProject, "build-"+suffix)
+	if err != nil {
+		return ocibuild.Image{}, err
+	}
+	defer func() {
+		// The build may have been canceled: the robot and the staged image go anyway.
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		if err := api.deleteRobot(cleanup, builder.ID); err != nil {
+			_ = log("warning", "The build robot of the registry was not removed: "+err.Error())
+		}
+		if err := api.deleteRepository(cleanup, buildProject, name); err != nil {
+			_ = log("warning", "The staged image was not removed from the registry: "+err.Error())
+		}
+	}()
+	namespace := "kubephos-build-" + suffix
 	access := target.Access()
-	resources, err := buildResources(namespace, access)
+	access.Username, access.Password = builder.Name, builder.Secret
+	resources, err := buildResources(namespace, access, registry)
 	if err != nil {
 		return ocibuild.Image{}, err
 	}
@@ -93,12 +135,12 @@ func (clusterBuilder) Publish(ctx context.Context, step domain.PlanStep, root st
 	if output, err := kubeconfigutil.RunKubectl(ctx, cluster.Spec.Kubeconfig, resources, "apply", "-f", "-"); err != nil {
 		return ocibuild.Image{}, fmt.Errorf("prepare the build namespace: %s", strings.TrimSpace(string(output)))
 	}
-	destination := target.Reference(name, tag)
-	overrides, err := json.Marshal(buildPod(access, source, destination))
+	staged := ocibuild.StagedImage{Repository: access.Host + "/" + buildProject + "/" + name, Tag: tag, Username: builder.Name, Password: builder.Secret}
+	overrides, err := json.Marshal(buildPod(access, source, staged.Repository+":"+tag))
 	if err != nil {
 		return ocibuild.Image{}, err
 	}
-	_ = log("info", fmt.Sprintf("Building %s in a temporary pod of the cluster from %d KiB of code; this takes a few minutes", destination, len(archive)>>10))
+	_ = log("info", fmt.Sprintf("Building %s in a temporary pod of the cluster from %d KiB of code; this takes a few minutes", name+":"+tag, len(archive)>>10))
 	buildContext, cancel := context.WithTimeout(ctx, buildTimeout)
 	defer cancel()
 	output, err := kubeconfigutil.RunKubectl(buildContext, cluster.Spec.Kubeconfig, archive, "run", "kaniko", "--namespace", namespace, "--image", kanikoImage, "--restart=Never", "--rm", "--stdin", "--quiet", "--pod-running-timeout="+podStartTimeout, "--overrides", string(overrides))
@@ -113,12 +155,9 @@ func (clusterBuilder) Publish(ctx context.Context, step domain.PlanStep, root st
 		}
 		return ocibuild.Image{}, fmt.Errorf("the image build failed: %s", reason)
 	}
-	image, found, err := target.Find(ctx, name, tag)
+	image, err := target.Promote(ctx, staged, name, tag, log)
 	if err != nil {
-		return ocibuild.Image{}, err
-	}
-	if !found {
-		return ocibuild.Image{}, errors.New("the build finished but the registry does not have the image")
+		return ocibuild.Image{}, fmt.Errorf("publish the built image: %w", err)
 	}
 	_ = log("info", "Published "+image.Reference)
 	return image, nil
@@ -146,9 +185,10 @@ func resolveBuild(step domain.PlanStep) (clusterConnection, ocibuild.Target, err
 	return cluster, target, err
 }
 
-// buildResources are the namespace of one build and the secret its pod pushes with: the
-// push credential and the certificate authority of the managed registry.
-func buildResources(namespace string, access ocibuild.Access) ([]byte, error) {
+// buildResources are the namespace of one build, the secret its pod pushes with (the
+// credential of the build robot and the certificate authority of the managed registry) and
+// the network policy that confines the pod.
+func buildResources(namespace string, access ocibuild.Access, registry endpoint) ([]byte, error) {
 	auth := base64.StdEncoding.EncodeToString([]byte(access.Username + ":" + access.Password))
 	config, err := json.Marshal(map[string]any{"auths": map[string]any{access.Host: map[string]string{"auth": auth}}})
 	if err != nil {
@@ -162,6 +202,8 @@ func buildResources(namespace string, access ocibuild.Access) ([]byte, error) {
 		}}},
 		{"apiVersion": "v1", "kind": "Secret", "type": "Opaque", "metadata": map[string]any{"name": "registry", "namespace": namespace, "labels": labels},
 			"stringData": map[string]string{"config.json": string(config), "ca.crt": access.CABundle}},
+		{"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": map[string]any{"name": "build", "namespace": namespace, "labels": labels},
+			"spec": buildNetworkPolicy(registry)},
 	}
 	parts := make([]string, len(objects))
 	for index, object := range objects {
@@ -317,4 +359,56 @@ func lastLines(text string, limit int) []string {
 		lines = lines[len(lines)-limit:]
 	}
 	return lines
+}
+
+// privateNetworks are the address ranges a build may not reach: the cluster, the machines
+// around it and the local networks. Public addresses stay reachable, for the packages a
+// Dockerfile downloads.
+var privateNetworks = []string{"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/4"}
+
+// endpoint is an address and port the build pod may reach.
+type endpoint struct {
+	IP   string
+	Port int
+}
+
+// buildNetworkPolicy lets nothing reach the build pod, and the pod reach the cluster DNS,
+// the managed registry and public addresses only.
+func buildNetworkPolicy(registry endpoint) map[string]any {
+	return map[string]any{
+		"podSelector": map[string]any{}, "policyTypes": []string{"Ingress", "Egress"}, "ingress": []any{},
+		"egress": []map[string]any{
+			{"to": []map[string]any{{"namespaceSelector": map[string]any{"matchLabels": map[string]string{"kubernetes.io/metadata.name": "kube-system"}}}},
+				"ports": []map[string]any{{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}}},
+			{"to": []map[string]any{{"ipBlock": map[string]string{"cidr": registry.IP + "/32"}}},
+				"ports": []map[string]any{{"protocol": "TCP", "port": registry.Port}}},
+			{"to": []map[string]any{{"ipBlock": map[string]any{"cidr": "0.0.0.0/0", "except": privateNetworks}}}},
+		},
+	}
+}
+
+// registryAddress is the IPv4 address and port of the managed registry, from its URL.
+func registryAddress(ctx context.Context, address string) (endpoint, error) {
+	parsed, err := url.Parse(address)
+	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" {
+		return endpoint{}, errors.New("the address of the managed registry is invalid")
+	}
+	port := 443
+	if parsed.Port() != "" {
+		if port, err = strconv.Atoi(parsed.Port()); err != nil {
+			return endpoint{}, errors.New("the port of the managed registry is invalid")
+		}
+	}
+	ip := net.ParseIP(parsed.Hostname())
+	if ip == nil {
+		addresses, err := net.DefaultResolver.LookupIP(ctx, "ip4", parsed.Hostname())
+		if err != nil || len(addresses) == 0 {
+			return endpoint{}, fmt.Errorf("the managed registry %s cannot be resolved", parsed.Hostname())
+		}
+		ip = addresses[0]
+	}
+	if ip.To4() == nil {
+		return endpoint{}, errors.New("the managed registry needs an IPv4 address")
+	}
+	return endpoint{IP: ip.To4().String(), Port: port}, nil
 }

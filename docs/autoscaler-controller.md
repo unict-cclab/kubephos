@@ -46,8 +46,11 @@ When a run reaches this step, it first resolves the latest commit of the branch,
 reads `kubephos-autoscaler.yaml` from that commit, and builds the image in the cluster of
 the run. KubePhos sends the code of the build context to a temporary Kaniko pod on the
 management nodes, which builds it without privileges, pulls base images through the
-Harbor caches and pushes the image to the managed Harbor of the cluster; the pod and its
-namespace are then removed. The first build of a commit takes a few minutes, as long as
+Harbor caches and pushes the image to a staging project of Harbor, with a robot made for
+that build alone. The pod reaches only the cluster DNS, Harbor and public Internet
+addresses: not the cluster, nor private networks. KubePhos then copies the image,
+unchanged, to the project clusters pull from; the pod, its namespace, the robot and the
+staged copy are removed. The first build of a commit takes a few minutes, as long as
 the `RUN` steps of its Dockerfile need, and they may download packages from the
 Internet. A commit built once is reused by
 the next runs, which then start at once. The result of the run records the commit, so
@@ -88,7 +91,7 @@ of each run; those set in the Catalog or in a configuration override them.
 
 | Permission | Lets it |
 | --- | --- |
-| `scale-workloads` | read, change and scale the Deployments and StatefulSets |
+| `scale-workloads` | read and scale the Deployments and StatefulSets, and change their container resources |
 | `resize-pods` | resize pods in place |
 | `manage-hpas` | create, change and delete HorizontalPodAutoscalers |
 | `read-metrics` | read pod metrics |
@@ -147,7 +150,9 @@ The autoscaler runs with only what an autoscaler needs, in the application names
 published image may do all of the following; an image built from a repository only what
 its descriptor asks for:
 
-- read Deployments and StatefulSets, change them, and scale them;
+- read Deployments and StatefulSets, scale them, and change their container resources,
+  update strategy and annotations. An admission policy rejects any other change, such as
+  an image, a command or a volume, and any change to its own Deployment;
 - read pods and resize them in place (Kubernetes 1.33 or later);
 - create, change and delete HorizontalPodAutoscalers, for instance to learn from them;
 - read pod metrics.
