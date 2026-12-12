@@ -34,18 +34,31 @@ export function ServerDialog({connections, templates, csrfToken, close, onCreate
   const [error, setError] = useErrorState()
   const minimumDisk = Number(template?.spec.diskGiB ?? 0)
 
+  // A machine larger than the chosen Proxmox server's cores or free memory cannot start, so
+  // no model is offered for it.
+  const tooLarge = (size: Capacity) => node?.cores !== undefined && node.freeMemoryMiB !== undefined && (size.cores > node.cores || size.memoryMiB > node.freeMemoryMiB)
+  const machineFits = !tooLarge(capacity)
+
   // Follow the recommendation as the machine changes, unless the administrator picked a
   // model that still runs on it.
   useEffect(() => {
+    if (!machineFits) {
+      chosen.current = false
+      setModel('')
+      return
+    }
     const current = assessments.find(item => item.model.id === model)
     if (chosen.current && current && current.fit !== 'unavailable') return
     chosen.current = false
     setModel(assessments.find(item => item.recommended)?.model.id ?? '')
-  }, [assessments])
+  }, [assessments, machineFits])
 
-  const tooLarge = (size: Capacity) => node?.cores !== undefined && node.freeMemoryMiB !== undefined && (size.cores > node.cores || size.memoryMiB > node.freeMemoryMiB)
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     const values = new FormData(event.currentTarget)
+    if (!machineFits || !model) {
+      setError(machineFits ? 'Choose a model that fits the machine.' : `The machine is too large for ${node?.name}. Choose a smaller size.`)
+      return
+    }
     setPending(true); setError('')
     try {
       onCreated(await request<AssistantState>(`${settingsPath}/server`, {method: 'POST', body: JSON.stringify({
@@ -95,22 +108,26 @@ export function ServerDialog({connections, templates, csrfToken, close, onCreate
           </label>
         </fieldset>
         {sizeID === 'custom' && <div className="capacity-grid">
-          <label>CPU (cores)<NumericInput aria-label="CPU (cores)" min={1} max={32} value={custom.cores} onValueChange={cores => setCustom({...custom, cores})} required /></label>
+          <label>CPU (cores)<NumericInput aria-label="CPU (cores)" min={1} max={node?.cores ?? 64} value={custom.cores} onValueChange={cores => setCustom({...custom, cores})} required /></label>
           <label>Memory (MiB)<NumericInput aria-label="Memory (MiB)" min={2048} max={131072} step={1024} value={custom.memoryMiB} onValueChange={memoryMiB => setCustom({...custom, memoryMiB})} required /></label>
           <label>Disk (GiB)<NumericInput aria-label="Disk (GiB)" min={Math.max(28, minimumDisk)} max={2048} value={custom.diskGiB} onValueChange={diskGiB => setCustom({...custom, diskGiB})} required /></label>
         </div>}
-        {node?.freeMemoryMiB !== undefined && capacity.memoryMiB > node.freeMemoryMiB && <p className="assistant-warning" role="status">{node.name} has {gib(node.freeMemoryMiB)} of free memory: the machine may not start.</p>}
+        {!machineFits && node && <p className="assistant-warning" role="status">Too large for {node.name}: it has {node.cores} cores and {gib(node.freeMemoryMiB ?? 0)} of free memory.</p>}
       </WizardStep>
 
       <WizardStep title="Model">
         <fieldset className="assistant-choices assistant-models">
           <legend>Model for a machine with {capacity.cores} cores, {gib(capacity.memoryMiB)} and {capacity.diskGiB} GiB of disk</legend>
-          {assessments.map(({model: item, fit, reasons, recommended}) => <label key={item.id} className="assistant-choice" data-fit={fit}>
-            <input type="radio" name="model" value={item.id} checked={model === item.id} disabled={fit === 'unavailable'} onChange={() => {chosen.current = true; setModel(item.id)}} />
-            <strong>{item.name}{recommended && <em className="assistant-badge">Suggested</em>}</strong>
-            <span>{item.description} {gigabytes(item.sizeBytes)} download.</span>
-            <small data-fit={fit}>{fitLabel[fit]}{reasons?.length ? `: ${reasons.join(' ')}` : ''}</small>
-          </label>)}
+          {assessments.map(({model: item, fit: machineFit, reasons, recommended}) => {
+            const fit = machineFits ? machineFit : 'unavailable'
+            const why = machineFits ? reasons ?? [] : [`The machine is too large for ${node?.name}.`]
+            return <label key={item.id} className="assistant-choice" data-fit={fit}>
+              <input type="radio" name="model" value={item.id} checked={model === item.id} disabled={fit === 'unavailable'} onChange={() => {chosen.current = true; setModel(item.id)}} />
+              <strong>{item.name}{recommended && machineFits && <em className="assistant-badge">Suggested</em>}</strong>
+              <span>{item.description} {gigabytes(item.sizeBytes)} download.</span>
+              <small data-fit={fit}>{fitLabel[fit]}{why.length ? `: ${why.join(' ')}` : ''}</small>
+            </label>
+          })}
         </fieldset>
       </WizardStep>
 

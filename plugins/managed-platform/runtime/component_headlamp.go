@@ -16,7 +16,7 @@ import (
 const (
 	headlampVersion     = "0.45.0"
 	headlampRelease     = "kubephos-headlamp"
-	headlampPort        = 30003
+	headlampPort        = managedcomponents.HeadlampPort
 	headlampTokenSecret = "kubephos-headlamp-token"
 )
 

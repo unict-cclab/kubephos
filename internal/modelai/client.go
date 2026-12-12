@@ -48,19 +48,28 @@ type Message struct {
 	ToolCallID string     `json:"tool_call_id,omitempty"`
 }
 
-// Sampling is how the model picks each word of its answer among those it finds likely.
+// Sampling is how the model picks each word of its answer among those it finds likely,
+// and whether it thinks before answering.
 type Sampling struct {
-	Temperature float64
-	TopP        float64
-	TopK        int
+	Temperature     float64
+	TopP            float64
+	TopK            int
+	PresencePenalty float64
+	Thinking        bool
 }
 
-// SamplingFor is the sampling Qwen 3, the models of the AI server, recommends with and
-// without reasoning. Left to a server's warmer defaults, its small builds drift into other
+// SamplingFor is the sampling the models of the AI server recommend with and without
+// reasoning. Left to a server's warmer defaults, the small Qwen 3 builds drift into other
 // languages in the middle of an answer, Chinese above all.
-func SamplingFor(reasoning bool) Sampling {
+func SamplingFor(model string, reasoning bool) Sampling {
+	if strings.Contains(strings.ToLower(model), "qwen4") {
+		if reasoning {
+			return Sampling{Temperature: 1.0, TopP: 0.95, TopK: 20, Thinking: true}
+		}
+		return Sampling{Temperature: 0.7, TopP: 0.8, TopK: 20, PresencePenalty: 1.5}
+	}
 	if reasoning {
-		return Sampling{Temperature: 0.6, TopP: 0.95, TopK: 20}
+		return Sampling{Temperature: 0.6, TopP: 0.95, TopK: 20, Thinking: true}
 	}
 	return Sampling{Temperature: 0.7, TopP: 0.8, TopK: 20}
 }
@@ -102,7 +111,13 @@ func (c Client) Models(ctx context.Context, endpoint Endpoint) ([]string, error)
 // reasoning_content or reasoning. With tools, the model may instead ask to call some of
 // them: Chat returns those calls, for the caller to run and answer with tool messages.
 func (c Client) Chat(ctx context.Context, endpoint Endpoint, model string, sampling Sampling, messages []Message, tools []Tool, write func(string) error) ([]ToolCall, error) {
-	request := map[string]any{"model": model, "messages": messages, "stream": true, "temperature": sampling.Temperature, "top_p": sampling.TopP, "top_k": sampling.TopK}
+	request := map[string]any{"model": model, "messages": messages, "stream": true, "temperature": sampling.Temperature, "top_p": sampling.TopP, "top_k": sampling.TopK,
+		// Turns thinking on or off through the model's own chat template. Qwen 4 thinks at
+		// length by default and ignores the /no_think of Qwen 3, which follows both.
+		"chat_template_kwargs": map[string]any{"enable_thinking": sampling.Thinking}}
+	if sampling.PresencePenalty > 0 {
+		request["presence_penalty"] = sampling.PresencePenalty
+	}
 	if len(tools) > 0 {
 		request["tools"] = tools
 	}

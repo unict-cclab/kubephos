@@ -120,6 +120,30 @@ it('lets a custom size be cleared and typed again, and rates the models for it',
   await waitFor(() => expect(request).toHaveBeenCalledWith(expect.stringContaining('/administration/assistant/catalog?cores=12&memoryMiB=16384&diskGiB=48'), {}, undefined, expect.any(AbortSignal)))
 })
 
+it('offers no model for a custom machine larger than the free memory of the Proxmox server', async () => {
+  mockServerCreation()
+  render_()
+  fireEvent.click(await screen.findByRole('button', {name: 'Create AI server'}))
+  await screen.findByText('12 cores · 20 GiB free of 64 GiB')
+  fireEvent.click(screen.getByRole('button', {name: 'Continue'}))
+  fireEvent.click(screen.getByRole('radio', {name: /Custom/}))
+  fireEvent.change(screen.getByLabelText('Memory (MiB)'), {target: {value: '49152'}})
+  expect(await screen.findByText('Too large for pve-1: it has 12 cores and 20 GiB of free memory.')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', {name: 'Continue'}))
+  await waitFor(() => expect(screen.getAllByRole('radio', {name: /Qwen/}).every(radio => (radio as HTMLInputElement).disabled)).toBe(true))
+  expect(screen.getAllByText('Does not fit: The machine is too large for pve-1.').length).toBeGreaterThan(0)
+})
+
+it('sets up a failed AI server again with the same settings', async () => {
+  const failed = {configured: true, status: 'failed', model: 'qwen3-8b', enabled: true, server: {...server, status: 'failed', error: 'the model server did not start'}}
+  vi.mocked(request).mockResolvedValueOnce(failed).mockResolvedValueOnce(everyone).mockResolvedValueOnce({}).mockResolvedValueOnce({...failed, status: 'preparing', server: {...server, status: 'preparing'}})
+  render_()
+  fireEvent.click(await screen.findByRole('button', {name: 'Retry'}))
+  await waitFor(() => expect(request).toHaveBeenCalledWith('/infrastructure-services/svc_1/retry', {method: 'POST', body: '{}'}, 'csrf'))
+  expect(await screen.findByText('Your AI server is being prepared')).toBeInTheDocument()
+  expect(screen.queryByRole('button', {name: 'Retry'})).not.toBeInTheDocument()
+})
+
 it('deletes the AI server and disconnects Angelo', async () => {
   vi.mocked(request).mockResolvedValueOnce({configured: true, status: 'failed', model: 'qwen3-8b', enabled: true, server: {...server, status: 'failed', error: 'model download failed its SHA-256 check'}}).mockResolvedValueOnce(everyone)
   render_()

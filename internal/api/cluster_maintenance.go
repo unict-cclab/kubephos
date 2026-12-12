@@ -7,8 +7,6 @@ import (
 	"net/http"
 	"net/netip"
 	"reflect"
-	"strconv"
-	"strings"
 	"time"
 
 	"kubephos.dev/kubephos/internal/domain"
@@ -166,86 +164,19 @@ func (s *Server) reconfigureKubernetesCluster(w http.ResponseWriter, r *http.Req
 		writeError(w, 409, "workflow_unavailable", "Machine configuration is invalid.")
 		return
 	}
-	machineArtifact, err := s.store.GetPipelineRunArtifact(r.Context(), resource.PipelineRunID, "machine-set")
-	if err != nil {
-		writeError(w, 409, "topology_unavailable", "Verified machines are unavailable.")
+	verified, failure := s.verifiedTopology(r.Context(), resource, "machines")
+	if failure != nil {
+		failure.write(w)
 		return
 	}
-	raw, err := s.readArtifactPayload(r.Context(), machineArtifact)
-	if err != nil {
-		writeError(w, 409, "topology_unavailable", "Verified machines could not be read.")
-		return
-	}
-	var set struct {
-		Spec struct {
-			Machines []struct {
-				ID        string `json:"id"`
-				Name      string `json:"name"`
-				Node      string `json:"node"`
-				Address   string `json:"address"`
-				Cores     int    `json:"cores"`
-				MemoryMiB int    `json:"memoryMiB"`
-				DiskGiB   int    `json:"diskGiB"`
-			} `json:"machines"`
-		} `json:"spec"`
-	}
-	if json.Unmarshal(raw, &set) != nil || len(set.Spec.Machines) == 0 {
-		writeError(w, 409, "topology_unavailable", "Verified machines are invalid.")
-		return
-	}
-	previous := []maintenanceMachine{}
-	for _, m := range set.Spec.Machines {
-		vmid, e := strconv.Atoi(strings.TrimPrefix(m.ID, "qemu/"))
-		if e != nil {
-			writeError(w, 409, "topology_unavailable", "Verified VM identity is invalid.")
-			return
-		}
-		previous = append(previous, maintenanceMachine{vmid, m.Name, m.Node, m.Address, m.Cores, m.MemoryMiB, m.DiskGiB})
-	}
+	previous := verified.machines
 	node, _ := topology["node"].(string)
 	desired, machines, err := maintenanceMachines(saved, input, previous, node)
 	if err != nil {
 		writeError(w, 422, "invalid_maintenance", err.Error())
 		return
 	}
-	access, err := s.store.GetPipelineRunArtifact(r.Context(), resource.PipelineRunID, "machine-access")
-	if err != nil {
-		writeError(w, 409, "access_unavailable", "Verified machine access is unavailable.")
-		return
-	}
-	run, err := s.store.GetPipelineRun(r.Context(), resource.PipelineRunID)
-	if err != nil {
-		writeError(w, 409, "workflow_unavailable", "Cluster lifecycle is unavailable.")
-		return
-	}
-	marker := ""
-	for _, stage := range run.Stages {
-		if stage.StageID == "machines" {
-			op, e := s.store.GetOperation(r.Context(), stage.OperationID)
-			if e == nil && len(op.Plan.Steps) > 0 {
-				var data struct {
-					Marker string `json:"marker"`
-				}
-				_ = json.Unmarshal(op.Plan.Steps[0].Input, &data)
-				marker = data.Marker
-			}
-		}
-	}
-	if len(marker) != 16 {
-		writeError(w, 409, "ownership_unavailable", "The VM ownership marker is unavailable.")
-		return
-	}
-	topology["reconcile"] = true
-	topology["prune"] = false
-	topology["previousMachineSetRef"] = machineArtifact.ID
-	topology["machineAccessRef"] = access.ID
-	topology["ownershipMarker"] = marker
-	topology["plannedMachines"] = machines
-	topology["previousMachines"] = previous
-	topology["machineCount"] = len(machines)
-	delete(topology, "machineNames")
-	delete(topology, "machineNodes")
-	delete(topology, "machineProfiles")
+	verified.reconcile(topology, machines)
 	machineStage.Spec, _ = json.Marshal(topology)
 	machineStage.Title = "Reconcile VM placement and capacity"
 	pools := managedClusterNodePools(desired)
@@ -258,7 +189,7 @@ func (s *Server) reconfigureKubernetesCluster(w http.ResponseWriter, r *http.Req
 				return
 			}
 			spec["reconcile"] = true
-			spec["previousMachineSetRef"] = machineArtifact.ID
+			spec["previousMachineSetRef"] = verified.machineSet.ID
 			spec["nodePools"] = pools
 			spec["previousNodeSettings"] = managedApplicationNodeSettings(saved)
 			stage.Spec, _ = json.Marshal(spec)

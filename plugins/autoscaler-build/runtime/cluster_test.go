@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"io"
 	"os"
@@ -58,13 +59,15 @@ func TestTheBuildPodPushesToTheRegistryAndPullsThroughItsCaches(t *testing.T) {
 	}
 }
 
-func TestTheBuildNamespaceHoldsOnlyThePushCredential(t *testing.T) {
-	raw, err := buildResources("kubephos-build-0123456789", access)
+func TestTheBuildNamespaceHoldsOnlyTheBuildRobotAndReachesNoPrivateNetwork(t *testing.T) {
+	robotAccess := access
+	robotAccess.Username, robotAccess.Password = "robot$kubephos-builds+build-0123456789", "robot-secret"
+	raw, err := buildResources("kubephos-build-0123456789", robotAccess, endpoint{IP: "192.168.175.21", Port: 443})
 	if err != nil {
 		t.Fatal(err)
 	}
 	documents := strings.Split(string(raw), "\n---\n")
-	if len(documents) != 2 || !strings.Contains(documents[0], `"kind":"Namespace"`) || !strings.Contains(documents[0], `"pod-security.kubernetes.io/enforce":"baseline"`) {
+	if len(documents) != 3 || !strings.Contains(documents[0], `"kind":"Namespace"`) || !strings.Contains(documents[0], `"pod-security.kubernetes.io/enforce":"baseline"`) {
 		t.Fatalf("unexpected resources %s", raw)
 	}
 	var secret struct {
@@ -73,8 +76,33 @@ func TestTheBuildNamespaceHoldsOnlyThePushCredential(t *testing.T) {
 	if err := json.Unmarshal([]byte(documents[1]), &secret); err != nil {
 		t.Fatal(err)
 	}
-	if secret.StringData["ca.crt"] != "CA" || !strings.Contains(secret.StringData["config.json"], `"harbor.example"`) {
-		t.Fatalf("unexpected secret %v", secret.StringData)
+	if secret.StringData["ca.crt"] != "CA" || !strings.Contains(secret.StringData["config.json"], `"harbor.example"`) || strings.Contains(string(raw), "push-secret") {
+		t.Fatalf("the build holds another credential than its robot: %v", secret.StringData)
+	}
+	policy := documents[2]
+	for _, expected := range []string{`"kind":"NetworkPolicy"`, `"podSelector":{}`, `"ingress":[]`, `"policyTypes":["Ingress","Egress"]`,
+		`"kubernetes.io/metadata.name":"kube-system"`, `"port":53`, `"cidr":"192.168.175.21/32"`, `"port":443`,
+		`"cidr":"0.0.0.0/0"`, `"10.0.0.0/8"`, `"172.16.0.0/12"`, `"192.168.0.0/16"`} {
+		if !strings.Contains(policy, expected) {
+			t.Fatalf("network policy is missing %s: %s", expected, policy)
+		}
+	}
+}
+
+func TestTheRegistryIsReachedByItsAddress(t *testing.T) {
+	for address, expected := range map[string]endpoint{
+		"https://192.168.175.21":      {IP: "192.168.175.21", Port: 443},
+		"https://192.168.175.21:8443": {IP: "192.168.175.21", Port: 8443},
+	} {
+		value, err := registryAddress(context.Background(), address)
+		if err != nil || value != expected {
+			t.Fatalf("%s = %+v, %v", address, value, err)
+		}
+	}
+	for _, address := range []string{"http://192.168.175.21", "https://[::1]", "not a url"} {
+		if _, err := registryAddress(context.Background(), address); err == nil {
+			t.Fatalf("%s was accepted", address)
+		}
 	}
 }
 

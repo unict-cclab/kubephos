@@ -12,7 +12,7 @@ import (
 // Jaeger stores distributed traces; with Istio, the mesh telemetry sends spans to it.
 const (
 	jaegerVersion = "1.53"
-	jaegerPort    = 30002
+	jaegerPort    = managedcomponents.JaegerPort
 )
 
 var jaegerComponent = platformComponent{

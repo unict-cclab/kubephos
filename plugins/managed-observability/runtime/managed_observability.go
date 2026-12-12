@@ -34,8 +34,8 @@ const (
 	namespace       = "kubephos-observability"
 	ownershipKey    = "kubephos.dev/ownership-marker"
 	grafanaUser     = "admin"
-	grafanaPort     = 32000
-	prometheusPort  = 32090
+	grafanaPort     = managedcomponents.GrafanaPort
+	prometheusPort  = managedcomponents.PrometheusPort
 	monAgentVersion = managedcomponents.MonAgentVersion
 	monAgentName    = "kubephos-mon-agent"
 )

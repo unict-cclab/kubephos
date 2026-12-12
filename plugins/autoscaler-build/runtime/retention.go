@@ -1,12 +1,9 @@
 package autoscalerbuild
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -28,19 +25,6 @@ const (
 	retentionCron  = "0 0 2 * * 0"
 	collectionCron = "0 0 3 * * 0"
 )
-
-type managementCredential struct {
-	APIVersion string `json:"apiVersion"`
-	Kind       string `json:"kind"`
-	Metadata   struct {
-		Role string `json:"role"`
-	} `json:"metadata"`
-	Spec struct {
-		Server   string `json:"server"`
-		Username string `json:"username"`
-		Password string `json:"password"`
-	} `json:"spec"`
-}
 
 type retentionPolicy struct {
 	ID        int64            `json:"id,omitempty"`
@@ -85,14 +69,6 @@ type collectionSchedule struct {
 	} `json:"schedule"`
 }
 
-// harborAPI calls the Harbor API with the management identity of the registry.
-type harborAPI struct {
-	base     string
-	client   *http.Client
-	username string
-	password string
-}
-
 func (clusterBuilder) Retain(ctx context.Context, step domain.PlanStep) error {
 	target, err := ocibuild.ResolveTarget(step)
 	if err != nil {
@@ -106,22 +82,6 @@ func (clusterBuilder) Retain(ctx context.Context, step domain.PlanStep) error {
 		return err
 	}
 	return api.scheduleCollection(ctx)
-}
-
-func newHarborAPI(step domain.PlanStep, target ocibuild.Target) (harborAPI, error) {
-	var credential managementCredential
-	input, ok := step.ResolvedInputs["registry-management-credential"]
-	if !ok || json.Unmarshal(input.Value, &credential) != nil {
-		return harborAPI{}, errors.New("the management credential of the registry is unavailable")
-	}
-	if credential.Kind != "RegistryCredential" || credential.Metadata.Role != "management" || credential.Spec.Server != target.Access().Host || credential.Spec.Username == "" || credential.Spec.Password == "" {
-		return harborAPI{}, errors.New("the management credential does not belong to the registry")
-	}
-	client, err := target.Client()
-	if err != nil {
-		return harborAPI{}, err
-	}
-	return harborAPI{base: target.URL() + "/api/v2.0", client: client, username: credential.Spec.Username, password: credential.Spec.Password}, nil
 }
 
 // keepLatestImages adds the autoscaler rule to the retention policy of the project, or
@@ -220,44 +180,4 @@ func (api harborAPI) scheduleCollection(ctx context.Context) error {
 		return api.call(ctx, http.MethodPost, "/system/gc/schedule", schedule, nil, http.StatusCreated, http.StatusOK)
 	}
 	return api.call(ctx, http.MethodPut, "/system/gc/schedule", schedule, nil, http.StatusOK)
-}
-
-// call sends one request and decodes a successful JSON answer into out.
-func (api harborAPI) call(ctx context.Context, method, path string, body, out any, accepted ...int) error {
-	var payload io.Reader
-	if body != nil {
-		encoded, err := json.Marshal(body)
-		if err != nil {
-			return err
-		}
-		payload = bytes.NewReader(encoded)
-	}
-	request, err := http.NewRequestWithContext(ctx, method, api.base+path, payload)
-	if err != nil {
-		return err
-	}
-	request.SetBasicAuth(api.username, api.password)
-	request.Header.Set("Accept", "application/json")
-	request.Header.Set("X-Is-Resource-Name", "true")
-	if body != nil {
-		request.Header.Set("Content-Type", "application/json")
-	}
-	response, err := api.client.Do(request)
-	if err != nil {
-		return err
-	}
-	defer response.Body.Close()
-	answer, _ := io.ReadAll(io.LimitReader(response.Body, 1<<20))
-	for _, status := range accepted {
-		if response.StatusCode != status {
-			continue
-		}
-		if out != nil && status == http.StatusOK && len(bytes.TrimSpace(answer)) > 0 {
-			if err := json.Unmarshal(answer, out); err != nil {
-				return fmt.Errorf("Harbor %s %s returned invalid JSON", method, path)
-			}
-		}
-		return nil
-	}
-	return fmt.Errorf("Harbor %s %s returned %s", method, path, response.Status)
 }

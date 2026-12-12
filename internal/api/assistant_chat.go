@@ -90,7 +90,7 @@ func (s *Server) assistantChat(w http.ResponseWriter, r *http.Request) {
 	}
 	instructions += "\n\n" + angelo.ReasoningSwitch(input.Reasoning)
 	conversation := append([]modelai.Message{{Role: "system", Content: instructions}}, input.Messages...)
-	err = s.answer(ctx, endpoint, connection.Model, modelai.SamplingFor(input.Reasoning), conversation, mcp.NewToolbox(data), send)
+	err = s.answer(ctx, endpoint, connection.Model, modelai.SamplingFor(connection.Model, input.Reasoning), conversation, mcp.NewToolbox(data), send)
 	switch {
 	case err == nil, r.Context().Err() != nil:
 		// Done, or the user stopped the answer.

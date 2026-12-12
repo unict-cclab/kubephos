@@ -5,9 +5,11 @@ import (
 	"slices"
 )
 
-// Model is a model an AI server can run, with the exact file to download. Files are the
-// official Qwen 3 GGUF builds (Apache 2.0), pinned to a repository revision and checked
-// against their SHA-256 before the model server ever reads them.
+// Model is a model an AI server can run, with the exact file to download. Every model is
+// Apache 2.0. Files are GGUF builds pinned to a repository revision and checked against
+// their SHA-256 before the model server ever reads them: the official Qwen builds where
+// Qwen publishes them, else the LM Studio build of the official weights (Qwen publishes
+// Qwen 4 only as safetensors, which the model server cannot read).
 type Model struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
@@ -59,6 +61,13 @@ var Models = []Model{
 		URL:     "https://huggingface.co/Qwen/Qwen3-30B-A3B-GGUF/resolve/e4d4bafdfb96a411a163846265362aceb0b9c63a/Qwen3-30B-A3B-Q4_K_M.gguf",
 		SHA256:  "0d003f6662faee786ed5da3e31b29c978de5ae5d275c8794c606a7f3c01aa8f5",
 		Minimum: Capacity{Cores: 8, MemoryMiB: 24576, DiskGiB: 44}, Recommended: Capacity{Cores: 12, MemoryMiB: 32768, DiskGiB: 44}},
+	// Also reads 3B parameters per word, out of 35B plus 20B of n-gram embeddings: as fast
+	// as Qwen3 30B-A3B, but its file is twice as large.
+	{ID: "qwen4-35b-a3b", Name: "Qwen4 35B-A3B", Description: "The newest and most capable; needs a large machine.", Quality: 5,
+		File: "Qwen4-35B-A3B-Q4_K_M.gguf", SizeBytes: 36078191840,
+		URL:     "https://huggingface.co/lmstudio-community/Qwen4-35B-A3B-GGUF/resolve/bfb8d610311d828f233e15a756c7e99210ec1bf2/Qwen4-35B-A3B-Q4_K_M.gguf",
+		SHA256:  "f471cd0986419792f35f7f8459f710490375c91eec7960a3a72bbde8fd50b88b",
+		Minimum: Capacity{Cores: 8, MemoryMiB: 43008, DiskGiB: 62}, Recommended: Capacity{Cores: 12, MemoryMiB: 49152, DiskGiB: 62}},
 }
 
 // Size is a ready-made machine for an AI server.
@@ -72,6 +81,7 @@ var Sizes = []Size{
 	{ID: "small", Name: "Small", Capacity: Capacity{Cores: 4, MemoryMiB: 8192, DiskGiB: 40}},
 	{ID: "medium", Name: "Medium", Capacity: Capacity{Cores: 8, MemoryMiB: 16384, DiskGiB: 48}},
 	{ID: "large", Name: "Large", Capacity: Capacity{Cores: 16, MemoryMiB: 32768, DiskGiB: 64}},
+	{ID: "xlarge", Name: "Extra large", Capacity: Capacity{Cores: 16, MemoryMiB: 49152, DiskGiB: 72}},
 }
 
 // FindModel returns the catalog model with this ID.

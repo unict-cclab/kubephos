@@ -142,6 +142,9 @@ func (Plugin) Validate(ctx context.Context, invocation Invocation) domain.Valida
 	if err != nil || !nodeIsOnline(nodes, spec.Node) {
 		return invalidReport(report, "node", fmt.Sprintf("Proxmox node %s is not online.", spec.Node))
 	}
+	if issue := coresIssue(nodes, spec.Node, spec.Cores); issue != "" {
+		return invalidReport(report, "cores", issue)
+	}
 	permissions, err := connection.permissions(ctx)
 	if err != nil {
 		return invalidReport(report, "credentialRef", fmt.Sprintf("Token permissions cannot be verified: %v", err))
@@ -457,8 +460,8 @@ func validateValues(spec Spec) *domain.ValidationIssue {
 		return &domain.ValidationIssue{Path: "targetVMID", Message: "Source and target VMIDs must be distinct values of at least 100."}
 	case !regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`).MatchString(spec.Name):
 		return &domain.ValidationIssue{Path: "name", Message: "VM name must be a lowercase label with at most 32 characters."}
-	case spec.Cores < 1 || spec.Cores > 32:
-		return &domain.ValidationIssue{Path: "cores", Message: "CPU cores must be between 1 and 32."}
+	case spec.Cores < 1 || spec.Cores > 64:
+		return &domain.ValidationIssue{Path: "cores", Message: "CPU cores must be between 1 and 64."}
 	case spec.MemoryMiB < 512 || spec.MemoryMiB > 131072:
 		return &domain.ValidationIssue{Path: "memoryMiB", Message: "Memory must be between 512 and 131072 MiB."}
 	}
@@ -492,6 +495,18 @@ func nodeIsOnline(nodes []nodeResource, expected string) bool {
 		}
 	}
 	return false
+}
+
+// coresIssue explains why a VM cannot have this many cores on a Proxmox server: Proxmox
+// refuses to start a VM with more cores than its server has. A server that does not report
+// its cores is not checked.
+func coresIssue(nodes []nodeResource, name string, cores int) string {
+	for _, node := range nodes {
+		if node.Node == name && node.MaxCPU > 0 && cores > node.MaxCPU {
+			return fmt.Sprintf("Proxmox server %s has %d CPU cores; the VM asks for %d.", name, node.MaxCPU, cores)
+		}
+	}
+	return ""
 }
 
 func invalidReport(report domain.ValidationReport, path, message string) domain.ValidationReport {

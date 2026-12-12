@@ -6,7 +6,8 @@ import (
 )
 
 func TestEveryModelIsPinnedToAnOfficialFile(t *testing.T) {
-	revision := regexp.MustCompile(`^https://huggingface\.co/Qwen/[A-Za-z0-9.-]+-GGUF/resolve/[0-9a-f]{40}/`)
+	// The official Qwen builds, or the LM Studio build where Qwen publishes no GGUF.
+	revision := regexp.MustCompile(`^https://huggingface\.co/(Qwen|lmstudio-community)/Qwen[0-9][A-Za-z0-9.-]*-GGUF/resolve/[0-9a-f]{40}/`)
 	sha := regexp.MustCompile(`^[0-9a-f]{64}$`)
 	for _, model := range Models {
 		if !revision.MatchString(model.URL) || model.URL[len(model.URL)-len(model.File):] != model.File || !sha.MatchString(model.SHA256) || model.SizeBytes <= 0 {
@@ -19,7 +20,7 @@ func TestEveryModelIsPinnedToAnOfficialFile(t *testing.T) {
 }
 
 func TestEachSizeRecommendsTheMostCapableComfortableModel(t *testing.T) {
-	for size, want := range map[string]string{"small": "qwen3-4b", "medium": "qwen3-8b", "large": "qwen3-30b-a3b"} {
+	for size, want := range map[string]string{"small": "qwen3-4b", "medium": "qwen3-8b", "large": "qwen3-30b-a3b", "xlarge": "qwen4-35b-a3b"} {
 		var machine Capacity
 		for _, candidate := range Sizes {
 			if candidate.ID == size {

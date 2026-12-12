@@ -41,3 +41,16 @@ func TestReadProxmoxNodesDoesNotExposeRemoteCredentials(t *testing.T) {
 		t.Fatal("remote error was not sanitized")
 	}
 }
+
+func TestAVMMayNotHaveMoreCoresThanItsProxmoxServer(t *testing.T) {
+	nodes := []nodeResource{{Node: "pve", Status: "online", MaxCPU: 16}, {Node: "pve-2", Status: "online"}}
+	if issue := coresIssue(nodes, "pve", 16); issue != "" {
+		t.Fatalf("all the cores of the server: %s", issue)
+	}
+	if issue := coresIssue(nodes, "pve", 24); issue != "Proxmox server pve has 16 CPU cores; the VM asks for 24." {
+		t.Fatalf("more cores than the server: %q", issue)
+	}
+	if issue := coresIssue(nodes, "pve-2", 64); issue != "" {
+		t.Fatalf("a server that does not report its cores: %s", issue)
+	}
+}

@@ -51,6 +51,13 @@ export function AssistantSettings({session, connections, templates, users}: {ses
       setState({configured: false, status: 'disconnected', enabled: false}); setExisting(false)
     })
   }
+  // A retry removes what the failed setup left and sets the server up again with the same
+  // settings; the page then follows it like a new setup.
+  const retryServer = (id: string) => run(async () => {
+    await request(`/infrastructure-services/${encodeURIComponent(id)}/retry`, {method: 'POST', body: '{}'}, session.csrfToken)
+    setState(await request<AssistantState>(settingsPath))
+    notifications?.notify('The AI server is being set up again.', 'success')
+  })
   const deleteServer = async (id: string) => {
     if (!await confirmAction('KubePhos deletes the AI server machine, its model and its keys. Angelo stops answering.', {title: 'Delete AI server', label: 'Delete'})) return
     void run(async () => {
@@ -77,7 +84,7 @@ export function AssistantSettings({session, connections, templates, users}: {ses
     </div>
     <ErrorFeedback message={error} />
 
-    {state.server && <ServerCard server={state.server} model={state.model} enabled={state.enabled} busy={busy} onEnable={enabled => void enable(enabled)} onDelete={() => void deleteServer(state.server!.id)} />}
+    {state.server && <ServerCard server={state.server} model={state.model} enabled={state.enabled} busy={busy} onEnable={enabled => void enable(enabled)} onRetry={() => void retryServer(state.server!.id)} onDelete={() => void deleteServer(state.server!.id)} />}
 
     {state.configured && !state.server && <>
       <ServiceForm state={state} csrfToken={session.csrfToken} onError={setError} onSaved={value => {setState(value); notifications?.notify('Angelo is connected to the model server.', 'success')}} />

@@ -49,18 +49,18 @@ type Dashboard struct {
 // clusterCatalog lists every component in installation order. Adding a component
 // means adding it here and adding its installer in plugins/managed-platform/runtime.
 var clusterCatalog = []ClusterComponent{
-	{ID: Prometheus, Title: "Prometheus", Description: "Metrics collection and storage for experiments.", Core: true, Dashboards: []Dashboard{{Name: "Grafana", Port: 32000}, {Name: "Prometheus", Port: 32090}}},
+	{ID: Prometheus, Title: "Prometheus", Description: "Metrics collection and storage for experiments.", Core: true, Dashboards: []Dashboard{{Name: "Grafana", Port: GrafanaPort}, {Name: "Prometheus", Port: PrometheusPort}}},
 	{ID: MonAgent, Title: "Monitoring agent", Description: "Node and workload monitoring agent.", Core: true},
 	{ID: Mentat, Title: "Mentat", Description: "Managed measurement support service.", Core: true},
-	{ID: ClusterLens, Title: "Cluster Lens", Description: "Inter-node latency and bandwidth measurements.", Core: true, Dashboards: []Dashboard{{Name: "Cluster Lens", Port: 32088}}},
+	{ID: ClusterLens, Title: "Cluster Lens", Description: "Inter-node latency and bandwidth measurements.", Core: true, Dashboards: []Dashboard{{Name: "Cluster Lens", Port: ClusterLensPort}}},
 	{ID: IstioSidecar, Title: "Istio (sidecar)", Description: "Istio control plane for sidecar-injected experiments.", UnsupportedNetworking: []string{"cilium"}, Registries: []string{"registry.istio.io"}},
 	{ID: IstioAmbient, Title: "Istio (ambient)", Description: "Istio ambient mode with ztunnel and waypoints.", UnsupportedNetworking: []string{"cilium"}, Registries: []string{"registry.istio.io"}},
-	{ID: Kiali, Title: "Kiali", Description: "Service mesh console.", RequiresAny: []string{IstioSidecar, IstioAmbient}, UnsupportedNetworking: []string{"cilium"}, Dashboards: []Dashboard{{Name: "Kiali", Port: 30001, Path: "/kiali"}}},
-	{ID: ChaosMesh, Title: "Chaos Mesh", Description: "Network fault injection between zones.", Dashboards: []Dashboard{{Name: "Chaos dashboard", Port: 32300}}},
+	{ID: Kiali, Title: "Kiali", Description: "Service mesh console.", RequiresAny: []string{IstioSidecar, IstioAmbient}, UnsupportedNetworking: []string{"cilium"}, Dashboards: []Dashboard{{Name: "Kiali", Port: KialiPort, Path: "/kiali"}}},
+	{ID: ChaosMesh, Title: "Chaos Mesh", Description: "Network fault injection between zones.", Dashboards: []Dashboard{{Name: "Chaos dashboard", Port: ChaosDashboardPort}}},
 	{ID: CPAOperator, Title: "Custom Pod Autoscaler operator", Description: "Runtime for custom autoscaling strategies."},
-	{ID: Logs, Title: "Logs (Loki and Alloy)", Description: "Log collection and runtime pipeline logs.", Dashboards: []Dashboard{{Name: "Loki API", Port: 32099}}},
-	{ID: Jaeger, Title: "Jaeger", Description: "Distributed tracing.", Dashboards: []Dashboard{{Name: "Jaeger", Port: 30002}}},
-	{ID: Headlamp, Title: "Headlamp", Description: "Kubernetes web console.", Dashboards: []Dashboard{{Name: "Headlamp", Port: 30003}}},
+	{ID: Logs, Title: "Logs (Loki and Alloy)", Description: "Log collection and runtime pipeline logs.", Dashboards: []Dashboard{{Name: "Loki API", Port: LokiPort}}},
+	{ID: Jaeger, Title: "Jaeger", Description: "Distributed tracing.", Dashboards: []Dashboard{{Name: "Jaeger", Port: JaegerPort}}},
+	{ID: Headlamp, Title: "Headlamp", Description: "Kubernetes web console.", Dashboards: []Dashboard{{Name: "Headlamp", Port: HeadlampPort}}},
 }
 
 // ClusterCatalog returns every selectable cluster component in installation order.
