@@ -14,7 +14,8 @@ import type {Connection, ManagedResource, Pipeline, PipelineRun, Session, Worksp
 import {DetailBreadcrumb} from './DetailBreadcrumb'
 import {InputData, hasInputData} from './InputData'
 import {ResourceActivity} from './ResourceActivity'
-import {KubernetesLogo} from './KubernetesLogo'
+import {ClusterMark} from './ClusterMark'
+import {ClusterSummary, ClusterTopology} from './ClusterSummary'
 import {ClusterDashboards} from './ClusterDashboards'
 import {ClusterSSHAccess} from './ClusterSSHAccess'
 
@@ -45,16 +46,11 @@ export function ResourceDetailsPage({resource, close, connections, workspaces, r
   const busyResource = action ? {...resource, status: action} : resource
   const validatingRecreation = Boolean(action && action !== 'validating-deletion')
   const retry = ['failed', 'recreation-failed', 'maintenance-failed'].includes(resource.status)
-  return <div className="detail-page"><header className="page-header"><DetailBreadcrumb parent={cluster ? 'Kubernetes' : 'Infrastructure'} current={resource.name} back={close} /><div className="detail-page-heading"><div className={cluster ? 'cluster-detail-title' : undefined}>{cluster && <KubernetesLogo />}<div><h2>{resource.name}</h2>{!cluster && <p>{resourceLabel(resource.kind)}</p>}</div></div><div className="detail-page-actions">{cluster && <ClusterMaintenance key={resource.id} resource={busyResource} runs={runs} session={session} references={references} />}{recreate && session.user?.role === 'admin' && <button className="button secondary" disabled={Boolean(action) || resource.status !== 'ready' && !retry} onClick={() => void recreate()}>{validatingRecreation ? 'Validating…' : retry ? 'Retry' : 'Recreate cluster'}</button>}<ResourceStatus resource={resource} override={action} /></div></div></header><ResourceAttribution resource={resource} editable={cluster} />{dependencies.length > 0 && <div className="cluster-resource-summary"><ReadoutTable label="Cluster resources" data={{headers: dependencies.map(item => item.relation), rows: [dependencies.map(item => item.name)]}} /></div>}<nav className="detail-tabs" aria-label="Resource details"><button className={tab === 'overview' ? 'active' : ''} aria-current={tab === 'overview' ? 'page' : undefined} onClick={() => setTab('overview')}>Overview</button><button className={tab === 'access' ? 'active' : ''} aria-current={tab === 'access' ? 'page' : undefined} onClick={() => setTab('access')}>Access</button><button className={tab === 'activity' ? 'active' : ''} aria-current={tab === 'activity' ? 'page' : undefined} onClick={() => setTab('activity')}>Activity</button><button className={tab === 'configuration' ? 'active' : ''} aria-current={tab === 'configuration' ? 'page' : undefined} onClick={() => setTab('configuration')}>Configuration</button></nav><article className={`detail-page-card ${cluster ? 'cluster-detail-card' : ''}`}>
-    {tab === 'overview' && <><div className={`details-summary${cluster ? ' cluster-summary' : ''}`}>
-      {!cluster && <div><span>Type</span><strong>{resourceLabel(resource.kind)}</strong></div>}
-      {cluster && <><div><span>Prometheus scraping period</span><strong>{String(resource.spec.scrapeInterval ?? '—')}</strong></div><div><span>Metrics retention</span><strong>{String(resource.spec.retention ?? '—')}</strong></div></>}
+  return <div className="detail-page"><header className="page-header"><DetailBreadcrumb parent={cluster ? 'Kubernetes' : 'Infrastructure'} current={resource.name} back={close} /><div className="detail-page-heading"><div className={cluster ? 'cluster-detail-title' : undefined}>{cluster && <ClusterMark />}<div><h2>{resource.name}</h2>{!cluster && <p>{resourceLabel(resource.kind)}</p>}</div></div><div className="detail-page-actions">{cluster && <ClusterMaintenance key={resource.id} resource={busyResource} runs={runs} session={session} references={references} />}{recreate && session.user?.role === 'admin' && <button className="button secondary" disabled={Boolean(action) || resource.status !== 'ready' && !retry} onClick={() => void recreate()}>{validatingRecreation ? 'Validating…' : retry ? 'Retry' : 'Recreate cluster'}</button>}<ResourceStatus resource={resource} override={action} /></div></div></header><ResourceAttribution resource={resource} editable={cluster} />{dependencies.length > 0 && <div className="cluster-resource-summary"><ReadoutTable label="Cluster resources" data={{headers: dependencies.map(item => item.relation), rows: [dependencies.map(item => item.name)]}} /></div>}<nav className="detail-tabs" aria-label="Resource details"><button className={tab === 'overview' ? 'active' : ''} aria-current={tab === 'overview' ? 'page' : undefined} onClick={() => setTab('overview')}>Overview</button><button className={tab === 'access' ? 'active' : ''} aria-current={tab === 'access' ? 'page' : undefined} onClick={() => setTab('access')}>Access</button><button className={tab === 'activity' ? 'active' : ''} aria-current={tab === 'activity' ? 'page' : undefined} onClick={() => setTab('activity')}>Activity</button><button className={tab === 'configuration' ? 'active' : ''} aria-current={tab === 'configuration' ? 'page' : undefined} onClick={() => setTab('configuration')}>Configuration</button></nav><article className={`detail-page-card ${cluster ? 'cluster-detail-card' : ''}`}>
+    {tab === 'overview' && <>{cluster ? <><ClusterSummary resource={resource} connection={connection} /><ClusterTopology resource={resource} /></> : <div className="details-summary">
+      <div><span>Type</span><strong>{resourceLabel(resource.kind)}</strong></div>
       <div><span>Proxmox connection</span><strong>{connection}</strong></div>
-
-
-    </div>
-
-    {cluster && <section className="details-section"><div className="details-heading"><strong>Topology</strong></div><Topology resource={resource} /></section>}
+    </div>}
     <ClusterDashboards key={resource.id} resource={resource} session={session} /></>}
     {tab === 'access' && <>{resource.kind === 'kubernetes-cluster' && resource.status === 'ready' && session.user?.role === 'admin' && <section className="details-section"><div className="details-heading"><strong>Kubernetes access</strong></div><a className="button secondary compact" href={`/api/v1/kubernetes-clusters/${resource.id}/kubeconfig`}>Download kubeconfig</a></section>}{session.user?.role === 'admin' && <ClusterSSHAccess resource={resource} resources={resources} />}<AccessPanel key={resource.id} resource={resource} session={session} /></>}
     {tab === 'activity' && <ResourceActivity key={resource.deletionPipelineRunId ?? resource.recreationPipelineRunId ?? resource.pipelineRunId ?? resource.id} resource={resource} initialRun={run} openOperation={openOperation} openPipelineRun={openPipelineRun} />}
@@ -139,20 +135,6 @@ function AccessPanel({resource, session}: {resource: ManagedResource; session: S
 function dependencyEntries(resource: ManagedResource): Array<{relation: string; id: string}> {
   const fields: Array<[string, string]> = [['templateId', 'VM template'], ['harborId', 'Harbor'], ['nfsId', 'NFS']]
   return fields.flatMap(([field, relation]) => typeof resource.spec?.[field] === 'string' ? [{relation, id: resource.spec[field] as string}] : [])
-}
-
-function Topology({resource}: {resource: ManagedResource}) {
- if (resource.spec.mode === 'multi' && Array.isArray(resource.spec.members)) return <>{resource.spec.members.map((member,index) => member && typeof member === 'object' && <section className="details-section" key={index}><div className="details-heading"><strong>{String(member.name)}</strong></div><Topology resource={{...resource,spec:member}} /></section>)}</>
-  const controlPlane: Record<string, unknown> = {name: 'control-plane', role: 'Control plane', count: Number(resource.spec.controlPlanes ?? 0), zones: resource.spec.controlPlaneZones, capacity: resource.spec.controlPlaneCapacity}
-  const management: Record<string, unknown> | null = resource.spec.managementPool && typeof resource.spec.managementPool === 'object' ? {...resource.spec.managementPool as Record<string, unknown>, role: 'Management'} : null
-  const applications: Array<Record<string, unknown>> = Array.isArray(resource.spec.applicationPools) ? resource.spec.applicationPools.map(pool => ({...(pool as Record<string, unknown>), role: 'Application'})) : []
-  const pools: Array<Record<string, unknown>> = [controlPlane, ...(management ? [management] : []), ...applications]
-  const showZones = resource.spec.networking !== 'cilium'
-  return <ReadoutTable label="Cluster topology" data={{headers: ['Pool', 'Role', 'Nodes', ...(showZones ? ['Zones'] : []), 'CPU (cores)', 'Memory (MiB)', 'Disk (GiB)'], rows: pools.map(pool => {
-    const capacity = pool.capacity && typeof pool.capacity === 'object' ? pool.capacity as Record<string, unknown> : {}
-    const zones = Array.isArray(pool.zones) && pool.zones.length ? pool.zones.join(', ') : '—'
-    return [String(pool.name), String(pool.role), String(pool.count), ...(showZones ? [zones] : []), ...['cores', 'memoryMiB', 'diskGiB'].map(key => String(capacity[key] ?? '—'))]
-  })}} />
 }
 
 function ClusterConfiguration({spec,references}:{spec:Record<string,unknown>;references:Record<string,string>}) {
