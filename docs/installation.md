@@ -72,6 +72,14 @@ network checks use reachable guests and the reservations already saved in KubePh
 The selected destination node must still be online. Authentication, permission
 and malformed-response errors remain explicit.
 
+A Harbor registry or NFS server can later move to another Proxmox server: open it
+under **Infrastructure**, choose **Move** and select the server. Its VM migrates
+live, so the service keeps running and keeps its address, credentials and the
+clusters that use it. The status shows **Maintaining** until the move finishes,
+and **Activity** shows its progress. The destination must be online and have at
+least as many CPU cores as the VM, and the Proxmox token needs the `VM.Migrate`
+privilege. A failed move leaves the VM where it was and can be tried again.
+
 ## Resource connectivity
 
 KubePhos checks Proxmox, Kubernetes APIs, NFSv4, Harbor and standalone VM SSH

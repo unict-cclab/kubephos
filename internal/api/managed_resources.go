@@ -314,7 +314,7 @@ func (s *Server) provisionInfrastructureService(response http.ResponseWriter, re
 	if input.DiskGiB == 0 {
 		input.DiskGiB = map[string]int{"harbor": 100, "nfs": 200, "vm": max(32, templateSpec.DiskGiB), "ai-server": max(48, templateSpec.DiskGiB)}[input.Kind]
 	}
-	if input.Cores < 1 || input.Cores > 32 || input.MemoryMiB < 512 || input.MemoryMiB > 131072 || input.DiskGiB < templateSpec.DiskGiB || input.DiskGiB > 2048 {
+	if input.Cores < 1 || input.Cores > 64 || input.MemoryMiB < 512 || input.MemoryMiB > 131072 || input.DiskGiB < templateSpec.DiskGiB || input.DiskGiB > 2048 {
 		writeError(response, http.StatusUnprocessableEntity, "invalid_capacity", "Capacity is outside the supported range or smaller than the template disk.")
 		return domain.ManagedResource{}, false
 	}

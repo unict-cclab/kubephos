@@ -352,7 +352,7 @@ func managedCapacityDefaults(capacity, defaults managedMachineCapacity) managedM
 }
 
 func validManagedCapacity(capacity managedMachineCapacity, templateDiskGiB int) bool {
-	return capacity.Cores >= 1 && capacity.Cores <= 32 && capacity.MemoryMiB >= 1024 && capacity.MemoryMiB <= 131072 && capacity.DiskGiB >= templateDiskGiB && capacity.DiskGiB <= 2048
+	return capacity.Cores >= 1 && capacity.Cores <= 64 && capacity.MemoryMiB >= 1024 && capacity.MemoryMiB <= 131072 && capacity.DiskGiB >= templateDiskGiB && capacity.DiskGiB <= 2048
 }
 
 // Keep VM names in the same order and format as the k3s node names.
@@ -506,32 +506,6 @@ func (s *Server) recreateKubernetesCluster(response http.ResponseWriter, request
 		s.retryClusterMesh(response, request, resource, sourceRun, sourcePipeline)
 		return
 	}
-	definition := domain.PipelineDefinition{}
-	resolution := domain.PipelineResolution{}
-	validation := domain.ValidationReport{Valid: true, CheckedAt: time.Now().UTC()}
-	targets, err := clusterRecreationCleanupTargets(sourceRun, sourcePipeline.Definition)
-	if err != nil {
-		writeError(response, http.StatusConflict, "recreation_unavailable", err.Error())
-		return
-	}
-	for _, target := range targets {
-		source, err := s.store.GetOperation(request.Context(), target.OperationID)
-		if err != nil {
-			writeError(response, http.StatusConflict, "recreation_unavailable", "A cluster lifecycle stage is unavailable.")
-			return
-		}
-		if _, err := cleanupPlan(source); errors.Is(err, workflows.ErrNoCleanupSteps) {
-			continue
-		}
-		cleanup, failure := s.validatedManagedCleanup(request.Context(), source)
-		if failure != nil {
-			failure.write(response)
-			return
-		}
-		definition.Stages = append(definition.Stages, domain.PipelineStage{ID: target.StageID, PluginID: cleanup.PluginID, Title: target.Title, Spec: cleanup.Spec})
-		resolution.Stages = append(resolution.Stages, domain.ResolvedPipelineStage{ID: target.StageID, PluginID: cleanup.PluginID, PluginVersion: cleanup.PluginVersion, PluginDigest: cleanup.PluginDigest, Spec: cleanup.Spec, Plan: cleanup.Plan})
-		validation.Issues = append(validation.Issues, cleanup.Validation.Issues...)
-	}
 	provisionDefinition := clusterProvisioningStages(sourcePipeline.Definition)
 	if input.Mode == "multi" {
 		provisionDefinition = withSharedMultiClusterSSHKey(provisionDefinition, len(input.Members))
@@ -617,36 +591,11 @@ func (s *Server) recreateKubernetesCluster(response http.ResponseWriter, request
 		}
 		provisionDefinition = withManagedPlatformStage(provisionDefinition, platformPlugin.Manifest().ID)
 	}
-	provision, err := workflows.ValidateDeferred(request.Context(), s.registry, provisionDefinition)
-	if err != nil || !provision.Validation.Valid {
-		message := "The saved cluster configuration is no longer valid."
-		if err != nil {
-			message = err.Error()
-		}
-		writeError(response, http.StatusUnprocessableEntity, "recreation_invalid", message)
+	definition, resolution, validation, failure := s.recreationWorkflow(request.Context(), resource.WorkspaceID, sourceRun, sourcePipeline.Definition, provisionDefinition, "cluster")
+	if failure != nil {
+		failure.write(response)
 		return
 	}
-	for _, stage := range provision.Resolution.Stages {
-		plugin, err := s.registry.Get(stage.PluginID)
-		if err != nil || validatePlanEffects(plugin.Manifest(), stage.Plan) != nil {
-			writeError(response, http.StatusUnprocessableEntity, "recreation_invalid", "A provisioning plugin no longer satisfies its saved contract.")
-			return
-		}
-		if err := s.validateExternalArtifactInputs(request.Context(), resource.WorkspaceID, withoutPipelineBindings(stage.Plan)); err != nil {
-			writeError(response, http.StatusUnprocessableEntity, "recreation_invalid", err.Error())
-			return
-		}
-	}
-	offset := len(definition.Stages)
-	for index := range provision.Resolution.Stages {
-		shiftPipelineTokens(&provision.Resolution.Stages[index], index+1, offset+index+1)
-	}
-	definition.Stages = append(definition.Stages, provision.Definition.Stages...)
-	definition.Result = provision.Definition.Result
-	resolution.Stages = append(resolution.Stages, provision.Resolution.Stages...)
-	resolution.Result = provision.Resolution.Result
-	validation.Issues = append(validation.Issues, provision.Validation.Issues...)
-	validation.Issues = append(validation.Issues, domain.ValidationIssue{Level: "info", Message: "Provisioning health checks will run after the current cluster has been removed."})
 	if input.Mode == "multi" {
 		definition = withParallelClusterProvisioning(definition, len(input.Members))
 	}
