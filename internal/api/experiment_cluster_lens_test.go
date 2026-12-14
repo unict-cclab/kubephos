@@ -8,8 +8,8 @@ import (
 
 func TestClusterLensNamespaceLinks(t *testing.T) {
 	for _, tc := range []struct{ name, spec, want string }{
-		{"single", `{"addressStart":"192.0.2.10","components":["cluster-lens"]}`, "http://192.0.2.10:32088?namespace=shop"},
-		{"mesh", `{"mode":"multi","members":[{"addressStart":"192.0.2.10","components":["prometheus"]},{"addressStart":"192.0.2.20","components":["cluster-lens"]}]}`, "http://192.0.2.20:32088?namespace=shop"},
+		{"single", `{"addressStart":"192.0.2.10","components":["cluster-lens"]}`, "http://192.0.2.10:30006?namespace=shop"},
+		{"mesh", `{"mode":"multi","members":[{"addressStart":"192.0.2.10","components":["prometheus"]},{"addressStart":"192.0.2.20","components":["cluster-lens"]}]}`, "http://192.0.2.20:30006?namespace=shop"},
 		{"not installed", `{"addressStart":"192.0.2.10","components":["prometheus"]}`, ""},
 		{"no address", `{"components":["cluster-lens"]}`, ""},
 	} {

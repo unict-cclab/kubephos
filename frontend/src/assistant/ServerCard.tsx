@@ -6,7 +6,7 @@ const stepLabel: Record<string, string> = {succeeded: 'Done', running: 'In progr
 
 // The AI server KubePhos created for Angelo: what it runs on, how its setup is going,
 // and what protects it.
-export function ServerCard({server, model, enabled, busy, onEnable, onDelete}: {server: AIServer; model?: string; enabled: boolean; busy: boolean; onEnable: (enabled: boolean) => void; onDelete: () => void}) {
+export function ServerCard({server, model, enabled, busy, onEnable, onRetry, onDelete}: {server: AIServer; model?: string; enabled: boolean; busy: boolean; onEnable: (enabled: boolean) => void; onRetry: () => void; onDelete: () => void}) {
   const ready = server.status === 'connected'
   return <section className="assistant-server" aria-label={`AI server ${server.name}`} data-status={server.status}>
     <header>
@@ -20,7 +20,7 @@ export function ServerCard({server, model, enabled, busy, onEnable, onDelete}: {
       <div><dt>Model</dt><dd>{model}</dd></div>
     </dl>
     {server.status === 'preparing' && <ol className="assistant-steps" aria-label="Setup progress">{server.steps.map(step => <SetupStep key={step.title} step={step} />)}</ol>}
-    {server.status === 'failed' && <p className="assistant-server-error" role="alert"><strong>The setup did not complete.</strong> {server.error || 'Open the infrastructure operations for details.'} Delete the server and create it again, or choose another size.</p>}
+    {server.status === 'failed' && <p className="assistant-server-error" role="alert"><strong>The setup did not complete.</strong> {server.error || 'Open the infrastructure operations for details.'} Retry to set it up again with the same settings, or delete it and create it with another size.</p>}
     <ul className="assistant-protections" aria-label="Protections">
       <li>Reachable only from KubePhos</li>
       <li>TLS with a pinned certificate</li>
@@ -29,6 +29,7 @@ export function ServerCard({server, model, enabled, busy, onEnable, onDelete}: {
     </ul>
     <div className="dialog-actions">
       {ready && <label className="checkbox-field"><input type="checkbox" checked={enabled} disabled={busy} onChange={event => onEnable(event.target.checked)} />Let users chat with Angelo</label>}
+      {server.status === 'failed' && <button type="button" className="button primary" disabled={busy} onClick={onRetry}>Retry</button>}
       <button type="button" className="button danger" disabled={busy} onClick={onDelete}>Delete AI server</button>
     </div>
   </section>

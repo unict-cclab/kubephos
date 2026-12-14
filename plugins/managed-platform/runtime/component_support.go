@@ -17,7 +17,7 @@ import (
 const (
 	mentatVersion      = managedcomponents.MentatVersion
 	clusterLensVersion = managedcomponents.ClusterLensVersion
-	clusterLensPort    = 32088
+	clusterLensPort    = managedcomponents.ClusterLensPort
 )
 
 var supportComponent = platformComponent{

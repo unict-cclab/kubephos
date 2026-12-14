@@ -1,15 +1,15 @@
 package autoscalerbuild
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
+	"strings"
+	"time"
 
 	"kubephos.dev/kubephos/internal/domain"
 	ocibuild "kubephos.dev/kubephos/plugins/oci-build/runtime"
@@ -18,7 +18,8 @@ import (
 // The managed registry keeps the latest images of each autoscaler repository: a retention
 // rule of the registry project deletes the older ones every week, and the garbage
 // collection that follows frees their space. Every build sets both up through the Harbor
-// API, so registries installed before get them too.
+// API, so registries installed before get them too, and removes the staging projects
+// that builds interrupted by a restart of KubePhos left behind.
 const (
 	// keptImages is how many of the latest pushed images each repository keeps.
 	keptImages = 3
@@ -28,19 +29,6 @@ const (
 	retentionCron  = "0 0 2 * * 0"
 	collectionCron = "0 0 3 * * 0"
 )
-
-type managementCredential struct {
-	APIVersion string `json:"apiVersion"`
-	Kind       string `json:"kind"`
-	Metadata   struct {
-		Role string `json:"role"`
-	} `json:"metadata"`
-	Spec struct {
-		Server   string `json:"server"`
-		Username string `json:"username"`
-		Password string `json:"password"`
-	} `json:"spec"`
-}
 
 type retentionPolicy struct {
 	ID        int64            `json:"id,omitempty"`
@@ -85,14 +73,6 @@ type collectionSchedule struct {
 	} `json:"schedule"`
 }
 
-// harborAPI calls the Harbor API with the management identity of the registry.
-type harborAPI struct {
-	base     string
-	client   *http.Client
-	username string
-	password string
-}
-
 func (clusterBuilder) Retain(ctx context.Context, step domain.PlanStep) error {
 	target, err := ocibuild.ResolveTarget(step)
 	if err != nil {
@@ -105,23 +85,64 @@ func (clusterBuilder) Retain(ctx context.Context, step domain.PlanStep) error {
 	if err := api.keepLatestImages(ctx, target.Access().Project); err != nil {
 		return err
 	}
+	if err := api.removeLeftoverBuilds(ctx, time.Now()); err != nil {
+		return err
+	}
 	return api.scheduleCollection(ctx)
 }
 
-func newHarborAPI(step domain.PlanStep, target ocibuild.Target) (harborAPI, error) {
-	var credential managementCredential
-	input, ok := step.ResolvedInputs["registry-management-credential"]
-	if !ok || json.Unmarshal(input.Value, &credential) != nil {
-		return harborAPI{}, errors.New("the management credential of the registry is unavailable")
+// legacyBuildProject is the staging project all builds shared before each had its own.
+const legacyBuildProject = "kubephos-builds"
+
+var buildProjectName = regexp.MustCompile(`^kubephos-build-[0-9a-f]{10}$`)
+
+// removeLeftoverBuilds deletes, with their images, the staging projects of builds that
+// ended long ago, and the project builds shared before. A build removes its own project
+// when it ends; one is left only when KubePhos stopped during the build, whose pod has
+// stopped by then.
+func (api harborAPI) removeLeftoverBuilds(ctx context.Context, now time.Time) error {
+	const pageSize = 100
+	for page := 1; ; page++ {
+		var projects []struct {
+			Name         string    `json:"name"`
+			CreationTime time.Time `json:"creation_time"`
+		}
+		if err := api.call(ctx, http.MethodGet, fmt.Sprintf("/projects?name=kubephos-build&page=%d&page_size=%d", page, pageSize), nil, &projects, http.StatusOK); err != nil {
+			return err
+		}
+		for _, project := range projects {
+			leftover := project.Name == legacyBuildProject || buildProjectName.MatchString(project.Name) && now.Sub(project.CreationTime) > 2*buildTimeout
+			if !leftover {
+				continue
+			}
+			if err := api.deleteProjectWithImages(ctx, project.Name); err != nil {
+				return err
+			}
+		}
+		if len(projects) < pageSize {
+			return nil
+		}
 	}
-	if credential.Kind != "RegistryCredential" || credential.Metadata.Role != "management" || credential.Spec.Server != target.Access().Host || credential.Spec.Username == "" || credential.Spec.Password == "" {
-		return harborAPI{}, errors.New("the management credential does not belong to the registry")
+}
+
+// deleteProjectWithImages deletes the repositories of a project, then the project.
+func (api harborAPI) deleteProjectWithImages(ctx context.Context, project string) error {
+	for {
+		var repositories []struct {
+			Name string `json:"name"`
+		}
+		if err := api.call(ctx, http.MethodGet, "/projects/"+url.PathEscape(project)+"/repositories?page_size=100", nil, &repositories, http.StatusOK, http.StatusNotFound); err != nil {
+			return err
+		}
+		if len(repositories) == 0 {
+			return api.deleteProject(ctx, project)
+		}
+		for _, repository := range repositories {
+			if err := api.deleteRepository(ctx, project, strings.TrimPrefix(repository.Name, project+"/")); err != nil {
+				return err
+			}
+		}
 	}
-	client, err := target.Client()
-	if err != nil {
-		return harborAPI{}, err
-	}
-	return harborAPI{base: target.URL() + "/api/v2.0", client: client, username: credential.Spec.Username, password: credential.Spec.Password}, nil
 }
 
 // keepLatestImages adds the autoscaler rule to the retention policy of the project, or
@@ -220,44 +241,4 @@ func (api harborAPI) scheduleCollection(ctx context.Context) error {
 		return api.call(ctx, http.MethodPost, "/system/gc/schedule", schedule, nil, http.StatusCreated, http.StatusOK)
 	}
 	return api.call(ctx, http.MethodPut, "/system/gc/schedule", schedule, nil, http.StatusOK)
-}
-
-// call sends one request and decodes a successful JSON answer into out.
-func (api harborAPI) call(ctx context.Context, method, path string, body, out any, accepted ...int) error {
-	var payload io.Reader
-	if body != nil {
-		encoded, err := json.Marshal(body)
-		if err != nil {
-			return err
-		}
-		payload = bytes.NewReader(encoded)
-	}
-	request, err := http.NewRequestWithContext(ctx, method, api.base+path, payload)
-	if err != nil {
-		return err
-	}
-	request.SetBasicAuth(api.username, api.password)
-	request.Header.Set("Accept", "application/json")
-	request.Header.Set("X-Is-Resource-Name", "true")
-	if body != nil {
-		request.Header.Set("Content-Type", "application/json")
-	}
-	response, err := api.client.Do(request)
-	if err != nil {
-		return err
-	}
-	defer response.Body.Close()
-	answer, _ := io.ReadAll(io.LimitReader(response.Body, 1<<20))
-	for _, status := range accepted {
-		if response.StatusCode != status {
-			continue
-		}
-		if out != nil && status == http.StatusOK && len(bytes.TrimSpace(answer)) > 0 {
-			if err := json.Unmarshal(answer, out); err != nil {
-				return fmt.Errorf("Harbor %s %s returned invalid JSON", method, path)
-			}
-		}
-		return nil
-	}
-	return fmt.Errorf("Harbor %s %s returned %s", method, path, response.Status)
 }

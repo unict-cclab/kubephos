@@ -15,7 +15,7 @@ import (
 const (
 	kialiVersion = "2.8.0"
 	kialiRelease = "kubephos-kiali"
-	kialiPort    = 30001
+	kialiPort    = managedcomponents.KialiPort
 )
 
 var kialiComponent = platformComponent{

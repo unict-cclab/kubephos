@@ -45,10 +45,11 @@ spec:
           - qwen3-8b
           - qwen3-14b
           - qwen3-30b-a3b
+          - qwen4-35b-a3b
   runtime:
     executable: ai-server-plugin
-    # The largest model is 18.6 GB: downloading and loading it takes time.
-    timeout: 120m
+    # The largest model is 36.1 GB: downloading and loading it takes time.
+    timeout: 240m
   artifacts:
     inputs:
       - type: MachineSet

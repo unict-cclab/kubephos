@@ -14,7 +14,7 @@ const (
 	alloyVersion = "1.4.0"
 	lokiRelease  = "kubephos-loki"
 	alloyRelease = "kubephos-alloy"
-	lokiPort     = 32099
+	lokiPort     = managedcomponents.LokiPort
 )
 
 var logsComponent = platformComponent{

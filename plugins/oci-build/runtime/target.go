@@ -219,6 +219,62 @@ func (t Target) Publish(ctx context.Context, root string, source Source, imageNa
 	return image, nil
 }
 
+// StagedImage is an image pushed to another project of the registry by a build that may
+// not write to the target project, with a credential that can read it.
+type StagedImage struct {
+	Repository string // host/project/name
+	Tag        string
+	Username   string
+	Password   string
+}
+
+// Promote copies a staged image into the target project, under the name and tag, by its
+// digest and without changing it: the target project receives exactly what was built.
+func (t Target) Promote(ctx context.Context, staged StagedImage, imageName, imageTag string, log plugins.Logger) (Image, error) {
+	if !imageNameExpression.MatchString(imageName) || !imageTagExpression.MatchString(imageTag) || !imageTagExpression.MatchString(staged.Tag) {
+		return Image{}, errors.New("image name or tag is invalid")
+	}
+	if !strings.HasPrefix(staged.Repository, t.endpoint.Spec.Host+"/") || strings.HasPrefix(staged.Repository, t.endpoint.Spec.Host+"/"+t.credential.Spec.Project+"/") {
+		return Image{}, errors.New("the staged image is not in another project of the registry")
+	}
+	source, err := prepareRegistryClient(t.endpoint)
+	if err != nil {
+		return Image{}, err
+	}
+	defer os.RemoveAll(source.root)
+	var reader registryCredential
+	reader.Spec.Username, reader.Spec.Password = staged.Username, staged.Password
+	if err := registryLogin(ctx, source, t.endpoint, reader); err != nil {
+		return Image{}, err
+	}
+	digest, err := repositoryDigest(ctx, source, staged.Repository+":"+staged.Tag)
+	if err != nil {
+		return Image{}, err
+	}
+	destination, err := t.signIn(ctx)
+	if err != nil {
+		return Image{}, err
+	}
+	defer os.RemoveAll(destination.root)
+	repository := t.repository(imageName)
+	reference := t.endpoint.Spec.Host + "/" + repository + ":" + imageTag
+	arguments := []string{"copy", "--retry-times", "3", "--preserve-digests",
+		"--src-authfile", source.authFile, "--src-cert-dir", source.certDir,
+		"--dest-authfile", destination.authFile, "--dest-cert-dir", destination.certDir,
+		"docker://" + staged.Repository + "@" + digest, "docker://" + reference}
+	if err := runLoggedProgram(ctx, "skopeo", arguments, nil, log); err != nil {
+		return Image{}, err
+	}
+	published, err := repositoryDigest(ctx, destination, reference)
+	if err != nil {
+		return Image{}, err
+	}
+	if published != digest {
+		return Image{}, errors.New("the published image does not match the built one")
+	}
+	return t.image(repository, imageTag, digest), nil
+}
+
 // Verify checks that the registry serves the image at its digest.
 func (t Target) Verify(ctx context.Context, image Image) error {
 	if !digestExpression.MatchString(image.Digest) || !strings.HasPrefix(image.Reference, t.endpoint.Spec.Host+"/"+t.credential.Spec.Project+"/") || !strings.HasSuffix(image.Reference, "@"+image.Digest) {

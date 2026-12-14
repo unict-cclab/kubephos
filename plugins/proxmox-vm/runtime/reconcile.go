@@ -194,6 +194,9 @@ func checkReconcile(ctx context.Context, connection *client, input topologyStepI
 		if !nodeIsOnline(nodes, m.Node) {
 			return fmt.Errorf("destination Proxmox server %s is offline", m.Node)
 		}
+		if issue := coresIssue(nodes, m.Node, m.Cores); issue != "" {
+			return errors.New(issue)
+		}
 		current, exists := findVM(resources, m.VMID)
 		if !exists {
 			if _, old := previous[m.VMID]; old && input.Action != "prune" {

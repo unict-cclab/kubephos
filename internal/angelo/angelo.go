@@ -100,8 +100,9 @@ func Instructions(person Person) string {
 }
 
 // ReasoningSwitch ends the instructions with the switch that turns a reasoning model's
-// thinking on or off. Qwen 3, the models of the AI server, follows the last /think or
-// /no_think it is given; models that cannot reason ignore it.
+// thinking on or off. Qwen 3 follows the last /think or /no_think it is given; Qwen 4 and
+// models that cannot reason ignore it, and the request switches them through the chat
+// template instead.
 func ReasoningSwitch(on bool) string {
 	if on {
 		return "/think"

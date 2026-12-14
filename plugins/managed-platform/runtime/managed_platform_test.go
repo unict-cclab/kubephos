@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -61,6 +63,33 @@ func TestManagedSupportManifestsAndValuesAreValidYAML(t *testing.T) {
 				t.Fatalf("document %d: %v", index, err)
 			}
 		}
+	}
+}
+
+// Every published endpoint is the port its chart values or manifest ask for: the health
+// gate checks the Service at the published port.
+func TestEachComponentInstallsItsDashboardOnThePortItPublishes(t *testing.T) {
+	prometheus := prometheusService{Name: "observability-prometheus", Namespace: observabilityNamespace, Port: 9090}
+	support, err := supportManifest("marker", "registry.example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	installed := map[string][]byte{
+		"chaos-dashboard": chaosValues, "headlamp": headlampValues("marker"), "jaeger": extendedObservabilityManifest("marker"),
+		"kiali": kialiValues(prometheus), "loki": lokiValues(), "cluster-lens": support,
+	}
+	for _, endpoint := range newSelection(Spec{}, "").capability("https://cluster.example.test").Spec.Endpoints {
+		content, ok := installed[endpoint.Name]
+		if !ok {
+			continue
+		}
+		if !strings.Contains(string(content), "odePort: "+strconv.Itoa(endpoint.NodePort)) && !strings.Contains(string(content), "node_port: "+strconv.Itoa(endpoint.NodePort)) {
+			t.Fatalf("%s publishes NodePort %d but does not install its Service there", endpoint.Name, endpoint.NodePort)
+		}
+		delete(installed, endpoint.Name)
+	}
+	if len(installed) > 0 {
+		t.Fatalf("components without a published endpoint: %v", installed)
 	}
 }
 

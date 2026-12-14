@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -437,24 +438,43 @@ func (s *Store) ResetFailedManagedResourceDeletion(ctx context.Context, resource
 }
 
 func (s *Store) CreateManagedResourceRecreation(ctx context.Context, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun) error {
-	return s.createManagedResourceRecreation(ctx, resourceID, expectedRunID, desiredSpec, pipeline, run, false, nil)
+	return s.createManagedResourceRecreation(ctx, clusterKinds, resourceID, expectedRunID, desiredSpec, pipeline, run, false, nil)
 }
 
 // Preserve infrastructure services and their original ownership during node maintenance.
+var (
+	clusterKinds        = []string{"kubernetes-cluster"}
+	movableServiceKinds = []string{"harbor", "nfs"}
+	serviceKinds        = []string{"vm", "harbor", "nfs", "ai-server"}
+)
+
 func (s *Store) CreateManagedClusterMaintenance(ctx context.Context, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun) error {
-	return s.createManagedResourceRecreation(ctx, resourceID, expectedRunID, desiredSpec, pipeline, run, false, []string{"storage", "observability", "platform"})
+	return s.createManagedResourceRecreation(ctx, clusterKinds, resourceID, expectedRunID, desiredSpec, pipeline, run, false, []string{"storage", "observability", "platform"})
 }
 
 // Reuse the machines, Kubernetes and services of a ready cluster while its platform components change.
 func (s *Store) CreateManagedClusterComponentChange(ctx context.Context, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun, reusedStages []string) error {
-	return s.createManagedResourceRecreation(ctx, resourceID, expectedRunID, desiredSpec, pipeline, run, false, reusedStages)
+	return s.createManagedResourceRecreation(ctx, clusterKinds, resourceID, expectedRunID, desiredSpec, pipeline, run, false, reusedStages)
+}
+
+// CreateManagedServiceRetry creates a failed VM, Harbor, NFS or AI server anew: it removes
+// what the failed attempt created, then provisions the service again with its settings.
+func (s *Store) CreateManagedServiceRetry(ctx context.Context, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun) error {
+	return s.createManagedResourceRecreation(ctx, serviceKinds, resourceID, expectedRunID, desiredSpec, pipeline, run, false, nil)
+}
+
+// CreateManagedServiceMove moves the VM of a ready Harbor or NFS server to another Proxmox
+// server: the machine stage migrates it, and the installed service is reused as it is, so
+// its address, credentials and the clusters that use it stay the same.
+func (s *Store) CreateManagedServiceMove(ctx context.Context, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun) error {
+	return s.createManagedResourceRecreation(ctx, movableServiceKinds, resourceID, expectedRunID, desiredSpec, pipeline, run, false, []string{"service"})
 }
 
 func (s *Store) RetryManagedClusterMesh(ctx context.Context, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun) error {
-	return s.createManagedResourceRecreation(ctx, resourceID, expectedRunID, desiredSpec, pipeline, run, true, nil)
+	return s.createManagedResourceRecreation(ctx, clusterKinds, resourceID, expectedRunID, desiredSpec, pipeline, run, true, nil)
 }
 
-func (s *Store) createManagedResourceRecreation(ctx context.Context, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun, reuseCompleted bool, reusedStages []string) error {
+func (s *Store) createManagedResourceRecreation(ctx context.Context, kinds []string, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun, reuseCompleted bool, reusedStages []string) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -487,7 +507,7 @@ func (s *Store) createManagedResourceRecreation(ctx context.Context, resourceID,
 			return ErrConflict
 		}
 	}
-	if kind != "kubernetes-cluster" || expectedRunID == "" || currentRunID != expectedRunID ||
+	if !slices.Contains(kinds, kind) || expectedRunID == "" || currentRunID != expectedRunID ||
 		creationStatus != domain.OperationSucceeded && creationStatus != domain.OperationFailed && creationStatus != domain.OperationCanceled {
 		return ErrConflict
 	}

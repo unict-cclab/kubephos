@@ -104,10 +104,15 @@ func (s *Server) describeAssistantServer(ctx context.Context, resource domain.Ma
 	default:
 		server.Status = "preparing"
 	}
-	if resource.PipelineRunID == "" {
+	// A retry follows its own run, which first removes the failed attempt.
+	runID := resource.PipelineRunID
+	if resource.RecreationPipelineRunID != "" {
+		runID = resource.RecreationPipelineRunID
+	}
+	if runID == "" {
 		return server, nil
 	}
-	run, err := s.store.GetPipelineRun(ctx, resource.PipelineRunID)
+	run, err := s.store.GetPipelineRun(ctx, runID)
 	if errors.Is(err, storage.ErrNotFound) {
 		return server, nil
 	}

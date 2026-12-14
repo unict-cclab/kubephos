@@ -14,12 +14,29 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
 
 var commitExpression = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// checkoutTimeout bounds the fetch of one commit, so that a huge repository cannot hold
+// the KubePhos server.
+const checkoutTimeout = 10 * time.Minute
+
+// hardening is the Git configuration of every command: HTTPS only, for submodules and
+// redirects too; no hooks; no filters or credential helpers from the user configuration.
+var hardening = [][2]string{
+	{"protocol.allow", "never"},
+	{"protocol.https.allow", "always"},
+	{"core.hooksPath", "/dev/null"},
+	{"core.fsmonitor", "false"},
+	{"credential.helper", ""},
+	{"submodule.recurse", "false"},
+}
 var branchExpression = regexp.MustCompile(`^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$`)
 
 // Repository is a Git repository read over HTTPS, with Token when it is private.
@@ -103,6 +120,8 @@ func (r Repository) Checkout(ctx context.Context, commit, directory string) erro
 	if !ValidCommit(commit) {
 		return errors.New("commit must be a full lowercase 40-character SHA")
 	}
+	ctx, cancel := context.WithTimeout(ctx, checkoutTimeout)
+	defer cancel()
 	for _, arguments := range [][]string{
 		{"init", "--quiet", directory},
 		{"-C", directory, "remote", "add", "origin", r.URL},
@@ -122,10 +141,15 @@ func (r Repository) Checkout(ctx context.Context, commit, directory string) erro
 
 func (r Repository) git(ctx context.Context, arguments ...string) ([]byte, error) {
 	command := exec.CommandContext(ctx, "git", arguments...)
-	command.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1")
+	command.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_LFS_SKIP_SMUDGE=1", "GIT_PROTOCOL_FROM_USER=0")
+	settings := hardening
 	if r.Token != "" {
 		header := "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+r.Token))
-		command.Env = append(command.Env, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http."+r.URL+".extraHeader", "GIT_CONFIG_VALUE_0="+header)
+		settings = append(slices.Clone(hardening), [2]string{"http." + r.URL + ".extraHeader", header})
+	}
+	command.Env = append(command.Env, "GIT_CONFIG_COUNT="+strconv.Itoa(len(settings)))
+	for index, setting := range settings {
+		command.Env = append(command.Env, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", index, setting[0]), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", index, setting[1]))
 	}
 	output := &bytes.Buffer{}
 	command.Stdout = output

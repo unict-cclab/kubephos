@@ -183,7 +183,7 @@ func TestAssistantServerIsSizedCreatedAndFollowed(t *testing.T) {
 		Sizes       []modelai.Size       `json:"sizes"`
 		Assessments []modelai.Assessment `json:"assessments"`
 	}
-	if json.Unmarshal(w.Body.Bytes(), &catalog) != nil || len(catalog.Sizes) != 3 || !catalog.Assessments[1].Recommended || strings.Contains(w.Body.String(), "huggingface") {
+	if json.Unmarshal(w.Body.Bytes(), &catalog) != nil || len(catalog.Sizes) != len(modelai.Sizes) || !catalog.Assessments[1].Recommended || strings.Contains(w.Body.String(), "huggingface") {
 		t.Fatalf("catalog: %s", w.Body.String())
 	}
 

@@ -22,11 +22,11 @@ const resource: ManagedResource = {
   status: 'ready',
   validation: {valid: true, issues: []},
   spec: {
-    scrapeInterval: '5s', retention: '7d', managedProfile: 'managed', addressStart: '192.0.2.10', controlPlanes: 1,
+    name: 'k3s', scrapeInterval: '5s', retention: '7d', managedProfile: 'managed', addressStart: '192.0.2.10', controlPlanes: 1,
     controlPlaneZones: ['zone-a'], controlPlaneCapacity: {cores: 4, memoryMiB: 8192, diskGiB: 80},
     managementPool: {name: 'management', count: 1, zones: ['zone-a'], capacity: {cores: 2, memoryMiB: 4096, diskGiB: 40}},
     applicationPools: [{name: 'apps', count: 2, zones: ['zone-b'], capacity: {cores: 4, memoryMiB: 8192, diskGiB: 80}}],
-    machineNodes: {'k3s-control-plane-1': 'pve', 'k3s-edge-a-1': 'pve-2'},
+    machineNodes: {'k3s-control-plane-1': 'pve', 'k3s-management-1': 'pve', 'k3s-apps-1': 'pve', 'k3s-apps-2': 'pve-2'},
     customSetting: 'retained', kubeconfig: 'private'
   },
   createdAt: '2026-09-15T00:00:00Z',
@@ -71,9 +71,16 @@ describe('resource detail', () => {
     const topology = within(screen.getByRole('table', {name: 'Cluster topology'}))
     expect(topology.getByRole('columnheader', {name: 'Memory (MiB)'})).toBeInTheDocument()
     expect(topology.getByRole('cell', {name: 'Control plane'})).toBeInTheDocument()
+    expect(topology.getByRole('columnheader', {name: 'Proxmox server'})).toBeInTheDocument()
+    expect(topology.getByRole('cell', {name: 'pve, pve-2'})).toBeInTheDocument()
     expect(screen.getByText('Last updated by')).toBeInTheDocument()
- expect(screen.getByText('5s')).toBeInTheDocument()
- expect(screen.getByText('7d')).toBeInTheDocument()
+    const summary = within(screen.getByRole('region', {name: 'Cluster summary'}))
+    expect(summary.getByText('Scraped every 5s · kept 7d')).toBeInTheDocument()
+    expect(summary.getByText('1 control plane · 1 management · 2 application')).toBeInTheDocument()
+    expect(summary.getByText('Nodes').nextElementSibling).toHaveTextContent('4')
+    expect(summary.getByText('CPU').nextElementSibling).toHaveTextContent('14cores')
+    expect(summary.getByText('Memory').nextElementSibling).toHaveTextContent('28GiB')
+    expect(summary.getByText('pve, pve-2')).toBeInTheDocument()
     expect(screen.queryByText('Entered data')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', {name: 'Access'}))
     expect(screen.queryByRole('link', {name: /Grafana/})).not.toBeInTheDocument()
@@ -85,7 +92,7 @@ describe('resource detail', () => {
     fireEvent.click(screen.getByRole('button',{name:'VM placement'}))
     const placement = screen.getByRole('table', {name: 'VM placement'})
     expect(within(placement).getByRole('cell', {name: 'k3s-control-plane-1'})).toBeInTheDocument()
-    expect(within(placement).getByRole('cell', {name: 'k3s-edge-a-1'})).toBeInTheDocument()
+    expect(within(placement).getByRole('cell', {name: 'k3s-apps-2'})).toBeInTheDocument()
     expect(within(placement).getByRole('cell', {name: 'pve-2'})).toBeInTheDocument()
     expect(screen.getByRole('button',{name:'General'})).toBeInTheDocument()
     expect(screen.getByRole('button',{name:'Node pools'})).toBeInTheDocument()

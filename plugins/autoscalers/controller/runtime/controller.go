@@ -300,9 +300,9 @@ func (plugin Plugin) Cleanup(ctx context.Context, step domain.PlanStep, _ json.R
 	if err != nil {
 		return err
 	}
-	for _, kind := range ownedKinds(cilium) {
+	for _, object := range ownedObjects(application.Spec.Namespace, input.Name, cilium) {
 		// Foreground: the controller is gone, its shutdown included, before its permissions.
-		if _, err := plugin.runner().Run(ctx, cluster.Spec.Kubeconfig, nil, "delete", kind, input.Name, "-n", application.Spec.Namespace, "--ignore-not-found", "--wait=true", "--cascade=foreground"); err != nil {
+		if _, err := plugin.runner().Run(ctx, cluster.Spec.Kubeconfig, nil, "delete", object.kind, object.name, "-n", application.Spec.Namespace, "--ignore-not-found", "--wait=true", "--cascade=foreground"); err != nil {
 			return err
 		}
 	}
@@ -356,8 +356,8 @@ func (plugin Plugin) verifyOwnership(ctx context.Context, cluster clusterConnect
 		return err
 	}
 	jsonPath := "jsonpath={.metadata.annotations." + strings.ReplaceAll(ownershipKey, ".", "\\.") + "}"
-	for _, kind := range ownedKinds(cilium) {
-		value, err := plugin.runner().Run(ctx, cluster.Spec.Kubeconfig, nil, "get", kind, input.Name, "-n", application.Spec.Namespace, "--ignore-not-found", "-o", jsonPath)
+	for _, object := range ownedObjects(application.Spec.Namespace, input.Name, cilium) {
+		value, err := plugin.runner().Run(ctx, cluster.Spec.Kubeconfig, nil, "get", object.kind, object.name, "-n", application.Spec.Namespace, "--ignore-not-found", "-o", jsonPath)
 		if err != nil {
 			return err
 		}
@@ -366,7 +366,7 @@ func (plugin Plugin) verifyOwnership(ctx context.Context, cluster clusterConnect
 			continue
 		}
 		if marker != input.Marker {
-			return fmt.Errorf("%s %s is missing or not owned by this run", kind, input.Name)
+			return fmt.Errorf("%s %s is missing or not owned by this run", object.kind, object.name)
 		}
 	}
 	return nil
@@ -377,13 +377,13 @@ func (plugin Plugin) verifyAbsent(ctx context.Context, cluster clusterConnection
 	if err != nil {
 		return err
 	}
-	for _, kind := range ownedKinds(cilium) {
-		value, err := plugin.runner().Run(ctx, cluster.Spec.Kubeconfig, nil, "get", kind, input.Name, "-n", application.Spec.Namespace, "--ignore-not-found", "-o", "name")
+	for _, object := range ownedObjects(application.Spec.Namespace, input.Name, cilium) {
+		value, err := plugin.runner().Run(ctx, cluster.Spec.Kubeconfig, nil, "get", object.kind, object.name, "-n", application.Spec.Namespace, "--ignore-not-found", "-o", "name")
 		if err != nil {
 			return err
 		}
 		if strings.TrimSpace(value) != "" {
-			return fmt.Errorf("%s %s still exists", kind, input.Name)
+			return fmt.Errorf("%s %s still exists", object.kind, object.name)
 		}
 	}
 	return nil

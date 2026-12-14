@@ -24,14 +24,26 @@ const (
 	runAsUser = 65532
 )
 
-// ownedKinds are the resources of a run, all named after it, in the order they are
-// removed: the controller first, its permissions last. With Cilium, a Cilium policy lets
-// the controller reach the Kubernetes API, which Cilium does not match by address.
-func ownedKinds(cilium bool) []string {
+// ownedObject is a resource of a run: a kind and its name.
+type ownedObject struct {
+	kind, name string
+}
+
+// ownedObjects are the resources of a run, in the order they are removed: the controller
+// first, its permissions next, and the admission policy that confines them only after
+// those. All but the cluster-wide policy are named after the run, in the application
+// namespace. With Cilium, a Cilium policy lets the controller reach the Kubernetes API,
+// which Cilium does not match by address.
+func ownedObjects(namespace, name string, cilium bool) []ownedObject {
+	objects := []ownedObject{{"deployment", name}}
 	if cilium {
-		return []string{"deployment", "ciliumnetworkpolicy", "networkpolicy", "rolebinding", "role", "serviceaccount"}
+		objects = append(objects, ownedObject{"ciliumnetworkpolicy", name})
 	}
-	return []string{"deployment", "networkpolicy", "rolebinding", "role", "serviceaccount"}
+	return append(objects,
+		ownedObject{"networkpolicy", name}, ownedObject{"rolebinding", name}, ownedObject{"role", name},
+		ownedObject{"validatingadmissionpolicybinding", policyName(namespace, name)},
+		ownedObject{"validatingadmissionpolicy", policyName(namespace, name)},
+		ownedObject{"serviceaccount", name})
 }
 
 // permissionRules are the role rules of each permission an autoscaler may ask for, in the
@@ -93,7 +105,9 @@ func resources(input stepInput, application applicationDeployment, binding targe
 	namespace := application.Spec.Namespace
 	labels := map[string]string{"app.kubernetes.io/name": "kubephos-autoscaler", "app.kubernetes.io/managed-by": "kubephos", controllerLabel: input.Name}
 	metadata := map[string]any{"name": input.Name, "namespace": namespace, "labels": labels, "annotations": map[string]string{ownershipKey: input.Marker}}
-	objects := []map[string]any{
+	// The admission policy comes first, so that the permissions are never granted without it.
+	objects := admissionPolicy(namespace, input.Name, replicaLimit(input.Settings), metadata)
+	objects = append(objects, []map[string]any{
 		{"apiVersion": "v1", "kind": "ServiceAccount", "metadata": metadata},
 		{"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role", "metadata": metadata, "rules": rules(input.Permissions)},
 		{"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding", "metadata": metadata,
@@ -101,7 +115,7 @@ func resources(input stepInput, application applicationDeployment, binding targe
 			"roleRef":  map[string]string{"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": input.Name}},
 		{"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": metadata, "spec": networkPolicy(input.Name, cluster.API)},
 		{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": metadata, "spec": deployment(input, labels, append(contractVariables(input, application, binding), parameters...))},
-	}
+	}...)
 	if cluster.Cilium {
 		objects = append(objects, map[string]any{"apiVersion": "cilium.io/v2", "kind": "CiliumNetworkPolicy", "metadata": metadata, "spec": map[string]any{
 			"endpointSelector": map[string]any{"matchLabels": map[string]string{controllerLabel: input.Name}},
@@ -145,16 +159,22 @@ func hostCIDR(ip string) string {
 func deployment(input stepInput, labels map[string]string, environment []map[string]string) map[string]any {
 	container := map[string]any{
 		"name": containerName, "image": input.Image, "imagePullPolicy": "IfNotPresent", "env": environment,
-		"volumeMounts":    []map[string]any{{"name": "scratch", "mountPath": "/tmp"}},
+		"volumeMounts":    []map[string]any{{"name": "scratch", "mountPath": "/tmp"}, {"name": "data", "mountPath": "/data"}},
 		"resources":       map[string]any{"requests": map[string]string{"cpu": "100m", "memory": "128Mi"}, "limits": map[string]string{"cpu": "1", "memory": "512Mi"}},
 		"securityContext": map[string]any{"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": map[string]any{"drop": []string{"ALL"}}},
 	}
 	pod := map[string]any{
 		"serviceAccountName": input.Name,
-		"nodeSelector":       map[string]string{"kubephos.dev/role": "management"},
-		"securityContext":    map[string]any{"runAsNonRoot": true, "runAsUser": runAsUser, "runAsGroup": runAsUser, "fsGroup": runAsUser, "seccompProfile": map[string]string{"type": "RuntimeDefault"}},
-		"containers":         []map[string]any{container},
-		"volumes":            []map[string]any{{"name": "scratch", "emptyDir": map[string]string{"sizeLimit": "1Gi"}}},
+		"enableServiceLinks": false,
+		// The pod runs in a user namespace of its own: its users are not users of the node,
+		// so code that escaped the container would have no rights there.
+		"hostUsers":       false,
+		"nodeSelector":    map[string]string{"kubephos.dev/role": "management"},
+		"securityContext": map[string]any{"runAsNonRoot": true, "runAsUser": runAsUser, "runAsGroup": runAsUser, "fsGroup": runAsUser, "seccompProfile": map[string]string{"type": "RuntimeDefault"}},
+		"containers":      []map[string]any{container},
+		// /tmp and /data are the only writable folders, emptied after each run: many programs
+		// keep their files in /data, and run as they are.
+		"volumes": []map[string]any{{"name": "scratch", "emptyDir": map[string]string{"sizeLimit": "1Gi"}}, {"name": "data", "emptyDir": map[string]string{"sizeLimit": "1Gi"}}},
 	}
 	podLabels := map[string]string{"istio.io/dataplane-mode": "none"}
 	for key, value := range labels {

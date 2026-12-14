@@ -114,7 +114,7 @@ type commandRunner interface {
 	Stream(context.Context, machine, machineAccess, string, func(string)) (string, error)
 }
 
-var schemaDefinition = json.RawMessage(`{"type":"object","additionalProperties":false,"required":["machineSetRef","machineAccessRef","model"],"properties":{"machineSetRef":{"type":"string","title":"AI server machine","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"MachineSet","x-kubephos-artifact-version":"v1alpha1"},"machineAccessRef":{"type":"string","title":"Machine access","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"MachineAccess","x-kubephos-artifact-version":"v1alpha1"},"model":{"type":"string","title":"Model","enum":["qwen3-4b","qwen3-8b","qwen3-14b","qwen3-30b-a3b"]}}}`)
+var schemaDefinition = json.RawMessage(`{"type":"object","additionalProperties":false,"required":["machineSetRef","machineAccessRef","model"],"properties":{"machineSetRef":{"type":"string","title":"AI server machine","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"MachineSet","x-kubephos-artifact-version":"v1alpha1"},"machineAccessRef":{"type":"string","title":"Machine access","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"MachineAccess","x-kubephos-artifact-version":"v1alpha1"},"model":{"type":"string","title":"Model","enum":["qwen3-4b","qwen3-8b","qwen3-14b","qwen3-30b-a3b","qwen4-35b-a3b"]}}}`)
 
 func (Plugin) Manifest() plugins.Manifest {
 	return plugins.Manifest{

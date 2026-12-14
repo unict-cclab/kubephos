@@ -41,7 +41,10 @@ func TestChatOffersToolsAndReassemblesTheCallsItStreams(t *testing.T) {
 		Temperature float64 `json:"temperature"`
 		TopP        float64 `json:"top_p"`
 		TopK        int     `json:"top_k"`
-		Tools       []struct {
+		Template    struct {
+			Thinking *bool `json:"enable_thinking"`
+		} `json:"chat_template_kwargs"`
+		Tools []struct {
 			Type     string `json:"type"`
 			Function struct {
 				Name       string          `json:"name"`
@@ -64,11 +67,11 @@ func TestChatOffersToolsAndReassemblesTheCallsItStreams(t *testing.T) {
 	defer server.Close()
 	written := ""
 	tools := []Tool{{Name: "list_experiments", Description: "List experiments.", Parameters: json.RawMessage(`{"type":"object"}`)}}
-	calls, err := Client{}.Chat(context.Background(), Endpoint{BaseURL: server.URL}, "qwen3-8b", SamplingFor(false), []Message{{Role: "user", Content: "Hi"}}, tools, func(piece string) error { written += piece; return nil })
+	calls, err := Client{}.Chat(context.Background(), Endpoint{BaseURL: server.URL}, "qwen3-8b", SamplingFor("qwen3-8b", false), []Message{{Role: "user", Content: "Hi"}}, tools, func(piece string) error { written += piece; return nil })
 	if err != nil || written != "Let me check." {
 		t.Fatalf("answer: %q %v", written, err)
 	}
-	if request.Temperature != 0.7 || request.TopP != 0.8 || request.TopK != 20 {
+	if request.Temperature != 0.7 || request.TopP != 0.8 || request.TopK != 20 || request.Template.Thinking == nil || *request.Template.Thinking {
 		t.Fatalf("sampling: %+v", request)
 	}
 	if len(request.Tools) != 1 || request.Tools[0].Type != "function" || request.Tools[0].Function.Name != "list_experiments" || string(request.Tools[0].Function.Parameters) != `{"type":"object"}` {
@@ -94,10 +97,22 @@ func TestThinkingSentApartIsWrittenBetweenThinkTags(t *testing.T) {
 			_, _ = w.Write([]byte("data: [DONE]\n\n"))
 		}))
 		written := ""
-		_, err := Client{}.Chat(context.Background(), Endpoint{BaseURL: server.URL}, "qwen3-8b", SamplingFor(true), []Message{{Role: "user", Content: "Hi"}}, nil, func(piece string) error { written += piece; return nil })
+		_, err := Client{}.Chat(context.Background(), Endpoint{BaseURL: server.URL}, "qwen3-8b", SamplingFor("qwen3-8b", true), []Message{{Role: "user", Content: "Hi"}}, nil, func(piece string) error { written += piece; return nil })
 		server.Close()
 		if err != nil || written != "<think>The user asks who I am.</think>I am Angelo." {
 			t.Fatalf("%s: %q %v", field, written, err)
 		}
+	}
+}
+
+func TestQwen4ThinksOnlyWhenAskedWithItsOwnSampling(t *testing.T) {
+	if quick := SamplingFor("qwen4-35b-a3b", false); quick.Thinking || quick.Temperature != 0.7 || quick.TopP != 0.8 || quick.PresencePenalty != 1.5 {
+		t.Fatalf("without reasoning: %+v", quick)
+	}
+	if thorough := SamplingFor("qwen4-35b-a3b", true); !thorough.Thinking || thorough.Temperature != 1.0 || thorough.TopP != 0.95 {
+		t.Fatalf("with reasoning: %+v", thorough)
+	}
+	if qwen3 := SamplingFor("qwen3-8b", false); qwen3.Thinking || qwen3.PresencePenalty != 0 || qwen3.Temperature != 0.7 {
+		t.Fatalf("Qwen 3 without reasoning: %+v", qwen3)
 	}
 }
