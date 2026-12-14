@@ -24,7 +24,7 @@ export interface AvatarDesign {
   pixels: AvatarPixel[]
 }
 
-type Part = 'skin' | 'shadow' | 'hair' | 'eye' | 'brow' | 'blush' | 'glasses' | 'shirt' | 'collar' | 'outline'
+type Part = 'skin' | 'shadow' | 'hair' | 'eye' | 'brow' | 'blush' | 'frame' | 'lens' | 'shirt' | 'collar' | 'outline'
 type Cells = Array<[number, number]>
 
 // A row of pixels from x1 to x2, both included.
@@ -45,6 +45,12 @@ const hairstyles: Cells[] = [
   [[3, 5], [3, 6], [4, 3]],                                                               // bald
 ]
 const sideParting: Cells = [[4, 4], [5, 4], [6, 4], [7, 4]]
+
+// Glasses: a frame around each clear lens, with the eye behind it, a bridge over the nose
+// and the arms over the ears.
+const glassesFrame: Cells = [...row(5, 4, 5), ...row(7, 4, 5), [3, 6], [6, 6]]
+const glassesLens: Cells = [[4, 6]]
+const frames = ['220 15% 20%', '25 45% 30%', '355 60% 42%', '215 55% 40%', '45 10% 55%']
 
 const skins = ['28 70% 86%', '27 60% 76%', '25 50% 65%', '22 45% 53%', '20 42% 41%', '18 40% 30%']
 const hairs = ['25 20% 14%', '22 45% 24%', '26 50% 36%', '14 60% 38%', '42 70% 62%', '0 0% 72%']
@@ -72,7 +78,10 @@ export function avatarDesign(seed: string): AvatarDesign {
   if (hairstyle < 3 && random() < .3) put(sideParting, 'hair', false)
   if (random() < .6) put([[5, 5]], 'brow')
   put([[5, 6]], 'eye')
-  if (random() < .15) put(row(6, 4, 6), 'glasses')
+  if (random() < .2) {
+    put(glassesFrame, 'frame')
+    put(glassesLens, 'lens')
+  }
   if (random() < .35) put([[4, 7]], 'blush')
   put([[6, 8]], 'shadow')
   if (random() < .2) put([[4, 8], [5, 9], [6, 9]], 'hair')
@@ -85,6 +94,7 @@ export function avatarDesign(seed: string): AvatarDesign {
   const [skinHue, skinSaturation, skinLightness] = skin.split(' ').map(parseFloat)
   const hair = random() < .12 ? `${Math.floor(random() * 360)} 60% 52%` : pick(hairs)
   const shirtHue = Math.floor(random() * 360)
+  const frame = pick(frames)
   const colors: Record<Part, string> = {
     skin: `hsl(${skin})`,
     shadow: `hsl(${skinHue} ${skinSaturation}% ${skinLightness - 14}%)`,
@@ -92,7 +102,8 @@ export function avatarDesign(seed: string): AvatarDesign {
     brow: `hsl(${hair.replace(/[\d.]+%$/, lightness => `${Math.max(10, parseFloat(lightness) - 18)}%`)})`,
     eye: 'hsl(220 30% 14%)',
     blush: 'hsl(350 70% 72%)',
-    glasses: 'hsl(220 15% 22%)',
+    frame: `hsl(${frame})`,
+    lens: 'hsl(195 70% 88%)',
     shirt: `hsl(${shirtHue} 55% 50%)`,
     collar: `hsl(${shirtHue} 50% 34%)`,
     outline: 'hsl(220 20% 18%)',

@@ -30,6 +30,20 @@ it('draws a face with eyes, a neck and a shirt, inside the grid', () => {
   }
 })
 
+it('sometimes draws glasses, with clear lenses and the eyes visible behind them', () => {
+  const kinds = new Set<string>()
+  for (let index = 0; index < 400; index++) {
+    const colors = new Map(avatarDesign(randomAvatarSeed()).pixels.map(({x, y, color}) => [`${x},${y}`, color]))
+    const frame = colors.get('6,6')
+    if (frame !== colors.get('5,8') && frame === colors.get('4,5') && frame === colors.get('4,7') && frame === colors.get('3,6')) {
+      expect(colors.get('4,6')).toBe('hsl(195 70% 88%)')
+      kinds.add('glasses')
+    } else kinds.add('none')
+    expect(colors.get('5,6')).toBe('hsl(220 30% 14%)')
+  }
+  expect([...kinds].sort()).toEqual(['glasses', 'none'])
+})
+
 it('rejects anything that is not a seed', () => {
   expect(() => avatarDesign('javascript:alert(1)')).toThrow()
 })
