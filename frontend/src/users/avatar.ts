@@ -1,6 +1,7 @@
 // Avatars KubePhos draws from a random seed of 16 hexadecimal digits: a small pixel-art
-// portrait of a person, with its own skin, hair, face and shirt. Only the seed is stored,
-// so the same seed always draws the same portrait.
+// portrait of a person, with its own skin, hair, face and shirt, in soft colors that sit
+// well with the interface. Only the seed is stored, so the same seed always draws the
+// same portrait.
 
 export const avatarSeedPattern = /^[0-9a-f]{16}$/
 
@@ -92,7 +93,7 @@ export function avatarDesign(seed: string): AvatarDesign {
   }
   const skin = pick(skins)
   const [skinHue, skinSaturation, skinLightness] = skin.split(' ').map(parseFloat)
-  const hair = random() < .12 ? `${Math.floor(random() * 360)} 60% 52%` : pick(hairs)
+  const hair = pick(hairs)
   const shirtHue = Math.floor(random() * 360)
   const frame = pick(frames)
   const colors: Record<Part, string> = {
@@ -101,15 +102,15 @@ export function avatarDesign(seed: string): AvatarDesign {
     hair: `hsl(${hair})`,
     brow: `hsl(${hair.replace(/[\d.]+%$/, lightness => `${Math.max(10, parseFloat(lightness) - 18)}%`)})`,
     eye: 'hsl(220 30% 14%)',
-    blush: 'hsl(350 70% 72%)',
+    blush: 'hsl(350 40% 80%)',
     frame: `hsl(${frame})`,
     lens: 'hsl(195 70% 88%)',
-    shirt: `hsl(${shirtHue} 55% 50%)`,
-    collar: `hsl(${shirtHue} 50% 34%)`,
+    shirt: `hsl(${shirtHue} 28% 62%)`,
+    collar: `hsl(${shirtHue} 24% 46%)`,
     outline: 'hsl(220 20% 18%)',
   }
   return {
-    background: `hsl(${(shirtHue + 150) % 360} 45% 88%)`,
+    background: `hsl(${(shirtHue + 150) % 360} 18% 93%)`,
     pixels: [...parts].map(([key, part]) => {
       const [x, y] = key.split(',').map(Number)
       return {x, y, color: colors[part]}
