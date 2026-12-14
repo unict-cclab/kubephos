@@ -32,12 +32,21 @@ func (s *Store) LockProvisioning(ctx context.Context, connectionID string) (func
 }
 
 type ProvisioningClaim struct {
-	Kind string
-	Spec json.RawMessage
+	Kind         string
+	ConnectionID string
+	Spec         json.RawMessage
 }
 
+// ProvisioningClaims returns the resources that may hold VM IDs or addresses on
+// a connection: those created on it and multi cluster environments with a
+// member placed on it.
 func (s *Store) ProvisioningClaims(ctx context.Context, connectionID string) ([]ProvisioningClaim, error) {
-	rows, err := s.pool.Query(ctx, `SELECT kind,spec FROM managed_resources WHERE connection_id=$1 AND deleted_at IS NULL ORDER BY created_at DESC`, connectionID)
+	rows, err := s.pool.Query(ctx, `
+		SELECT kind, COALESCE(connection_id, ''), spec FROM managed_resources
+		WHERE deleted_at IS NULL AND (connection_id=$1 OR kind='kubernetes-cluster' AND spec->>'mode'='multi'
+		  AND jsonb_typeof(spec->'members')='array'
+		  AND EXISTS(SELECT 1 FROM jsonb_array_elements(spec->'members') member WHERE member->>'connectionId'=$1))
+		ORDER BY created_at DESC`, connectionID)
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +54,7 @@ func (s *Store) ProvisioningClaims(ctx context.Context, connectionID string) ([]
 	result := []ProvisioningClaim{}
 	for rows.Next() {
 		var claim ProvisioningClaim
-		if err := rows.Scan(&claim.Kind, &claim.Spec); err != nil {
+		if err := rows.Scan(&claim.Kind, &claim.ConnectionID, &claim.Spec); err != nil {
 			return nil, err
 		}
 		result = append(result, claim)

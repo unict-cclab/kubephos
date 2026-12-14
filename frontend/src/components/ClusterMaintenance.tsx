@@ -7,9 +7,11 @@ import type {NodeTaint} from '../types'
 import {useErrorState} from './ToastRegion'
 import {useCallback, useEffect, useId, useState} from 'react'
 import {request} from '../api'
-import type {ManagedResource, PipelineRun, Session} from '../types'
+import type {Connection, ManagedResource, PipelineRun, Session} from '../types'
 import {Dialog} from './Dialog'
 import {ClusterComponentsFields} from './ClusterComponentsFields'
+import {AddClusterMemberDialog, canAddClusterMember} from './AddClusterMemberDialog'
+import {useDeleteConfirmation} from './ConfirmationDialog'
 
 type Capacity = {cores: number; memoryMiB: number; diskGiB: number}
 type Pool = {labels?: Record<string,string>; taints?: NodeTaint[]; name: string; count: number; zones: string[]; capacity: Capacity}
@@ -18,8 +20,19 @@ export function clusterMachineNames(spec: ClusterSpec, pools: Pool[]) {
   return [{name: 'control-plane', count: spec.controlPlanes}, spec.managementPool, ...pools].flatMap(pool => Array.from({length: Math.max(0, Math.min(12, pool.count || 0))}, (_, index) => `${spec.name}-${pool.name}-${index + 1}`))
 }
 
-export function ClusterMaintenance({resource, runs, session,references={}}: {references?:Record<string,string>;resource: ManagedResource; runs: PipelineRun[]; session: Session}) {
+// A failed addition of one cluster is undone by discarding that cluster; the
+// regular Retry would recreate every cluster of the environment.
+export function failedMemberAddition(resource: ManagedResource, runs: PipelineRun[]) {
+  const run = runs.find(item => item.id === resource.recreationPipelineRunId)
+  return resource.spec.mode === 'multi' && resource.status === 'maintenance-failed' && /^Maintain .+: add [^ ]+$/.test(run?.name ?? '')
+}
+
+export function ClusterMaintenance({resource, runs, session,references={},connections=[],resources=[]}: {references?:Record<string,string>;resource: ManagedResource; runs: PipelineRun[]; session: Session; connections?: Connection[]; resources?: ManagedResource[]}) {
   const [open, setOpen] = useState(false)
+  const [addOpen, setAddOpen] = useState(false)
+  const [discarding, setDiscarding] = useState(false)
+  const [discardError, setDiscardError] = useErrorState()
+  const {confirmAction, confirmationDialog} = useDeleteConfirmation()
   const [componentsOpen, setComponentsOpen] = useState(false)
   const [queued, setQueued] = useState(false)
   const [saved,setSaved]=useState<ManagedResource|null>(null)
@@ -30,7 +43,16 @@ export function ClusterMaintenance({resource, runs, session,references={}}: {ref
   const blocked = resource.status !== 'ready' || queued
   const structuralDisabled=runs.some(run=>run.clusterResourceId===resource.id&&['queued','running'].includes(run.status))
   if (session.user?.role !== 'admin') return null
-  return <><button className="button secondary" disabled={blocked} title={blocked?'The cluster is not ready to edit.':undefined} onClick={() => setOpen(true)}>Edit</button><button className="button secondary" disabled={blocked} title={blocked?'The cluster is not ready to edit.':undefined} onClick={() => setComponentsOpen(true)}>Components</button>{queued && <span role="status">Cluster maintenance queued</span>}{open && current.spec.mode==='multi' && <MultiClusterSettingsEditor references={references} resource={current} session={session} onClose={()=>setOpen(false)} onSaved={value=>{setSaved(value);setOpen(false)}}/>}{open && current.spec.mode!=='multi' && <MaintenanceEditor references={references} structuralDisabled={structuralDisabled} onSaved={value=>{setSaved(value);setOpen(false)}} spec={spec} resource={current} session={session} onClose={() => setOpen(false)} onQueued={() => {setQueued(true); setOpen(false)}} />}{componentsOpen && <ComponentsEditor resource={current} session={session} onClose={() => setComponentsOpen(false)} onQueued={() => {setQueued(true); setComponentsOpen(false)}} />}</>
+  const multi = current.spec.mode === 'multi'
+  const discard = async () => {
+    if (!await confirmAction('Remove the cluster whose addition failed? Its VMs are deleted; the other clusters stay as they are and the mesh is connected again without it.', {title: 'Discard added cluster', label: 'Discard'})) return
+    setDiscarding(true); setDiscardError('')
+    try {
+      await request(`/kubernetes-clusters/${resource.id}/members/discard`, {method: 'POST', body: '{}'}, session.csrfToken)
+      setQueued(true)
+    } catch (cause) {setDiscardError(cause instanceof Error ? cause.message : 'Could not discard the added cluster.')} finally {setDiscarding(false)}
+  }
+  return <>{multi && <button className="button secondary" disabled={blocked || !canAddClusterMember(current)} title={blocked ? 'The cluster is not ready to edit.' : !canAddClusterMember(current) ? 'The environment has the maximum number of clusters.' : undefined} onClick={() => setAddOpen(true)}>Add cluster</button>}{failedMemberAddition(resource, runs) && <button className="button danger" disabled={discarding || queued} onClick={() => void discard()}>{discarding ? 'Discarding…' : 'Discard added cluster'}</button>}{discardError && <ErrorFeedback message={discardError} />}{confirmationDialog}{addOpen && <AddClusterMemberDialog resource={current} session={session} connections={connections} resources={resources} onClose={() => setAddOpen(false)} onQueued={() => {setQueued(true); setAddOpen(false)}} />}<button className="button secondary" disabled={blocked} title={blocked?'The cluster is not ready to edit.':undefined} onClick={() => setOpen(true)}>Edit</button><button className="button secondary" disabled={blocked} title={blocked?'The cluster is not ready to edit.':undefined} onClick={() => setComponentsOpen(true)}>Components</button>{queued && <span role="status">Cluster maintenance queued</span>}{open && current.spec.mode==='multi' && <MultiClusterSettingsEditor references={references} resource={current} session={session} onClose={()=>setOpen(false)} onSaved={value=>{setSaved(value);setOpen(false)}}/>}{open && current.spec.mode!=='multi' && <MaintenanceEditor references={references} structuralDisabled={structuralDisabled} onSaved={value=>{setSaved(value);setOpen(false)}} spec={spec} resource={current} session={session} onClose={() => setOpen(false)} onQueued={() => {setQueued(true); setOpen(false)}} />}{componentsOpen && <ComponentsEditor resource={current} session={session} onClose={() => setComponentsOpen(false)} onQueued={() => {setQueued(true); setComponentsOpen(false)}} />}</>
 }
 
 function MaintenanceEditor({spec, resource, session, onClose, onQueued, onSaved, structuralDisabled,references}: {references:Record<string,string>;onSaved:(value:ManagedResource)=>void; structuralDisabled:boolean; spec: ClusterSpec; resource: ManagedResource; session: Session; onClose: () => void; onQueued: () => void}) {
@@ -42,6 +64,8 @@ function MaintenanceEditor({spec, resource, session, onClose, onQueued, onSaved,
   const [pending, setPending] = useState(false)
   const [error, setError] = useErrorState()
   const [confirmed, setConfirmed] = useState(false)
+  const [displayName, setDisplayName] = useState(resource.name)
+  const renamed = displayName.trim() !== resource.name
   const names = clusterMachineNames(spec, pools)
   const originalNames = clusterMachineNames(spec, spec.applicationPools ?? [])
   const added = names.filter(name => !originalNames.includes(name))
@@ -50,13 +74,17 @@ function MaintenanceEditor({spec, resource, session, onClose, onQueued, onSaved,
   const moved = names.filter(name => originalNames.includes(name) && (nodes[name] ?? defaultNode) !== (spec.machineNodes?.[name] ?? defaultNode))
   const settingsChanged = pools.filter(pool => {const old=spec.applicationPools?.find(item=>item.name===pool.name);return old && (JSON.stringify(old.labels??{})!==JSON.stringify(pool.labels??{}) || JSON.stringify(old.taints??[])!==JSON.stringify(pool.taints??[]))}).length
   const structuralChanges = added.length + removed.length + moved.length > 0
-  const changed = structuralChanges || JSON.stringify(pools) !== JSON.stringify(spec.applicationPools ?? [])
+  const poolsChanged = structuralChanges || JSON.stringify(pools) !== JSON.stringify(spec.applicationPools ?? [])
+  const changed = poolsChanged || renamed
   const updatePool = (index: number, change: Partial<Pool>) => {setConfirmed(false); setPools(items => items.map((item, position) => position === index ? {...item, ...change} : item))}
   const submit = async (event: React.FormEvent) => {
     event.preventDefault(); setPending(true); setError('')
     try {
-      if(!structuralChanges) {
-        const updated=await request<ManagedResource>(`/kubernetes-clusters/${resource.id}/reconfigure`,{method:'POST',body:JSON.stringify({updatedAt:resource.updatedAt,poolSettings:pools.map(pool=>({pool:pool.name,labels:pool.labels??{},taints:pool.taints??[]}))})},session.csrfToken)
+      let current = resource
+      if (renamed) current = await renameCluster(resource, displayName, session)
+      if (!poolsChanged) onSaved(current)
+      else if(!structuralChanges) {
+        const updated=await request<ManagedResource>(`/kubernetes-clusters/${resource.id}/reconfigure`,{method:'POST',body:JSON.stringify({updatedAt:current.updatedAt,poolSettings:pools.map(pool=>({pool:pool.name,labels:pool.labels??{},taints:pool.taints??[]}))})},session.csrfToken)
         onSaved(updated)
       } else {
         await request(`/kubernetes-clusters/${resource.id}/reconfigure`, {method: 'POST', body: JSON.stringify({applicationPools: pools, machineNodes: Object.fromEntries(names.map(name => [name, nodes[name] ?? defaultNode])), newVMIDStart: newVMIDStart || 0, newAddressStart})}, session.csrfToken)
@@ -65,7 +93,7 @@ function MaintenanceEditor({spec, resource, session, onClose, onQueued, onSaved,
     } catch (cause) {setError(cause instanceof Error ? cause.message : 'Could not queue cluster maintenance.')} finally {setPending(false)}
   }
   return <Dialog open presentation="page" title="Edit cluster" onClose={pending?undefined:onClose} className="cluster-maintenance-modal"><WizardForm id={formId} onSubmit={event=>void submit(event)} onCancel={onClose} pending={pending} error={error} submitLabel="Save changes" submitDisabled={(!changed&&!error)||structuralDisabled&&structuralChanges||names.length>12||removed.length>0&&!confirmed}>
-   <WizardStep title="General"><ClusterGeneralReadout spec={spec as unknown as Record<string,unknown>} references={references}/></WizardStep><WizardStep title="Node pools"><ClusterPoolsReadout spec={{...spec,applicationPools:pools}} references={references}
+   <WizardStep title="General"><DisplayNameField value={displayName} onChange={setDisplayName} /><ClusterGeneralReadout spec={spec as unknown as Record<string,unknown>} references={references}/></WizardStep><WizardStep title="Node pools"><ClusterPoolsReadout spec={{...spec,applicationPools:pools}} references={references}
     actions={<button type="button" className="button secondary compact" disabled={structuralDisabled} onClick={()=>{setPools(items=>[...items,{name:`pool-${items.length+1}`,count:1,zones:['zone-a'],capacity:{cores:4,memoryMiB:8192,diskGiB:80}}]);setConfirmed(false)}}>Add pool</button>}
     renderPool={(value,index)=>{const pool=value as unknown as Pool;
         const existing = (spec.applicationPools ?? []).some(item => item.name === pool.name)
@@ -120,20 +148,35 @@ function MultiClusterSettingsEditor({resource,session,onClose,onSaved,references
  const [members,setMembers]=useState(()=>structuredClone(original))
  const [pending,setPending]=useState(false)
  const [error,setError]=useErrorState()
- const changed=JSON.stringify(members)!==JSON.stringify(original)
+ const [displayName,setDisplayName]=useState(resource.name)
+ const renamed=displayName.trim()!==resource.name
+ const poolsChanged=JSON.stringify(members)!==JSON.stringify(original)
+ const changed=poolsChanged||renamed
  const save=async(event:React.FormEvent)=>{
   event.preventDefault();setPending(true);setError('')
   try {
-   const value=await request<ManagedResource>(`/kubernetes-clusters/${resource.id}/reconfigure`,{method:'POST',body:JSON.stringify({updatedAt:resource.updatedAt,poolSettings:members.flatMap(member=>member.applicationPools.map(pool=>({member:member.name,pool:pool.name,labels:pool.labels??{},taints:pool.taints??[]})))})},session.csrfToken)
+   const current=renamed?await renameCluster(resource,displayName,session):resource
+   if(!poolsChanged){onSaved(current);return}
+   const value=await request<ManagedResource>(`/kubernetes-clusters/${resource.id}/reconfigure`,{method:'POST',body:JSON.stringify({updatedAt:current.updatedAt,poolSettings:members.flatMap(member=>member.applicationPools.map(pool=>({member:member.name,pool:pool.name,labels:pool.labels??{},taints:pool.taints??[]})))})},session.csrfToken)
    onSaved(value)
   }catch(cause){setError(cause instanceof Error?cause.message:'Could not save pool settings.')}finally{setPending(false)}
  }
  const memberTabs=(label:string,render:(member:ClusterSpec,index:number)=>React.ReactNode)=><FormTabs label={label} items={members.map((member,index)=>({id:member.name,title:member.name,content:render(member,index)}))}/>
  return <Dialog open presentation="page" title="Edit cluster" className="cluster-maintenance-modal" onClose={pending?undefined:onClose}>
  <WizardForm id={formId} onSubmit={event=>void save(event)} onCancel={onClose} pending={pending} error={error} submitLabel="Save changes" submitDisabled={!changed&&!error}>
-  <WizardStep title="General">{memberTabs('Cluster settings',member=><ClusterGeneralReadout spec={member as unknown as Record<string,unknown>} references={references}/>)}</WizardStep>
+  <WizardStep title="General"><DisplayNameField value={displayName} onChange={setDisplayName} />{memberTabs('Cluster settings',member=><ClusterGeneralReadout spec={member as unknown as Record<string,unknown>} references={references}/>)}</WizardStep>
   <WizardStep title="Node pools">{memberTabs('Cluster pools',(member,memberIndex)=><ClusterPoolsReadout references={references} spec={{...member,networking:'cilium'}} renderPool={(_,poolIndex)=>{const pool=member.applicationPools[poolIndex];return <PoolPlacementFields key={pool.name} properties={<PoolPropertiesReadout value={pool as unknown as Record<string,unknown>} spec={{networking:'cilium'}} references={references}/>} disclosure={false} name={pool.name} defaults={{clusterName:member.name,name:pool.name,role:'application',networking:'cilium',count:pool.count}} labels={pool.labels} taints={pool.taints} onChange={change=>setMembers(current=>current.map((item,index)=>index===memberIndex?{...item,applicationPools:item.applicationPools.map((value,index)=>index===poolIndex?{...value,...change}:value)}:item))}/>}}/>)}</WizardStep>
   <WizardStep title="VM placement">{memberTabs('Cluster VM placement',member=><ClusterVMReadout spec={member as unknown as Record<string,unknown>}/>)}</WizardStep>
   <WizardStep title="Review"><p>{members.reduce((total,member,index)=>total+member.applicationPools.filter((pool,poolIndex)=>JSON.stringify(pool)!==JSON.stringify(original[index].applicationPools[poolIndex])).length,0)} pool settings to update</p></WizardStep>
  </WizardForm></Dialog>
+}
+
+// Only the shown name changes: VMs, Kubernetes nodes, Cilium and kubeconfig
+// contexts keep the name the cluster was created with.
+async function renameCluster(resource: ManagedResource, name: string, session: Session) {
+  return request<ManagedResource>(`/kubernetes-clusters/${resource.id}/rename`, {method: 'POST', body: JSON.stringify({name: name.trim()})}, session.csrfToken)
+}
+
+function DisplayNameField({value, onChange}: {value: string; onChange: (value: string) => void}) {
+  return <label className="field-short">Name<input aria-label="Cluster name" value={value} onChange={event => onChange(event.target.value)} pattern="[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?" maxLength={32} required /><small>Changes the name shown in KubePhos. VMs, nodes, Cilium and kubeconfig contexts keep the name the cluster was created with.</small></label>
 }
