@@ -16,17 +16,21 @@ import {FormTabs} from './FormTabs'
 import {ClusterComponentsFields} from './ClusterComponentsFields'
 
 type Capacity = {cores: number; memoryMiB: number; diskGiB: number}
-type Pool = {taints?: NodeTaint[]; name: string; count: number; labels: string | Record<string,string>; capacity: Capacity}
+export type MemberPoolValue = {taints?: NodeTaint[]; name: string; count: number; labels: string | Record<string,string>; capacity: Capacity}
+type Pool = MemberPoolValue
 type Member = {key: number; name: string; clusterId: number; podCIDR: string; serviceCIDR: string; master: Pool; management: Pool; applications: Pool[]; machineNodes: Record<string, string>}
 const pool = (name: string, count: number, cores: number, memoryMiB: number): Pool => ({name, count, labels: '', capacity: {cores, memoryMiB, diskGiB: 80}})
 const member = (id: number): Member => ({key: id, name: `cluster-${id}`, clusterId: id, podCIDR: `10.${63 + id}.0.0/16`, serviceCIDR: `10.${127 + id}.0.0/16`, master: pool('control-plane', 1, 2, 4096), management: pool('management', 1, 4, 8192), applications: [pool('applications', 2, 4, 8192)], machineNodes: {}})
 const count = (value: Member) => value.master.count + value.management.count + value.applications.reduce((total, item) => total + item.count, 0)
-const labels = (value: string | Record<string,string>): Record<string,string> => typeof value === 'string' ? Object.fromEntries(value.split(',').map(part => part.trim()).filter(Boolean).map(part => {
+export const poolLabels = (value: string | Record<string,string>): Record<string,string> => typeof value === 'string' ? Object.fromEntries(value.split(',').map(part => part.trim()).filter(Boolean).map(part => {
   const split = part.indexOf('=')
   if (split < 1) throw new Error('Use key=value, separated by commas.')
   return [part.slice(0, split).trim(), part.slice(split + 1).trim()]
 })) : value
+const labels = poolLabels
 const labelPreview=(value: Pool['labels'])=>{try{return labels(value)}catch{return {}}}
+// Keep in step with maxMultiClusterMembers in internal/api/multiclusters.go.
+export const maxMultiClusterMembers = 8
 export function addIPv4(value: string, offset: number): string {
   const parts = value.split('.').map(Number)
   if (parts.length !== 4 || parts.some(part => !Number.isInteger(part) || part < 0 || part > 255)) throw new Error('Enter a valid IPv4 address.')
@@ -75,7 +79,7 @@ export function MultiClusterForm({open, close, workspaces, templates, services, 
     <div className="field-row"><label>Proxmox connection<select value={connectionID} onChange={event => setConnectionID(event.target.value)} required>{common.connections.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
     <label>VM template<select value={selectedTemplate?.id ?? ''} onChange={event => setTemplateID(event.target.value)} required>{availableTemplates.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label></div>
     <div className="field-row"><label>Harbor registry<select name="harborId" required>{harbor.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label>NFS storage<select name="nfsId" required>{nfs.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label></div>
-    <div className="pool-section pool-toolbar"><strong>Clusters</strong><ResourceAction action="add" label="Add cluster" disabled={members.length >= 6} onClick={() => {let available = 1; while (members.some(item => item.clusterId === available || item.name === `cluster-${available}`)) available++; setMembers(items => [...items, {...member(available), key: sequence}]); setSequence(value => value + 1)}} /></div>
+    <div className="pool-section pool-toolbar"><strong>Clusters</strong><ResourceAction action="add" label="Add cluster" disabled={members.length >= maxMultiClusterMembers} onClick={() => {let available = 1; while (members.some(item => item.clusterId === available || item.name === `cluster-${available}`)) available++; setMembers(items => [...items, {...member(available), key: sequence}]); setSequence(value => value + 1)}} /></div>
         <ul className="wizard-member-list">{members.map(item => <li key={item.key}><span>{fullName(item)}</span><span>{count(item)} nodes</span>{members.length > 2 && <ResourceAction action="delete" label={`Remove ${item.name}`} onClick={() => setMembers(items => items.filter(member => member.key !== item.key))} />}</li>)}</ul>
       </WizardStep>
       <WizardStep title="Network">
@@ -112,6 +116,6 @@ export function MultiClusterForm({open, close, workspaces, templates, services, 
   </Dialog>
 }
 
-function MemberPool({clusterName, title, value, onChange, master = false, editableName = false}: {clusterName: string; title: string; value: Pool; onChange: (value: Pool) => void; master?: boolean; editableName?: boolean}) {
+export function MemberPool({clusterName, title, value, onChange, master = false, editableName = false}: {clusterName: string; title: string; value: Pool; onChange: (value: Pool) => void; master?: boolean; editableName?: boolean}) {
   return <div className="pool-card"><strong>{title}</strong><div className={`field-row ${editableName ? 'field-row-pool' : 'field-row-count'}`}>{editableName && <label>Name<input value={value.name} onChange={event => onChange({...value, name: event.target.value})} pattern="[a-z0-9][a-z0-9-]{0,31}" required /></label>}<label>Nodes{master ? <select value={value.count} onChange={event => onChange({...value, count: Number(event.target.value)})}><option value="1">1</option><option value="3">3</option></select> : <NumericInput value={value.count} min={1} max={12} onValueChange={count => onChange({...value, count})} required />}</label>{!master && !editableName && <label>Labels<input value={typeof value.labels==='string'?value.labels:Object.entries(value.labels).map(([key,value])=>`${key}=${value}`).join(', ')} onChange={event => onChange({...value, labels: event.target.value})} /></label>}</div><div className="capacity-grid">{(['cores', 'memoryMiB', 'diskGiB'] as const).map(key => <label key={key}>{key === 'cores' ? 'CPU (cores)' : key === 'memoryMiB' ? 'Memory (MiB)' : 'Disk (GiB)'}<NumericInput value={value.capacity[key]} min={key === 'cores' ? 1 : key === 'memoryMiB' ? 512 : 8} max={key === 'cores' ? 32 : key === 'memoryMiB' ? 131072 : 2048} onValueChange={number => onChange({...value, capacity: {...value.capacity, [key]: number}})} required /></label>)}</div>{editableName && <PoolPlacementFields key={value.name} defaults={{clusterName,name:value.name,role:'application',count:value.count,networking:'cilium'}} name={value.name} labels={labels(value.labels)} taints={value.taints} onChange={change => onChange({...value,...change,labels:change.labels??value.labels})} />}{!editableName&&<PoolPlacementReadout pool={{clusterName,name:value.name,role:master?'control-plane':'management',count:value.count,networking:'cilium'}} labels={labelPreview(value.labels)} />}</div>
 }

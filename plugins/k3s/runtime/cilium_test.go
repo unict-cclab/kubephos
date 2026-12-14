@@ -40,7 +40,7 @@ func TestCiliumBootstrapUsesUniqueNetworksAndDisablesDefaultCNI(t *testing.T) {
 	if err := yaml.Unmarshal(raw, &chart); err != nil {
 		t.Fatal(err)
 	}
-	for _, value := range []string{"gatewayAPI:", "enableEndpointSliceSynchronization: true", "kubeProxyReplacement: true", "id: 1", "name: research-a", "ipam:"} {
+	for _, value := range []string{"gatewayAPI:", "enableEndpointSliceSynchronization: true", "kubeProxyReplacement: true", "id: 1", "name: research-a", "ipam:", "httpV2:labelsContext=source_namespace,source_workload,destination_namespace,destination_workload,traffic_direction"} {
 		if !strings.Contains(chart.Spec.Values, value) {
 			t.Fatalf("missing Cilium value %s", value)
 		}

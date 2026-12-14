@@ -78,7 +78,7 @@ func (s *Server) persistManagedCluster(response http.ResponseWriter, request *ht
 	run := pipelineRunForManagedPipeline(pipeline, "Provision "+input.Name)
 	managedSpec, _ := json.Marshal(input)
 	manifest := prepared.Manifest
-	dependencies := []domain.ManagedResourceDependency{{ResourceID: resourceID, DependsOnID: prepared.DependencyIDs[0], Relation: "machine-template"}, {ResourceID: resourceID, DependsOnID: prepared.DependencyIDs[1], Relation: "registry"}, {ResourceID: resourceID, DependsOnID: prepared.DependencyIDs[2], Relation: "shared-storage"}}
+	dependencies := managedClusterDependencies(resourceID, append(slices.Clone(prepared.DependencyIDs), prepared.ExtraDependencyIDs...))
 	resource, err := s.store.CreateManagedPipelineResource(request.Context(), domain.ManagedResource{ID: resourceID, WorkspaceID: input.WorkspaceID, Name: input.Name, Kind: "kubernetes-cluster", Provider: connection.Provider, ConnectionID: connection.ID, PluginID: manifest.ID, PluginVersion: manifest.Version, PluginDigest: manifest.Runtime.Digest, Spec: managedSpec}, pipeline, run, dependencies)
 	if err != nil {
 		var databaseError *pgconn.PgError
@@ -120,8 +120,29 @@ type preparedManagedCluster struct {
 	Definition    domain.PipelineDefinition
 	Manifest      plugins.Manifest
 	DependencyIDs []string
-	MachineCount  int
-	TopologySpec  json.RawMessage
+	// ExtraDependencyIDs lists the template, Harbor and NFS of further multi
+	// cluster members, in the same order as DependencyIDs.
+	ExtraDependencyIDs []string
+	MachineCount       int
+	TopologySpec       json.RawMessage
+}
+
+// managedClusterDependencies records each distinct template, Harbor and NFS a
+// cluster uses, so none of them can be deleted while a member still needs it.
+// ids holds consecutive (template, Harbor, NFS) triples.
+func managedClusterDependencies(resourceID string, ids []string) []domain.ManagedResourceDependency {
+	relations := []string{"machine-template", "registry", "shared-storage"}
+	result := []domain.ManagedResourceDependency{}
+	seen := map[string]bool{}
+	for index, dependencyID := range ids {
+		relation := relations[index%len(relations)]
+		if dependencyID == "" || seen[relation+"/"+dependencyID] {
+			continue
+		}
+		seen[relation+"/"+dependencyID] = true
+		result = append(result, domain.ManagedResourceDependency{ResourceID: resourceID, DependsOnID: dependencyID, Relation: relation})
+	}
+	return result
 }
 
 func (s *Server) prepareManagedCluster(response http.ResponseWriter, request *http.Request, input managedKubernetesClusterInput) *preparedManagedCluster {
@@ -504,6 +525,15 @@ func (s *Server) recreateKubernetesCluster(response http.ResponseWriter, request
 	}
 	if input.Mode == "multi" && canRetryClusterMesh(sourceRun) {
 		s.retryClusterMesh(response, request, resource, sourceRun, sourcePipeline)
+		return
+	}
+	// A failed addition or discard of one member must never recreate the others.
+	if input.Mode == "multi" && recovering && strings.HasPrefix(sourcePipeline.Name, memberDiscardPipelineName) {
+		s.retryMembershipDiscard(response, request, resource, sourceRun, sourcePipeline)
+		return
+	}
+	if input.Mode == "multi" && recovering && strings.HasPrefix(sourcePipeline.Name, memberAdditionPipelineName) {
+		writeError(response, http.StatusConflict, "member_addition_failed", "The added cluster failed before its mesh stage. Retry would recreate every cluster of the environment: discard the added cluster, then add it again.")
 		return
 	}
 	provisionDefinition := clusterProvisioningStages(sourcePipeline.Definition)

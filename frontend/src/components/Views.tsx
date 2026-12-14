@@ -1,3 +1,4 @@
+import {clusterConnectionNames} from '../clusterConnections'
 import {parseDetailRoute} from '../detailRoute'
 import {ApplicationDeploymentsView} from './ApplicationDeploymentsView'
 import {ComparisonsView} from './ComparisonsView'
@@ -270,7 +271,7 @@ function Kubernetes(props: ViewProps) {
     <Heading title="Kubernetes clusters" icon="kubernetes" action={props.isAdmin && <ResourceAction action="create" label="New cluster" disabled={!canCreate} onClick={props.addKubernetesCluster} />} />
     {props.kubernetesClusters.length ? <ResourceListTable open={item => detail.open('resource', item.id)} editable items={props.kubernetesClusters} label="Kubernetes clusters" searchText={item => [item.name, statusLabel(props.clusterActions[item.id] ?? resourceStatus(item)), props.connections.find(connection => connection.id === item.connectionId)?.name].filter(Boolean).join(' ')} columns={[
       {label: 'Name', render: item => <h3>{item.name}</h3>},
-      {label: 'Proxmox connection', render: item => props.connections.find(connection => connection.id === item.connectionId)?.name ?? '—'},
+      {label: 'Proxmox connection', render: item => clusterConnectionNames(item, props.connections)},
       {label: 'Type', render: item => item.spec.mode === 'multi' ? 'Multi' : 'Single'},
       {label: 'Nodes', render: item => clusterNodeCount(item)},
       {label: 'Status', render: item => <ResourceStatus resource={item} override={props.clusterActions[item.id]} />},
