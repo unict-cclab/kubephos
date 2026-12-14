@@ -195,7 +195,7 @@ func (plugin Plugin) Execute(ctx context.Context, step domain.PlanStep, secrets 
 	if err := plugin.builder().Retain(ctx, step); err != nil {
 		_ = log("warning", "Older images of the repository are not removed from the registry: "+err.Error())
 	} else {
-		_ = log("info", fmt.Sprintf("The registry keeps the latest %d images of the repository and frees the space of older ones every Sunday", keptImages))
+		_ = log("info", fmt.Sprintf("The registry keeps the latest %d images of the repository and frees the space of older ones and of interrupted builds every Sunday", keptImages))
 	}
 	artifact := autoscalersource.NewArtifact(descriptor, image.Reference, autoscalersource.Source{RepositoryURL: spec.RepositoryURL, Branch: spec.Branch, Commit: commit}, found)
 	return json.Marshal(result{Image: artifact})

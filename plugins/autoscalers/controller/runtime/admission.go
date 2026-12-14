@@ -41,7 +41,14 @@ func policyName(namespace, name string) string {
 }
 
 // admissionPolicy returns the policy of a run and its binding to the application namespace.
-func admissionPolicy(namespace, name string, metadata map[string]any) []map[string]any {
+// Besides the workloads, it covers their scale subresource and the HorizontalPodAutoscalers
+// the controller creates, so that the controller cannot scale itself, directly or through
+// an autoscaler: two controllers would scale the same workloads.
+// It also bounds the replicas the controller asks for, directly or through an autoscaler,
+// to replicaLimit, unless a workload already runs more: code that is not an autoscaler
+// cannot fill the cluster with pods. The bound is a safety ceiling, not the maximum of the
+// run, which the autoscaler reads and keeps by itself, as it sees fit.
+func admissionPolicy(namespace, name string, replicaLimit int, metadata map[string]any) []map[string]any {
 	policyMetadata := map[string]any{"name": policyName(namespace, name), "labels": metadata["labels"], "annotations": metadata["annotations"]}
 	user := "system:serviceaccount:" + namespace + ":" + name
 	policy := map[string]any{
@@ -50,19 +57,29 @@ func admissionPolicy(namespace, name string, metadata map[string]any) []map[stri
 			"failurePolicy": "Fail",
 			"matchConstraints": map[string]any{
 				"namespaceSelector": map[string]any{"matchLabels": map[string]string{"kubernetes.io/metadata.name": namespace}},
-				"resourceRules":     []map[string]any{{"apiGroups": []string{"apps"}, "apiVersions": []string{"*"}, "resources": []string{"deployments", "statefulsets"}, "operations": []string{"UPDATE"}}},
+				"resourceRules": []map[string]any{
+					{"apiGroups": []string{"apps"}, "apiVersions": []string{"*"}, "resources": []string{"deployments", "statefulsets", "deployments/scale", "statefulsets/scale"}, "operations": []string{"UPDATE"}},
+					{"apiGroups": []string{"autoscaling"}, "apiVersions": []string{"*"}, "resources": []string{"horizontalpodautoscalers"}, "operations": []string{"CREATE", "UPDATE"}},
+				},
 			},
 			"matchConditions": []map[string]string{{"name": "autoscaler", "expression": fmt.Sprintf("request.userInfo.username == %q", user)}},
 			"variables": []map[string]string{
 				{"name": "new", "expression": "object.spec.template"},
 				{"name": "old", "expression": "oldObject.spec.template"},
+				// workload holds for a change to a Deployment or StatefulSet itself, not to its scale.
+				{"name": "workload", "expression": "request.resource.resource != 'horizontalpodautoscalers' && request.subResource == ''"},
+				{"name": "replicas", "expression": replicasOf("object")},
+				{"name": "previous", "expression": "oldObject == null ? 0 : " + replicasOf("oldObject")},
 			},
 			"validations": []map[string]string{
-				{"expression": fmt.Sprintf("object.metadata.name != %q", name), "message": "The autoscaler may not change its own controller."},
-				{"expression": "object.spec.selector == oldObject.spec.selector", "message": "The autoscaler may not change the selector of a workload."},
-				{"expression": unchanged("variables.new", "variables.old", "metadata"), "message": "The autoscaler may not change the labels or annotations of the pods."},
-				{"expression": podUnchanged(), "message": "The autoscaler may change only the resources of the containers in the pod template."},
-				{"expression": containersUnchanged(), "message": "The autoscaler may change only the resources of the containers in the pod template."},
+				{"expression": fmt.Sprintf("request.resource.resource == 'horizontalpodautoscalers' ? !(object.spec.scaleTargetRef.kind == 'Deployment' && object.spec.scaleTargetRef.name == %q) : object.metadata.name != %q", name, name),
+					"message": "The autoscaler may not change or scale its own controller."},
+				{"expression": fmt.Sprintf("variables.replicas <= %d || variables.replicas <= variables.previous", replicaLimit),
+					"message": fmt.Sprintf("The autoscaler may not ask for more than %d replicas of a workload.", replicaLimit)},
+				{"expression": "!variables.workload || object.spec.selector == oldObject.spec.selector", "message": "The autoscaler may not change the selector of a workload."},
+				{"expression": "!variables.workload || " + unchanged("variables.new", "variables.old", "metadata"), "message": "The autoscaler may not change the labels or annotations of the pods."},
+				{"expression": "!variables.workload || " + podUnchanged(), "message": "The autoscaler may change only the resources of the containers in the pod template."},
+				{"expression": "!variables.workload || " + containersUnchanged(), "message": "The autoscaler may change only the resources of the containers in the pod template."},
 			},
 		},
 	}
@@ -71,6 +88,20 @@ func admissionPolicy(namespace, name string, metadata map[string]any) []map[stri
 		"spec": map[string]any{"policyName": policyName(namespace, name), "validationActions": []string{"Deny"}},
 	}
 	return []map[string]any{policy, binding}
+}
+
+// replicasOf is a CEL expression for the replicas an object asks for: the maximum of an
+// autoscaler, or the replicas of a workload or of its scale, 1 when left out.
+func replicasOf(object string) string {
+	return fmt.Sprintf("request.resource.resource == 'horizontalpodautoscalers' ? %[1]s.spec.maxReplicas : (has(%[1]s.spec.replicas) ? %[1]s.spec.replicas : 1)", object)
+}
+
+// replicaCeiling bounds the replicas of a workload.
+const replicaCeiling = 100
+
+// replicaLimit is the ceiling, or the maximum of the run when it allows more.
+func replicaLimit(settings Settings) int {
+	return max(settings.MaxReplicas, replicaCeiling)
 }
 
 // unchanged is a CEL expression that holds when the field is equal in both objects, or

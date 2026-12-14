@@ -21,44 +21,6 @@ var access = ocibuild.Access{Host: "harbor.example", CABundle: "CA", Username: "
 	{Source: "gcr.io", Repository: "harbor.example/gcr-proxy"},
 }}
 
-func TestTheBuildPodPushesToTheRegistryAndPullsThroughItsCaches(t *testing.T) {
-	pod := buildPod(access, ocibuild.Source{ContextPath: "autoscaler", Dockerfile: "Dockerfile", Commit: head}, "harbor.example/development/autoscalers/example:git-"+head[:12])
-	raw, _ := json.Marshal(pod)
-	var value struct {
-		Spec struct {
-			AutomountServiceAccountToken bool              `json:"automountServiceAccountToken"`
-			NodeSelector                 map[string]string `json:"nodeSelector"`
-			Containers                   []struct {
-				Image     string   `json:"image"`
-				Stdin     bool     `json:"stdin"`
-				StdinOnce bool     `json:"stdinOnce"`
-				Args      []string `json:"args"`
-			} `json:"containers"`
-		} `json:"spec"`
-	}
-	if err := json.Unmarshal(raw, &value); err != nil {
-		t.Fatal(err)
-	}
-	container := value.Spec.Containers[0]
-	if value.Spec.AutomountServiceAccountToken || value.Spec.NodeSelector["kubephos.dev/role"] != "management" || !container.Stdin || !container.StdinOnce || container.Image != kanikoImage {
-		t.Fatalf("unexpected build pod %s", raw)
-	}
-	for _, expected := range []string{
-		"--context=tar://stdin",
-		"--destination=harbor.example/development/autoscalers/example:git-" + head[:12],
-		"--registry-certificate=harbor.example=/kaniko/.docker/ca.crt",
-		"--registry-map=index.docker.io=harbor.example/dockerhub-proxy",
-		"--registry-map=gcr.io=harbor.example/gcr-proxy",
-	} {
-		if !slices.Contains(container.Args, expected) {
-			t.Fatalf("argument %s is missing: %v", expected, container.Args)
-		}
-	}
-	if strings.Contains(string(raw), "push-secret") {
-		t.Fatal("the pod carries the push credential instead of mounting its secret")
-	}
-}
-
 func TestTheBuildNamespaceHoldsOnlyTheBuildRobotAndReachesNoPrivateNetwork(t *testing.T) {
 	robotAccess := access
 	robotAccess.Username, robotAccess.Password = "robot$kubephos-builds+build-0123456789", "robot-secret"
@@ -67,7 +29,7 @@ func TestTheBuildNamespaceHoldsOnlyTheBuildRobotAndReachesNoPrivateNetwork(t *te
 		t.Fatal(err)
 	}
 	documents := strings.Split(string(raw), "\n---\n")
-	if len(documents) != 3 || !strings.Contains(documents[0], `"kind":"Namespace"`) || !strings.Contains(documents[0], `"pod-security.kubernetes.io/enforce":"baseline"`) {
+	if len(documents) != 3 || !strings.Contains(documents[0], `"kind":"Namespace"`) || !strings.Contains(documents[0], `"pod-security.kubernetes.io/enforce":"privileged"`) {
 		t.Fatalf("unexpected resources %s", raw)
 	}
 	var secret struct {
@@ -76,13 +38,13 @@ func TestTheBuildNamespaceHoldsOnlyTheBuildRobotAndReachesNoPrivateNetwork(t *te
 	if err := json.Unmarshal([]byte(documents[1]), &secret); err != nil {
 		t.Fatal(err)
 	}
-	if secret.StringData["ca.crt"] != "CA" || !strings.Contains(secret.StringData["config.json"], `"harbor.example"`) || strings.Contains(string(raw), "push-secret") {
+	if secret.StringData["ca.crt"] != "CA" || !strings.Contains(secret.StringData["config.json"], `"harbor.example"`) || secret.StringData["buildkitd.toml"] != buildkitConfig(robotAccess) || strings.Contains(string(raw), "push-secret") {
 		t.Fatalf("the build holds another credential than its robot: %v", secret.StringData)
 	}
 	policy := documents[2]
 	for _, expected := range []string{`"kind":"NetworkPolicy"`, `"podSelector":{}`, `"ingress":[]`, `"policyTypes":["Ingress","Egress"]`,
 		`"kubernetes.io/metadata.name":"kube-system"`, `"port":53`, `"cidr":"192.168.175.21/32"`, `"port":443`,
-		`"cidr":"0.0.0.0/0"`, `"10.0.0.0/8"`, `"172.16.0.0/12"`, `"192.168.0.0/16"`} {
+		`"cidr":"0.0.0.0/0"`, `"10.0.0.0/8"`, `"172.16.0.0/12"`, `"192.168.0.0/16"`, `{"ports":[{"port":80,"protocol":"TCP"},{"port":443,"protocol":"TCP"}],"to":[{"ipBlock":{"cidr":"0.0.0.0/0","except":`} {
 		if !strings.Contains(policy, expected) {
 			t.Fatalf("network policy is missing %s: %s", expected, policy)
 		}
@@ -142,5 +104,44 @@ func TestTheBuildContextIsSentWithoutGitMetadata(t *testing.T) {
 	}
 	if _, err := contextArchive(filepath.Join(root, "missing")); err == nil {
 		t.Fatal("a missing build context was accepted")
+	}
+}
+
+func TestTheBuildContextAndDockerfileStayInsideTheRepository(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	for name, content := range map[string]string{"autoscaler/Dockerfile": "FROM scratch\n", "autoscaler/docker/build.Dockerfile": "FROM scratch\n", "secret.Dockerfile": "FROM scratch\n"} {
+		if err := os.MkdirAll(filepath.Join(root, filepath.Dir(name)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(outside, "Dockerfile"), []byte("FROM scratch\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{"server": outside, "autoscaler/escape": outside, "autoscaler/linked.Dockerfile": filepath.Join(root, "secret.Dockerfile")} {
+		if err := os.Symlink(target, filepath.Join(root, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, accepted := range []ocibuild.Source{{ContextPath: "autoscaler", Dockerfile: "Dockerfile"}, {ContextPath: "autoscaler", Dockerfile: "docker/build.Dockerfile"}, {ContextPath: ".", Dockerfile: "autoscaler/Dockerfile"}} {
+		if directory, err := buildContext(root, accepted); err != nil || !strings.HasPrefix(directory, root) {
+			t.Fatalf("%+v: %s, %v", accepted, directory, err)
+		}
+	}
+	// A folder or a Dockerfile that is a symbolic link could reach the files of the server.
+	for _, refused := range []ocibuild.Source{
+		{ContextPath: "server", Dockerfile: "Dockerfile"},
+		{ContextPath: "autoscaler/escape", Dockerfile: "Dockerfile"},
+		{ContextPath: "autoscaler", Dockerfile: "escape/Dockerfile"},
+		{ContextPath: "autoscaler", Dockerfile: "linked.Dockerfile"},
+		{ContextPath: "autoscaler", Dockerfile: "missing"},
+		{ContextPath: "autoscaler", Dockerfile: "docker"},
+	} {
+		if _, err := buildContext(root, refused); err == nil {
+			t.Fatalf("%+v was accepted", refused)
+		}
 	}
 }

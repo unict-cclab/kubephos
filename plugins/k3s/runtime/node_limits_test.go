@@ -41,3 +41,15 @@ func TestNodeWatchLimitsApplyBeforeKubernetesInstallation(t *testing.T) {
 		t.Fatal("Kubernetes installation does not prepare node watcher limits first")
 	}
 }
+
+func TestOnlyManagementNodesArePreparedForRootlessImageBuilds(t *testing.T) {
+	management := installCommandWithLabels("agent", "node", "https://192.0.2.1:6443", "test-token", false, map[string]string{"kubephos.dev/role": "management"})
+	if !strings.Contains(management, "apparmor_parser -r "+imageBuildProfilePath) || !strings.Contains(management, "userns,") ||
+		!strings.Contains(management, "kubephos.dev/image-builds=rootless") || !strings.Contains(management, "--kubelet-arg 'pod-max-pids=4096'") || strings.Index(management, imageBuildProfilePath) > strings.Index(management, "https://get.k3s.io") {
+		t.Fatalf("the management node is not prepared before Kubernetes starts on it: %s", management)
+	}
+	application := installCommandWithLabels("agent", "node", "https://192.0.2.1:6443", "test-token", false, map[string]string{"kubephos.dev/role": "application"})
+	if strings.Contains(application, imageBuildProfile) || strings.Contains(application, imageBuildLabel) || strings.Contains(application, "pod-max-pids") {
+		t.Fatalf("an application node is prepared for image builds: %s", application)
+	}
+}

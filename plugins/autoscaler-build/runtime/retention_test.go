@@ -6,9 +6,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeHarbor answers the Harbor API calls of the retention setup and records the writes.
@@ -126,5 +128,64 @@ func TestHarborErrorsAreReported(t *testing.T) {
 	api.password = "wrong"
 	if err := api.keepLatestImages(context.Background(), "development"); err == nil || !strings.Contains(err.Error(), "401") {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestInterruptedAndSharedBuildProjectsAreRemovedButNotRunningOnes(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	stored := map[string][]string{
+		"kubephos-builds":           {"kubephos-builds/autoscalers/old"},
+		"kubephos-build-00000000aa": {"kubephos-build-00000000aa/autoscalers/example"},
+		"kubephos-build-00000000bb": {"kubephos-build-00000000bb/autoscalers/example"},
+		"kubephos-build-notabuild":  {"kubephos-build-notabuild/keep"},
+	}
+	created := map[string]time.Time{"kubephos-builds": now.Add(-24 * time.Hour), "kubephos-build-00000000aa": now.Add(-3 * time.Hour), "kubephos-build-00000000bb": now.Add(-10 * time.Minute), "kubephos-build-notabuild": now.Add(-48 * time.Hour)}
+	deleted := []string{}
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		path := strings.TrimPrefix(request.URL.EscapedPath(), "/api/v2.0")
+		switch {
+		case request.Method == http.MethodGet && path == "/projects":
+			if request.URL.Query().Get("name") != "kubephos-build" {
+				http.Error(response, "unfiltered", http.StatusTeapot)
+				return
+			}
+			projects := []map[string]any{}
+			for name := range stored {
+				projects = append(projects, map[string]any{"name": name, "creation_time": created[name].Format(time.RFC3339)})
+			}
+			_ = json.NewEncoder(response).Encode(projects)
+		case request.Method == http.MethodGet && strings.HasSuffix(path, "/repositories"):
+			project := strings.TrimSuffix(strings.TrimPrefix(path, "/projects/"), "/repositories")
+			repositories := []map[string]string{}
+			for _, name := range stored[project] {
+				repositories = append(repositories, map[string]string{"name": name})
+			}
+			_ = json.NewEncoder(response).Encode(repositories)
+		case request.Method == http.MethodDelete && strings.Contains(path, "/repositories/"):
+			project, _, _ := strings.Cut(strings.TrimPrefix(path, "/projects/"), "/repositories/")
+			deleted = append(deleted, path)
+			stored[project] = nil
+		case request.Method == http.MethodDelete:
+			project := strings.TrimPrefix(path, "/projects/")
+			deleted = append(deleted, path)
+			delete(stored, project)
+		default:
+			http.Error(response, "unexpected", http.StatusTeapot)
+		}
+	}))
+	defer server.Close()
+	api := harborAPI{base: server.URL + "/api/v2.0", client: server.Client(), username: "admin", password: "secret"}
+	if err := api.removeLeftoverBuilds(context.Background(), now); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(deleted)
+	expected := []string{
+		"/projects/kubephos-build-00000000aa",
+		"/projects/kubephos-build-00000000aa/repositories/autoscalers%252Fexample",
+		"/projects/kubephos-builds",
+		"/projects/kubephos-builds/repositories/autoscalers%252Fold",
+	}
+	if !slices.Equal(deleted, expected) {
+		t.Fatalf("deleted %v", deleted)
 	}
 }

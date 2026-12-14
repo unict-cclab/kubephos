@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
+	"strings"
+	"time"
 
 	"kubephos.dev/kubephos/internal/domain"
 	ocibuild "kubephos.dev/kubephos/plugins/oci-build/runtime"
@@ -15,7 +18,8 @@ import (
 // The managed registry keeps the latest images of each autoscaler repository: a retention
 // rule of the registry project deletes the older ones every week, and the garbage
 // collection that follows frees their space. Every build sets both up through the Harbor
-// API, so registries installed before get them too.
+// API, so registries installed before get them too, and removes the staging projects
+// that builds interrupted by a restart of KubePhos left behind.
 const (
 	// keptImages is how many of the latest pushed images each repository keeps.
 	keptImages = 3
@@ -81,7 +85,64 @@ func (clusterBuilder) Retain(ctx context.Context, step domain.PlanStep) error {
 	if err := api.keepLatestImages(ctx, target.Access().Project); err != nil {
 		return err
 	}
+	if err := api.removeLeftoverBuilds(ctx, time.Now()); err != nil {
+		return err
+	}
 	return api.scheduleCollection(ctx)
+}
+
+// legacyBuildProject is the staging project all builds shared before each had its own.
+const legacyBuildProject = "kubephos-builds"
+
+var buildProjectName = regexp.MustCompile(`^kubephos-build-[0-9a-f]{10}$`)
+
+// removeLeftoverBuilds deletes, with their images, the staging projects of builds that
+// ended long ago, and the project builds shared before. A build removes its own project
+// when it ends; one is left only when KubePhos stopped during the build, whose pod has
+// stopped by then.
+func (api harborAPI) removeLeftoverBuilds(ctx context.Context, now time.Time) error {
+	const pageSize = 100
+	for page := 1; ; page++ {
+		var projects []struct {
+			Name         string    `json:"name"`
+			CreationTime time.Time `json:"creation_time"`
+		}
+		if err := api.call(ctx, http.MethodGet, fmt.Sprintf("/projects?name=kubephos-build&page=%d&page_size=%d", page, pageSize), nil, &projects, http.StatusOK); err != nil {
+			return err
+		}
+		for _, project := range projects {
+			leftover := project.Name == legacyBuildProject || buildProjectName.MatchString(project.Name) && now.Sub(project.CreationTime) > 2*buildTimeout
+			if !leftover {
+				continue
+			}
+			if err := api.deleteProjectWithImages(ctx, project.Name); err != nil {
+				return err
+			}
+		}
+		if len(projects) < pageSize {
+			return nil
+		}
+	}
+}
+
+// deleteProjectWithImages deletes the repositories of a project, then the project.
+func (api harborAPI) deleteProjectWithImages(ctx context.Context, project string) error {
+	for {
+		var repositories []struct {
+			Name string `json:"name"`
+		}
+		if err := api.call(ctx, http.MethodGet, "/projects/"+url.PathEscape(project)+"/repositories?page_size=100", nil, &repositories, http.StatusOK, http.StatusNotFound); err != nil {
+			return err
+		}
+		if len(repositories) == 0 {
+			return api.deleteProject(ctx, project)
+		}
+		for _, repository := range repositories {
+			if err := api.deleteRepository(ctx, project, strings.TrimPrefix(repository.Name, project+"/")); err != nil {
+				return err
+			}
+		}
+	}
 }
 
 // keepLatestImages adds the autoscaler rule to the retention policy of the project, or

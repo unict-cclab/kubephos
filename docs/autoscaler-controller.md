@@ -44,22 +44,40 @@ In a configuration, under **Scheduling and scaling settings → Autoscaler**, ch
 
 When a run reaches this step, it first resolves the latest commit of the branch,
 reads `kubephos-autoscaler.yaml` from that commit, and builds the image in the cluster of
-the run. KubePhos sends the code of the build context to a temporary Kaniko pod on the
-management nodes, which builds it without privileges, pulls base images through the
-Harbor caches and pushes the image to a staging project of Harbor, with a robot made for
-that build alone. The pod reaches only the cluster DNS, Harbor and public Internet
-addresses: not the cluster, nor private networks. KubePhos then copies the image,
-unchanged, to the project clusters pull from; the pod, its namespace, the robot and the
-staged copy are removed. The first build of a commit takes a few minutes, as long as
-the `RUN` steps of its Dockerfile need, and they may download packages from the
-Internet. A commit built once is reused by
-the next runs, which then start at once. The result of the run records the commit, so
-every result names the code that produced it. If the build fails, the run stops: it
-never falls back to an older commit. For final results, enter a **Pinned
-commit**: every run then builds that commit instead of the branch.
+the run. KubePhos sends the code of the build context to a temporary pod of
+[BuildKit](https://github.com/moby/buildkit), the builder of Docker, in its rootless mode.
+The pod runs on a management node as an unprivileged user (UID 1000), never root on the
+node, and builds inside a user namespace of its own. It pulls base images through the
+Harbor caches and pushes the image to a staging project of Harbor made for that build
+alone, with a robot that can reach only that project: a build can neither read the code
+of other builds nor replace their images. BuildKit itself is pinned by digest, and the
+pod stops on its own 50 minutes after it starts, even if KubePhos could not remove it. It reaches only the cluster DNS, Harbor and public Internet addresses:
+not the cluster, nor private networks. KubePhos then copies the image, unchanged, to the
+project clusters pull from; the pod, its namespace, the robot and the staging project
+are removed. The build context and the Dockerfile must be real folders and files of the
+repository: a symbolic link on their path stops the build, so that a repository can never
+make KubePhos send files of its own server to the build. The first build of a commit takes a few minutes, as long as the `RUN` steps of
+its Dockerfile need, and they may download packages from the Internet. A commit built
+once is reused by the next runs, which then start at once. The result of the run
+records the commit, so every result names the code that produced it. If the build
+fails, the run stops: it never falls back to an older commit. For final results, enter a
+**Pinned commit**: every run then builds that commit instead of the branch.
+
+**What the management nodes need.** Ubuntu 24.04 lets a program create a user namespace
+only when its AppArmor profile allows it. When KubePhos creates a cluster, it loads the
+profile `kubephos-buildkit` on the management nodes and labels them
+`kubephos.dev/image-builds=rootless`; only build pods use that profile, and the
+restriction stays in force for every other process. The build pod also runs without the
+default seccomp profile, which forbids user namespaces, so its namespace allows the
+`privileged` pod security level; the pod itself is not privileged. Clusters created
+before builds used BuildKit lack the profile: their runs stop before the build and ask
+to recreate the cluster.
 
 Harbor keeps the 3 latest images of each repository. Every Sunday it deletes older ones
-at 02:00 and frees their space at 03:00; a run of an older commit builds it again.
+at 02:00 and frees their space at 03:00; a run of an older commit builds it again. Every
+build also removes the staging projects that builds interrupted by a restart of KubePhos
+left behind, once they are older than 90 minutes, and the `kubephos-builds` project that
+all builds shared before each had its own.
 
 The descriptor travels with the code, so code and instructions always match:
 
@@ -126,11 +144,14 @@ environment variables:
 | `KUBEPHOS_INTERVAL_SECONDS` | How often to decide, in seconds. |
 | `KUBEPHOS_MIN_REPLICAS`, `KUBEPHOS_MAX_REPLICAS` | The replica bounds to keep, each only when it is set. |
 | `KUBEPHOS_PROMETHEUS_URL` | The Prometheus of KubePhos observability, with the metrics of the cluster and of the application. |
-| `HOME` | `/tmp`, the only writable folder. |
+| `HOME` | `/tmp`, which is writable, like `/data`. |
 
 The replica bounds are optional. Leave them empty when your code keeps bounds of its own:
 their variables are then not set. For a fair match against HPA, set the same bounds and
-read them in the code; KubePhos passes them but does not enforce them.
+read them in the code: KubePhos passes them but leaves them to the autoscaler. It only
+keeps a safety ceiling: the autoscaler may not ask for more than 100 replicas of a
+workload, or the maximum when it is higher, directly or through a
+HorizontalPodAutoscaler, unless the workload already runs more.
 
 The **parameters** are a JSON object of names and plain values; each becomes one more
 environment variable. Strings pass as they are, numbers and booleans as written:
@@ -152,7 +173,8 @@ its descriptor asks for:
 
 - read Deployments and StatefulSets, scale them, and change their container resources,
   update strategy and annotations. An admission policy rejects any other change, such as
-  an image, a command or a volume, and any change to its own Deployment;
+  an image, a command or a volume, and any change to its own Deployment, which it may
+  not scale either, directly or through a HorizontalPodAutoscaler;
 - read pods and resize them in place (Kubernetes 1.33 or later);
 - create, change and delete HorizontalPodAutoscalers, for instance to learn from them;
 - read pod metrics.
@@ -162,10 +184,31 @@ connect to it, and it can connect only to the Kubernetes API, the cluster DNS an
 Prometheus of KubePhos, not to other workloads or the Internet. Install every dependency
 in the image: the autoscaler cannot download anything while it runs.
 
-The pod runs as an unprivileged user (UID and GID 65532) on a read-only file system, with
-`/tmp` writable and up to 1 GiB, 100m CPU and 128 MiB of memory requested, and at most one
-CPU and 512 MiB. It runs on the management nodes, outside the service mesh, so it does
-not take resources from the application it measures.
+The pod runs as an unprivileged user (UID and GID 65532) in a user namespace of its own,
+whose users have no rights on the node, on a read-only file system, with `/tmp` and
+`/data` writable and up to 1 GiB each, 100m CPU and 128 MiB of memory requested, and at most one CPU and
+512 MiB. It runs on the management nodes, outside the service mesh, so it does not take
+resources from the application it measures. Its requests to the Kubernetes API are served
+at the low priority of service accounts, and **Runs** shows at most the last 200 lines of
+its log, each cut at 4 KiB.
+
+## What a malicious repository cannot do
+
+A repository may hold code that is not an autoscaler at all. Every step is bounded so
+that such code harms, at most, the run that builds it:
+
+| Where | Limit |
+| --- | --- |
+| KubePhos server | Reads HTTPS repositories on the allowed hosts only, one commit, within 10 minutes; ignores hooks, submodules, Git LFS and the Git configuration of the server; never follows a symbolic link out of the repository; reads a descriptor of at most 64 KiB. |
+| Build | Runs as an unprivileged user on a management node, for at most 45 minutes, with 2 CPUs, 4 GiB of memory, 24 GiB of disk and 4096 processes. Reaches only the cluster DNS, Harbor and public addresses on ports 80 and 443. |
+| Harbor | Each build has its own project, of at most 10 GiB, and a robot valid for that project for a day; both are removed after the build. |
+| Permissions | Only those the descriptor asks for and the Catalog approved; a commit asking for more stops its run. |
+| Autoscaler | See above: its own user namespace, a closed network, no secrets, no other namespace, no change to what the pods run, at most 100 replicas of a workload, and nothing it can do to its own controller. |
+
+What remains: during the build, the code runs with the user namespaces of the node
+enabled for it and may download from the Internet; during the run, it may scale and
+resize the workloads of its application within those bounds. Connect only repositories
+you trust.
 
 ## Lifecycle
 
@@ -177,7 +220,8 @@ not take resources from the application it measures.
   to standard output.
 - At the end of the run, KubePhos stops the pod, which gets `SIGTERM` and 30 seconds to
   undo what it created, such as HorizontalPodAutoscalers, then removes the pod and its
-  permissions. Anything the autoscaler keeps in `/tmp` is lost: every run starts afresh.
+  permissions. Anything the autoscaler keeps in `/tmp` or `/data` is lost: every run
+  starts afresh.
 
 ## A minimal image
 

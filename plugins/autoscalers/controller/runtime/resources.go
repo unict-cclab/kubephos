@@ -106,7 +106,7 @@ func resources(input stepInput, application applicationDeployment, binding targe
 	labels := map[string]string{"app.kubernetes.io/name": "kubephos-autoscaler", "app.kubernetes.io/managed-by": "kubephos", controllerLabel: input.Name}
 	metadata := map[string]any{"name": input.Name, "namespace": namespace, "labels": labels, "annotations": map[string]string{ownershipKey: input.Marker}}
 	// The admission policy comes first, so that the permissions are never granted without it.
-	objects := admissionPolicy(namespace, input.Name, metadata)
+	objects := admissionPolicy(namespace, input.Name, replicaLimit(input.Settings), metadata)
 	objects = append(objects, []map[string]any{
 		{"apiVersion": "v1", "kind": "ServiceAccount", "metadata": metadata},
 		{"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role", "metadata": metadata, "rules": rules(input.Permissions)},
@@ -159,16 +159,22 @@ func hostCIDR(ip string) string {
 func deployment(input stepInput, labels map[string]string, environment []map[string]string) map[string]any {
 	container := map[string]any{
 		"name": containerName, "image": input.Image, "imagePullPolicy": "IfNotPresent", "env": environment,
-		"volumeMounts":    []map[string]any{{"name": "scratch", "mountPath": "/tmp"}},
+		"volumeMounts":    []map[string]any{{"name": "scratch", "mountPath": "/tmp"}, {"name": "data", "mountPath": "/data"}},
 		"resources":       map[string]any{"requests": map[string]string{"cpu": "100m", "memory": "128Mi"}, "limits": map[string]string{"cpu": "1", "memory": "512Mi"}},
 		"securityContext": map[string]any{"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": map[string]any{"drop": []string{"ALL"}}},
 	}
 	pod := map[string]any{
 		"serviceAccountName": input.Name,
-		"nodeSelector":       map[string]string{"kubephos.dev/role": "management"},
-		"securityContext":    map[string]any{"runAsNonRoot": true, "runAsUser": runAsUser, "runAsGroup": runAsUser, "fsGroup": runAsUser, "seccompProfile": map[string]string{"type": "RuntimeDefault"}},
-		"containers":         []map[string]any{container},
-		"volumes":            []map[string]any{{"name": "scratch", "emptyDir": map[string]string{"sizeLimit": "1Gi"}}},
+		"enableServiceLinks": false,
+		// The pod runs in a user namespace of its own: its users are not users of the node,
+		// so code that escaped the container would have no rights there.
+		"hostUsers":       false,
+		"nodeSelector":    map[string]string{"kubephos.dev/role": "management"},
+		"securityContext": map[string]any{"runAsNonRoot": true, "runAsUser": runAsUser, "runAsGroup": runAsUser, "fsGroup": runAsUser, "seccompProfile": map[string]string{"type": "RuntimeDefault"}},
+		"containers":      []map[string]any{container},
+		// /tmp and /data are the only writable folders, emptied after each run: many programs
+		// keep their files in /data, and run as they are.
+		"volumes": []map[string]any{{"name": "scratch", "emptyDir": map[string]string{"sizeLimit": "1Gi"}}, {"name": "data", "emptyDir": map[string]string{"sizeLimit": "1Gi"}}},
 	}
 	podLabels := map[string]string{"istio.io/dataplane-mode": "none"}
 	for key, value := range labels {

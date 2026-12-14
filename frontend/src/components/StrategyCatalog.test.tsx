@@ -127,6 +127,8 @@ describe('catalog categories', () => {
     expect(screen.queryByRole('textbox', {name: 'Image'})).not.toBeInTheDocument()
     expect(screen.getByText('How to prepare your repository')).toBeInTheDocument()
     expect(screen.getByLabelText('descriptor template')).toHaveTextContent('kind: Autoscaler')
+    expect(screen.getByRole('region', {name: 'How the image is built'})).toHaveTextContent('Its own Harbor project and robot')
+    expect(screen.getByRole('region', {name: 'How the image is built'})).toHaveTextContent('The 3 latest images of each repository')
     fireEvent.click(screen.getByRole('tab', {name: 'kubephos-entrypoint.sh'}))
     expect(screen.getByRole('button', {name: 'Copy entrypoint template'})).toBeInTheDocument()
     fireEvent.change(screen.getByRole('textbox', {name: 'Name'}), {target: {value: 'cb'}})

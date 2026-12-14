@@ -143,6 +143,9 @@ func collectStrategyLogs(ctx context.Context, targets []strategyLogTarget, kubec
 			defer cancel()
 			lines, err := history(historyContext, kubeconfig, target.LokiQuery, start, end)
 			if err == nil && len(lines) > 0 {
+				for index := range lines {
+					lines[index] = clipLine(lines[index])
+				}
 				item.State, item.Lines, item.Message = "available", lines, ""
 			}
 		}()
@@ -237,7 +240,7 @@ func strategyLogTargetFromArtifact(kind, title string, raw []byte) (strategyLogT
 		resource := "deployment/" + artifact.Metadata.Name
 		return strategyLogTarget{
 			pipelineStrategyLog: pipelineStrategyLog{Kind: kind, Title: title, Namespace: artifact.Spec.Namespace, Resource: resource, State: "waiting", Lines: []string{}},
-			Args:                []string{"logs", resource, "-n", artifact.Spec.Namespace, "-c", "autoscaler", "--tail=200", "--timestamps=true"},
+			Args:                []string{"logs", resource, "-n", artifact.Spec.Namespace, "-c", "autoscaler", "--tail=200", "--timestamps=true", "--limit-bytes=" + strconv.Itoa(logByteLimit)},
 			LokiQuery:           `{namespace=` + strconv.Quote(artifact.Spec.Namespace) + `,container="autoscaler",pod=~` + strconv.Quote("^"+regexp.QuoteMeta(artifact.Metadata.Name)+"-.+$") + `}`,
 		}, nil
 	}
@@ -373,12 +376,26 @@ func strategyRuntimeResourceName(prefix, target string) string {
 	return strings.TrimRight(value, "-")
 }
 
+// logByteLimit and logLineLimit bound what the log of a strategy shows: code that writes
+// huge lines cannot slow down KubePhos or the browser.
+const (
+	logByteLimit = 1 << 20
+	logLineLimit = 4096
+)
+
 func nonEmptyLines(value string) []string {
 	lines := []string{}
 	for _, line := range strings.Split(strings.ReplaceAll(value, "\r\n", "\n"), "\n") {
 		if strings.TrimSpace(line) != "" {
-			lines = append(lines, line)
+			lines = append(lines, clipLine(line))
 		}
 	}
 	return lines
+}
+
+func clipLine(line string) string {
+	if len(line) <= logLineLimit {
+		return line
+	}
+	return strings.ToValidUTF8(line[:logLineLimit], "") + " …"
 }

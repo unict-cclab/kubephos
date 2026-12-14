@@ -286,7 +286,7 @@ func TestTheControllerMayChangeOnlyReplicasAndResourcesOfItsApplication(t *testi
 	spec := policy["spec"].(map[string]any)
 	condition := marshal(t, spec["matchConditions"])
 	scope := marshal(t, spec["matchConstraints"])
-	if spec["failurePolicy"] != "Fail" || !strings.Contains(string(condition), `system:serviceaccount:online-boutique:`+input.Name) || !strings.Contains(string(scope), `"kubernetes.io/metadata.name":"online-boutique"`) || !strings.Contains(string(scope), `"resources":["deployments","statefulsets"]`) {
+	if spec["failurePolicy"] != "Fail" || !strings.Contains(string(condition), `system:serviceaccount:online-boutique:`+input.Name) || !strings.Contains(string(scope), `"kubernetes.io/metadata.name":"online-boutique"`) || !strings.Contains(string(scope), `"resources":["deployments","statefulsets","deployments/scale","statefulsets/scale"]`) || !strings.Contains(string(scope), `"resources":["horizontalpodautoscalers"]`) {
 		t.Fatalf("the policy does not bind the controller of the run to its namespace: %s %s", condition, scope)
 	}
 	if binding := policyBinding["spec"].(map[string]any); binding["policyName"] != policyName("online-boutique", input.Name) || fmt.Sprint(binding["validationActions"]) != "[Deny]" {
@@ -301,8 +301,8 @@ func TestTheControllerMayChangeOnlyReplicasAndResourcesOfItsApplication(t *testi
 	if strings.Contains(rules, "has(c.resources)") || strings.Contains(rules, "has(c.resizePolicy)") {
 		t.Fatalf("the policy keeps the controller from changing container resources: %s", rules)
 	}
-	if !strings.Contains(rules, `object.metadata.name != \"`+input.Name+`\"`) {
-		t.Fatalf("the controller may change its own deployment: %s", rules)
+	if !strings.Contains(rules, `object.metadata.name != \"`+input.Name+`\"`) || !strings.Contains(rules, `object.spec.scaleTargetRef.name == \"`+input.Name+`\"`) {
+		t.Fatalf("the controller may change or scale its own deployment: %s", rules)
 	}
 }
 
@@ -401,4 +401,30 @@ func marshal(t *testing.T, value any) json.RawMessage {
 		t.Fatal(err)
 	}
 	return raw
+}
+
+func TestTheControllerRunsInItsOwnUserNamespaceAndBoundsReplicas(t *testing.T) {
+	input, application, binding := fixture()
+	raw, err := resources(input, application, binding, network{API: []endpoint{{IP: "10.0.0.10", Port: 6443}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	objects := documents(t, raw)
+	pod := kind(t, objects, "Deployment")["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
+	if pod["hostUsers"] != false || pod["enableServiceLinks"] != false {
+		t.Fatalf("the controller shares the users of the node or sees the services: %v", pod)
+	}
+	if mounts := string(marshal(t, pod["containers"].([]any)[0].(map[string]any)["volumeMounts"])); !strings.Contains(mounts, `"mountPath":"/tmp"`) || !strings.Contains(mounts, `"mountPath":"/data"`) {
+		t.Fatalf("the controller cannot write to /tmp and /data: %s", mounts)
+	}
+	rules := string(marshal(t, kind(t, objects, "ValidatingAdmissionPolicy")["spec"]))
+	if !strings.Contains(rules, `variables.replicas \u003c= 100 ||`) {
+		t.Fatalf("the replicas are not bounded by the ceiling: %s", rules)
+	}
+	// The maximum of the run is the autoscaler's to keep: it only raises the ceiling.
+	for settings, expected := range map[Settings]int{{MaxReplicas: 10}: replicaCeiling, {}: replicaCeiling, {MaxReplicas: 500}: 500} {
+		if limit := replicaLimit(settings); limit != expected {
+			t.Fatalf("replicaLimit(%+v) = %d, want %d", settings, limit, expected)
+		}
+	}
 }

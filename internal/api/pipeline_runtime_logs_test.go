@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestStrategyLogTargetFromArtifact(t *testing.T) {
@@ -133,5 +134,13 @@ func TestCollectStrategyLogsFallsBackWithoutDiscardingOtherTargets(t *testing.T)
 	items := collectStrategyLogs(context.Background(), targets, "config", nil, time.Time{}, time.Time{}, run, history)
 	if items[0].Lines[0] != "live entry" || items[1].Lines[0] != "archived entry" || items[2].State != "waiting" {
 		t.Fatalf("unexpected results: %#v", items)
+	}
+}
+
+func TestStrategyLogLinesAreBounded(t *testing.T) {
+	long := strings.Repeat("é", logLineLimit)
+	lines := nonEmptyLines("short\n\n" + long + "\n")
+	if len(lines) != 2 || lines[0] != "short" || len(lines[1]) > logLineLimit+len(" …") || !strings.HasSuffix(lines[1], " …") || !utf8.ValidString(lines[1]) {
+		t.Fatalf("unexpected lines: %d %q", len(lines), lines[0])
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"regexp"
 	"sort"
@@ -449,7 +450,7 @@ func (p Plugin) Verify(ctx context.Context, step domain.PlanStep, raw json.RawMe
 		return domain.HealthReport{}, err
 	}
 	if step.Cleanup {
-		command := "test ! -x /usr/local/bin/k3s && test ! -e /etc/systemd/system/k3s.service && test ! -e /etc/systemd/system/k3s-agent.service && test ! -e /etc/rancher/k3s/registries.yaml && test ! -e /etc/rancher/k3s/kubephos-registry-ca.crt && test ! -e /usr/local/share/ca-certificates/kubephos-registry-ca.crt"
+		command := "test ! -x /usr/local/bin/k3s && test ! -e /etc/systemd/system/k3s.service && test ! -e /etc/systemd/system/k3s-agent.service && test ! -e /etc/rancher/k3s/registries.yaml && test ! -e /etc/rancher/k3s/kubephos-registry-ca.crt && test ! -e /usr/local/share/ca-certificates/kubephos-registry-ca.crt && test ! -e " + imageBuildProfilePath
 		if err := runAll(ctx, p.runner(), machines.Spec.Machines, access, func(machine, int) string { return command }); err != nil {
 			return unhealthy("K3s cleanup verification failed: "+err.Error(), "installation", "present"), nil
 		}
@@ -509,7 +510,7 @@ func (p Plugin) Cleanup(ctx context.Context, step domain.PlanStep, _ json.RawMes
 	if err := log("warning", "Removing the incomplete K3s installation from the reserved machines"); err != nil {
 		return err
 	}
-	command := "if [ -x /usr/local/bin/k3s-agent-uninstall.sh ]; then sudo /usr/local/bin/k3s-agent-uninstall.sh; elif [ -x /usr/local/bin/k3s-uninstall.sh ]; then sudo /usr/local/bin/k3s-uninstall.sh; fi; sudo rm -f /etc/rancher/k3s/registries.yaml /etc/rancher/k3s/kubephos-registry-ca.crt /usr/local/share/ca-certificates/kubephos-registry-ca.crt; sudo update-ca-certificates >/dev/null"
+	command := "if [ -x /usr/local/bin/k3s-agent-uninstall.sh ]; then sudo /usr/local/bin/k3s-agent-uninstall.sh; elif [ -x /usr/local/bin/k3s-uninstall.sh ]; then sudo /usr/local/bin/k3s-uninstall.sh; fi; sudo rm -f /etc/rancher/k3s/registries.yaml /etc/rancher/k3s/kubephos-registry-ca.crt /usr/local/share/ca-certificates/kubephos-registry-ca.crt; sudo update-ca-certificates >/dev/null; if [ -e " + imageBuildProfilePath + " ]; then sudo apparmor_parser -R " + imageBuildProfilePath + " 2>/dev/null || true; sudo rm -f " + imageBuildProfilePath + "; fi"
 	return runAll(ctx, p.runner(), machines.Spec.Machines, access, func(machine, int) string { return command })
 }
 
@@ -872,6 +873,13 @@ func installCommandWithLabels(role, nodeName, server, token string, first bool, 
 	} else {
 		arguments += " --server " + shellQuote(server)
 	}
+	prepare := NodeWatchLimitsCommand()
+	if labels["kubephos.dev/role"] == "management" {
+		labels = maps.Clone(labels)
+		labels[imageBuildLabel] = "rootless"
+		prepare += " &&\n" + imageBuildProfileCommand()
+		arguments += " --kubelet-arg " + shellQuote("pod-max-pids="+strconv.Itoa(managementPodProcesses))
+	}
 	keys := make([]string, 0, len(labels))
 	for key := range labels {
 		keys = append(keys, key)
@@ -880,7 +888,7 @@ func installCommandWithLabels(role, nodeName, server, token string, first bool, 
 	for _, key := range keys {
 		arguments += " --node-label " + shellQuote(key+"="+labels[key])
 	}
-	return NodeWatchLimitsCommand() + " &&\n" + "curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION=" + shellQuote(k3sVersion) + " K3S_TOKEN=" + shellQuote(token) + " sh -s - " + arguments
+	return prepare + " &&\n" + "curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION=" + shellQuote(k3sVersion) + " K3S_TOKEN=" + shellQuote(token) + " sh -s - " + arguments
 }
 
 func shellQuote(value string) string {
