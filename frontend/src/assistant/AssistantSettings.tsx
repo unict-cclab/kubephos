@@ -68,7 +68,7 @@ export function AssistantSettings({session, connections, templates, users}: {ses
     })
   }
 
-  if (!state) return <><ResourceListHeading title="Angelo" icon="assistant" /><article className="detail-page-card"><ErrorFeedback message={error} />{!error && <p role="status">Loading assistant settings…</p>}</article></>
+  if (!state) return <><ResourceListHeading title="Angelo-AI" icon="assistant" /><article className="detail-page-card"><ErrorFeedback message={error} />{!error && <p role="status">Loading assistant settings…</p>}</article></>
   const summary = {
     disconnected: ['Angelo is not connected', 'Create an AI server on Proxmox, or connect a model server you already run.'],
     preparing: ['Your AI server is being prepared', `KubePhos is creating the machine, installing the model server and downloading ${state.model}. This takes a while; you can leave this page.`],
@@ -77,7 +77,7 @@ export function AssistantSettings({session, connections, templates, users}: {ses
     disabled: ['Angelo is turned off', 'Its connection is saved, but users cannot chat with it.'],
   }[state.status]
 
-  return <>{confirmationDialog}<ResourceListHeading title="Angelo" icon="assistant" /><article className="detail-page-card assistant-settings">
+  return <>{confirmationDialog}<ResourceListHeading title="Angelo-AI" icon="assistant" /><article className="detail-page-card assistant-settings">
     <div className="assistant-summary" data-status={state.status} role="status">
       <span className="assistant-avatar"><AngeloLogo /></span>
       <span><strong>{summary[0]}</strong><span>{summary[1]}</span></span>

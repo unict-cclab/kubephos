@@ -23,7 +23,7 @@ import {ConnectionDetailsPage} from './ConnectionDetailsPage'
 import type {SectionIconKind} from './SectionIcon'
 import {SetupJourney, setupSteps} from './SetupJourney'
 import {ResourceAction} from './ResourceAction'
-import {UsersView} from './UsersView'
+import {UsersView} from '../users/UsersView'
 import {RequestsView} from './RequestsView'
 const TelegramAdministration = lazy(() => import('./TelegramSettings').then(module => ({default: module.TelegramAdministration})))
 const AssistantSettings = lazy(() => import('../assistant/AssistantSettings').then(module => ({default: module.AssistantSettings})))

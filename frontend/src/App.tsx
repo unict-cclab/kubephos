@@ -14,7 +14,7 @@ import type {Application, Session, View} from './types'
 import {retriesOnlyClusterMesh} from './clusterRetry'
 import {hashView} from './detailRoute'
 import {administratorView, currentSection, isNavigableView, navigationTargets, visibleNavigation} from './navigation'
-import {AccountMenu} from './components/AccountMenu'
+import {AccountMenu} from './users/AccountMenu'
 import {SectionContext} from './components/ResourceListHeading'
 import {CommandPalette, isPaletteShortcut, paletteShortcut} from './components/CommandPalette'
 import {forgetConversation} from './assistant/storage'
@@ -239,7 +239,7 @@ function PlatformApp() {
         <div id="main-navigation" className={`app-sidebar-body${mobileNavigationOpen ? ' is-open' : ''}`}>
           <button type="button" className="app-jump" title={railCollapsed ? 'Jump to…' : undefined} aria-label={railCollapsed ? 'Jump to…' : undefined} onClick={() => setPaletteOpen(true)}><ActionIcon name="search" /><span>Jump to…</span><kbd>{paletteShortcut()}</kbd></button>
           <SidebarNavigation sections={navigationSections} view={view} navigate={navigate} collapsed={railCollapsed} expandSidebar={() => collapseNavigation(false)} badges={isAdmin ? {requests: data.adminRequests.filter(item => item.status === 'open').length} : {}} />
-          <AccountMenu session={session} username={session.user?.username ?? 'Account'} isAdmin={isAdmin} version={data.system?.version} refreshing={refreshing} refresh={() => void load(false)} signOut={() => void logout()} />
+          <AccountMenu session={session} username={session.user?.username ?? 'Account'} avatar={session.user?.avatar} onAvatarChange={avatar => setSession(current => current?.user ? {...current, user: {...current.user, avatar: avatar || undefined}} : current)} isAdmin={isAdmin} version={data.system?.version} refreshing={refreshing} refresh={() => void load(false)} signOut={() => void logout()} />
         </div>
       </aside>
       <main className="app-main">

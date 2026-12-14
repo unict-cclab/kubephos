@@ -399,14 +399,16 @@ type AuditEvent struct {
 }
 
 type User struct {
-	ID         string    `json:"id"`
-	Username   string    `json:"username"`
-	ExternalID string    `json:"-"`
-	Email      string    `json:"email,omitempty"`
-	Role       string    `json:"role"`
-	Enabled    bool      `json:"enabled"`
-	CreatedAt  time.Time `json:"createdAt"`
-	UpdatedAt  time.Time `json:"updatedAt"`
+	ID         string `json:"id"`
+	Username   string `json:"username"`
+	ExternalID string `json:"-"`
+	Email      string `json:"email,omitempty"`
+	// Avatar is the seed of the avatar the person picked, empty for the initial.
+	Avatar    string    `json:"avatar,omitempty"`
+	Role      string    `json:"role"`
+	Enabled   bool      `json:"enabled"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 
 type ClusterUserAssignment struct {

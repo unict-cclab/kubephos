@@ -102,6 +102,7 @@ func NewServer(store *storage.Store, registry *plugins.Registry, artifactStore *
 	router.HandleFunc("GET /api/v1/administration/telegram", server.telegramStatus)
 	router.HandleFunc("PUT /api/v1/administration/telegram", server.saveTelegram)
 	router.HandleFunc("DELETE /api/v1/administration/telegram", server.deleteTelegram)
+	router.HandleFunc("PUT /api/v1/account/avatar", server.updateAvatar)
 	router.HandleFunc("GET /api/v1/account/notifications/telegram", server.telegramPreferences)
 	router.HandleFunc("PUT /api/v1/account/notifications/telegram", server.updateTelegramPreferences)
 	router.HandleFunc("POST /api/v1/account/notifications/telegram/connect", server.connectTelegram)

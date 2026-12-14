@@ -84,7 +84,7 @@ func (s *Store) CreateIdentityUser(ctx context.Context, user domain.User) (domai
 
 func (s *Store) ListUsers(ctx context.Context) ([]domain.User, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, username, COALESCE(external_id, ''), email, role, enabled, created_at, updated_at
+		SELECT id, username, COALESCE(external_id, ''), email, avatar, role, enabled, created_at, updated_at
 		FROM users
 		WHERE external_id IS NOT NULL
 		ORDER BY username
@@ -96,7 +96,7 @@ func (s *Store) ListUsers(ctx context.Context) ([]domain.User, error) {
 	result := []domain.User{}
 	for rows.Next() {
 		var user domain.User
-		if err := rows.Scan(&user.ID, &user.Username, &user.ExternalID, &user.Email, &user.Role, &user.Enabled, &user.CreatedAt, &user.UpdatedAt); err != nil {
+		if err := rows.Scan(&user.ID, &user.Username, &user.ExternalID, &user.Email, &user.Avatar, &user.Role, &user.Enabled, &user.CreatedAt, &user.UpdatedAt); err != nil {
 			return nil, err
 		}
 		result = append(result, user)
@@ -106,21 +106,21 @@ func (s *Store) ListUsers(ctx context.Context) ([]domain.User, error) {
 
 func (s *Store) GetUserByID(ctx context.Context, userID string) (domain.User, error) {
 	return scanIdentityUser(s.pool.QueryRow(ctx, `
-		SELECT id, username, COALESCE(external_id, ''), email, role, enabled, created_at, updated_at
+		SELECT id, username, COALESCE(external_id, ''), email, avatar, role, enabled, created_at, updated_at
 		FROM users WHERE id = $1
 	`, userID))
 }
 
 func (s *Store) GetUserByExternalID(ctx context.Context, externalID string) (domain.User, error) {
 	return scanIdentityUser(s.pool.QueryRow(ctx, `
-		SELECT id, username, COALESCE(external_id, ''), email, role, enabled, created_at, updated_at
+		SELECT id, username, COALESCE(external_id, ''), email, avatar, role, enabled, created_at, updated_at
 		FROM users WHERE external_id = $1 AND enabled = true
 	`, externalID))
 }
 
 func scanIdentityUser(row scanner) (domain.User, error) {
 	var user domain.User
-	err := row.Scan(&user.ID, &user.Username, &user.ExternalID, &user.Email, &user.Role, &user.Enabled, &user.CreatedAt, &user.UpdatedAt)
+	err := row.Scan(&user.ID, &user.Username, &user.ExternalID, &user.Email, &user.Avatar, &user.Role, &user.Enabled, &user.CreatedAt, &user.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.User{}, ErrNotFound
 	}
@@ -205,11 +205,11 @@ func (s *Store) GetSession(ctx context.Context, tokenHash string) (domain.Sessio
 	var session domain.Session
 	err := s.pool.QueryRow(ctx, `
 		SELECT s.token_hash, s.csrf_token, s.expires_at,
-		       u.id, u.username, COALESCE(u.external_id, ''), u.email, u.role, u.enabled, u.created_at, u.updated_at
+		       u.id, u.username, COALESCE(u.external_id, ''), u.email, u.avatar, u.role, u.enabled, u.created_at, u.updated_at
 		FROM auth_sessions s
 		JOIN users u ON u.id = s.user_id
 		WHERE s.token_hash = $1 AND s.expires_at > now() AND u.enabled = true
-	`, tokenHash).Scan(&session.TokenHash, &session.CSRFToken, &session.ExpiresAt, &session.User.ID, &session.User.Username, &session.User.ExternalID, &session.User.Email, &session.User.Role, &session.User.Enabled, &session.User.CreatedAt, &session.User.UpdatedAt)
+	`, tokenHash).Scan(&session.TokenHash, &session.CSRFToken, &session.ExpiresAt, &session.User.ID, &session.User.Username, &session.User.ExternalID, &session.User.Email, &session.User.Avatar, &session.User.Role, &session.User.Enabled, &session.User.CreatedAt, &session.User.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Session{}, ErrNotFound
 	}
@@ -220,7 +220,7 @@ func (s *Store) GetSession(ctx context.Context, tokenHash string) (domain.Sessio
 }
 
 func (s *Store) DeleteSession(ctx context.Context, tokenHash string) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM auth_sessions WHERE token_hash = $1`)
+	_, err := s.pool.Exec(ctx, `DELETE FROM auth_sessions WHERE token_hash = $1`, tokenHash)
 	return err
 }
 
@@ -235,7 +235,7 @@ func (s *Store) UpdateIdentityEmail(ctx context.Context, userID, email string, u
 		return domain.User{}, err
 	}
 	defer tx.Rollback(ctx)
-	user, err := scanIdentityUser(tx.QueryRow(ctx, `UPDATE users SET email=$2,updated_at=now() WHERE id=$1 AND external_id IS NOT NULL RETURNING id,username,external_id,email,role,enabled,created_at,updated_at`, userID, email))
+	user, err := scanIdentityUser(tx.QueryRow(ctx, `UPDATE users SET email=$2,updated_at=now() WHERE id=$1 AND external_id IS NOT NULL RETURNING id,username,external_id,email,avatar,role,enabled,created_at,updated_at`, userID, email))
 	if err != nil {
 		return domain.User{}, err
 	}
@@ -317,9 +317,19 @@ func (s *Store) SetIdentityUserRole(ctx context.Context, userID, actorID, role s
 	if !actorIsAdmin || userID == actorID {
 		return domain.User{}, ErrConflict
 	}
-	user, err := scanIdentityUser(tx.QueryRow(ctx, `UPDATE users SET role=$2,updated_at=now() WHERE id=$1 RETURNING id,username,COALESCE(external_id,''),email,role,enabled,created_at,updated_at`, userID, role))
+	user, err := scanIdentityUser(tx.QueryRow(ctx, `UPDATE users SET role=$2,updated_at=now() WHERE id=$1 RETURNING id,username,COALESCE(external_id,''),email,avatar,role,enabled,created_at,updated_at`, userID, role))
 	if err != nil {
 		return domain.User{}, err
 	}
 	return user, tx.Commit(ctx)
+}
+
+// SetUserAvatar keeps the avatar a person picked: the seed it is drawn from, or empty for
+// the initial of the username.
+func (s *Store) SetUserAvatar(ctx context.Context, userID, avatar string) error {
+	result, err := s.pool.Exec(ctx, `UPDATE users SET avatar = $2, updated_at = now() WHERE id = $1 AND enabled`, userID, avatar)
+	if err == nil && result.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return err
 }

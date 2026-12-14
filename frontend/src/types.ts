@@ -28,6 +28,8 @@ export interface User extends ResourceAttributionFields {
   id: string
   username: string
   email?: string
+  // seed of the avatar the person picked; absent for the initial of the username
+  avatar?: string
   role: Role
   enabled?: boolean
   createdAt?: string
