@@ -1,0 +1,58 @@
+name: Build tools security
+
+# Autoscaler images are built with a pinned rootless BuildKit image, inside a pinned
+# gVisor release. Every week, and after a pinned version changes, this opens or updates
+# one issue for each tool whose pinned version needs a security update, and closes it once
+# it no longer does.
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  push:
+    branches: [main]
+    paths:
+      - plugins/autoscaler-build/runtime/buildkit.go
+      - plugins/k3s/runtime/image_builds.go
+      - scripts/check_build_tools.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: build-tools-security
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check BuildKit and gVisor
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6.0.3
+      - id: check
+        name: Look for advisories and security releases
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/check_build_tools.py "$RUNNER_TEMP/build-tools"
+      - name: Open, update or close the issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILDKIT_TITLE: ${{ steps.check.outputs.buildkit_title }}
+          GVISOR_TITLE: ${{ steps.check.outputs.gvisor_title }}
+        run: |
+          sync_issue() {
+            tool=$1 prefix=$2 title=$3
+            number=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$prefix\"" --json number,title --jq "map(select(.title | startswith(\"$prefix\"))) | .[0].number // empty")
+            if [ -n "$title" ]; then
+              if [ -n "$number" ]; then
+                gh issue edit "$number" --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$RUNNER_TEMP/build-tools/$tool.md"
+              else
+                gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$RUNNER_TEMP/build-tools/$tool.md"
+              fi
+            elif [ -n "$number" ]; then
+              gh issue close "$number" --repo "$GITHUB_REPOSITORY" --comment "The pinned version needs no security update any more."
+            fi
+          }
+          sync_issue buildkit "BuildKit security update" "$BUILDKIT_TITLE"
+          sync_issue gvisor "gVisor security update" "$GVISOR_TITLE"

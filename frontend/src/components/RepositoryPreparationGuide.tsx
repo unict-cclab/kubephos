@@ -21,7 +21,7 @@ const contractVariables: Array<[name: string, meaning: string]> = [
 
 // How KubePhos builds the image, at the start of a run.
 const buildFacts: Array<[label: string, value: string]> = [
-  ['Builder', 'BuildKit, rootless and pinned by digest: as UID 1000 in a pod removed after the build'],
+  ['Builder', 'BuildKit, rootless and pinned by digest, in gVisor: the code never talks to the kernel of the node'],
   ['Where', 'A management node of the cluster of the run'],
   ['Isolation', 'Its own Harbor project and robot, removed after the build: no build sees another'],
   ['Network', 'Base images through the Harbor caches; packages from public addresses over HTTP and HTTPS only; no cluster or private networks'],

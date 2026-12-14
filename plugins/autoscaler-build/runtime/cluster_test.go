@@ -29,19 +29,20 @@ func TestTheBuildNamespaceHoldsOnlyTheBuildRobotAndReachesNoPrivateNetwork(t *te
 		t.Fatal(err)
 	}
 	documents := strings.Split(string(raw), "\n---\n")
-	if len(documents) != 3 || !strings.Contains(documents[0], `"kind":"Namespace"`) || !strings.Contains(documents[0], `"pod-security.kubernetes.io/enforce":"privileged"`) {
+	if len(documents) != 4 || !strings.Contains(documents[0], `"kind":"Namespace"`) || !strings.Contains(documents[0], `"pod-security.kubernetes.io/enforce":"privileged"`) ||
+		!strings.Contains(documents[1], `"kind":"RuntimeClass"`) || !strings.Contains(documents[1], `"handler":"runsc"`) {
 		t.Fatalf("unexpected resources %s", raw)
 	}
 	var secret struct {
 		StringData map[string]string `json:"stringData"`
 	}
-	if err := json.Unmarshal([]byte(documents[1]), &secret); err != nil {
+	if err := json.Unmarshal([]byte(documents[2]), &secret); err != nil {
 		t.Fatal(err)
 	}
 	if secret.StringData["ca.crt"] != "CA" || !strings.Contains(secret.StringData["config.json"], `"harbor.example"`) || secret.StringData["buildkitd.toml"] != buildkitConfig(robotAccess) || strings.Contains(string(raw), "push-secret") {
 		t.Fatalf("the build holds another credential than its robot: %v", secret.StringData)
 	}
-	policy := documents[2]
+	policy := documents[3]
 	for _, expected := range []string{`"kind":"NetworkPolicy"`, `"podSelector":{}`, `"ingress":[]`, `"policyTypes":["Ingress","Egress"]`,
 		`"kubernetes.io/metadata.name":"kube-system"`, `"port":53`, `"cidr":"192.168.175.21/32"`, `"port":443`,
 		`"cidr":"0.0.0.0/0"`, `"10.0.0.0/8"`, `"172.16.0.0/12"`, `"192.168.0.0/16"`, `{"ports":[{"port":80,"protocol":"TCP"},{"port":443,"protocol":"TCP"}],"to":[{"ipBlock":{"cidr":"0.0.0.0/0","except":`} {

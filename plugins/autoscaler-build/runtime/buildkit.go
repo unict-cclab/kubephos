@@ -10,7 +10,9 @@ import (
 )
 
 // The image is built by BuildKit, the maintained builder of Docker, in its rootless mode:
-// the build runs as an unprivileged user, inside a user namespace RootlessKit creates.
+// the build runs as an unprivileged user, inside a user namespace RootlessKit creates, and
+// in gVisor: what the code of a repository asks of the kernel is answered by the kernel
+// gVisor implements, never by the kernel of the node.
 const (
 	// buildkitImage is pulled through the Harbor proxy, like every public image, by its
 	// digest: a tag moved on Docker Hub cannot change what builds the images.
@@ -20,8 +22,10 @@ const (
 	// buildProfile is the AppArmor profile the K3s plugin loads on the management nodes: it
 	// lets the build create its user namespace, which Ubuntu 24.04 otherwise forbids.
 	buildProfile = "kubephos-buildkit"
-	// buildNodeSelector chooses the management nodes prepared for these builds.
-	buildNodeSelector = "kubephos.dev/role=management,kubephos.dev/image-builds=rootless"
+	// buildNodeSelector chooses the management nodes prepared for these builds, with gVisor.
+	buildNodeSelector = "kubephos.dev/role=management,kubephos.dev/image-builds=gvisor"
+	// buildRuntimeClass runs the build pod with runsc, the runtime of gVisor.
+	buildRuntimeClass = "kubephos-gvisor"
 	// buildSecretPath is where the pod reads its push credential, the certificate authority
 	// of the registry and the BuildKit configuration.
 	buildSecretPath = "/etc/kubephos/build"
@@ -50,7 +54,8 @@ exec buildctl-daemonless.sh "$@"`
 // managed registry. The RUN steps of the Dockerfile share the pod with the BuildKit daemon,
 // since Kubernetes cannot give them a process sandbox of their own: the pod builds one
 // image and is removed.
-func buildPod(source ocibuild.Source, destination string) map[string]any {
+// nodes are the prepared nodes whose runtime offers gVisor: the pod runs on one of them.
+func buildPod(source ocibuild.Source, destination string, nodes []string) map[string]any {
 	dockerfile := path.Clean(source.Dockerfile)
 	args := []string{
 		"build", "--progress=plain", "--frontend=dockerfile.v0",
@@ -68,10 +73,14 @@ func buildPod(source ocibuild.Source, destination string) map[string]any {
 		},
 		"spec": map[string]any{
 			"restartPolicy":                "Never",
+			"runtimeClassName":             buildRuntimeClass,
 			"activeDeadlineSeconds":        buildDeadlineSeconds,
 			"automountServiceAccountToken": false,
 			"enableServiceLinks":           false,
-			"nodeSelector":                 map[string]string{"kubephos.dev/role": "management", "kubephos.dev/image-builds": "rootless"},
+			"nodeSelector":                 map[string]string{"kubephos.dev/role": "management", "kubephos.dev/image-builds": "gvisor"},
+			"affinity": map[string]any{"nodeAffinity": map[string]any{"requiredDuringSchedulingIgnoredDuringExecution": map[string]any{
+				"nodeSelectorTerms": []map[string]any{{"matchFields": []map[string]any{{"key": "metadata.name", "operator": "In", "values": nodes}}}},
+			}}},
 			"containers": []map[string]any{{
 				"name": "buildkit", "image": buildkitImage, "stdin": true, "stdinOnce": true,
 				"command": append([]string{"sh", "-c", buildScript, "buildkit"}, args...),

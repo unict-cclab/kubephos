@@ -13,6 +13,7 @@ type podValue struct {
 	Spec struct {
 		AutomountServiceAccountToken bool              `json:"automountServiceAccountToken"`
 		ActiveDeadlineSeconds        int64             `json:"activeDeadlineSeconds"`
+		RuntimeClassName             string            `json:"runtimeClassName"`
 		NodeSelector                 map[string]string `json:"nodeSelector"`
 		Containers                   []struct {
 			Image           string              `json:"image"`
@@ -43,14 +44,17 @@ func decodePod(t *testing.T, pod map[string]any) (podValue, string) {
 
 func TestTheBuildPodBuildsRootlessOnThePreparedManagementNodes(t *testing.T) {
 	destination := "harbor.example/kubephos-builds/autoscalers/example:git-" + head[:12]
-	value, raw := decodePod(t, buildPod(ocibuild.Source{ContextPath: "autoscaler", Dockerfile: "Dockerfile", Commit: head}, destination))
+	value, raw := decodePod(t, buildPod(ocibuild.Source{ContextPath: "autoscaler", Dockerfile: "Dockerfile", Commit: head}, destination, []string{"management-1"}))
 	container := value.Spec.Containers[0]
-	if value.Spec.AutomountServiceAccountToken || value.Spec.NodeSelector["kubephos.dev/role"] != "management" || value.Spec.NodeSelector["kubephos.dev/image-builds"] != "rootless" ||
+	if value.Spec.AutomountServiceAccountToken || value.Spec.NodeSelector["kubephos.dev/role"] != "management" || value.Spec.NodeSelector["kubephos.dev/image-builds"] != "gvisor" || value.Spec.RuntimeClassName != buildRuntimeClass ||
 		!container.Stdin || !container.StdinOnce || container.Image != buildkitImage || !strings.Contains(buildkitImage, "-rootless@sha256:") {
 		t.Fatalf("unexpected build pod %s", raw)
 	}
 	if value.Spec.ActiveDeadlineSeconds <= 0 || value.Spec.ActiveDeadlineSeconds > int64(buildTimeout.Seconds())+600 {
 		t.Fatalf("the build pod may outlive its build: %s", raw)
+	}
+	if !strings.Contains(raw, `"matchFields":[{"key":"metadata.name","operator":"In","values":["management-1"]}]`) {
+		t.Fatalf("the build pod may run on a node without gVisor: %s", raw)
 	}
 	security := container.SecurityContext
 	if security.RunAsUser != buildkitUser || !security.RunAsNonRoot || security.Privileged ||
@@ -78,7 +82,7 @@ func TestTheBuildPodBuildsRootlessOnThePreparedManagementNodes(t *testing.T) {
 }
 
 func TestADockerfileInAFolderIsReadFromThatFolderOfTheContext(t *testing.T) {
-	value, _ := decodePod(t, buildPod(ocibuild.Source{ContextPath: ".", Dockerfile: "docker/build.Dockerfile", Commit: head}, "harbor.example/p/i:t"))
+	value, _ := decodePod(t, buildPod(ocibuild.Source{ContextPath: ".", Dockerfile: "docker/build.Dockerfile", Commit: head}, "harbor.example/p/i:t", []string{"management-1"}))
 	command := value.Spec.Containers[0].Command
 	if !slices.Contains(command, "dockerfile=/tmp/context/docker") || !slices.Contains(command, "filename=build.Dockerfile") {
 		t.Fatalf("unexpected Dockerfile arguments %v", command)

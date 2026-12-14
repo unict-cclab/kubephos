@@ -46,8 +46,12 @@ When a run reaches this step, it first resolves the latest commit of the branch,
 reads `kubephos-autoscaler.yaml` from that commit, and builds the image in the cluster of
 the run. KubePhos sends the code of the build context to a temporary pod of
 [BuildKit](https://github.com/moby/buildkit), the builder of Docker, in its rootless mode.
-The pod runs on a management node as an unprivileged user (UID 1000), never root on the
-node, and builds inside a user namespace of its own. It pulls base images through the
+The pod runs on a management node in [gVisor](https://gvisor.dev): what the code of the
+repository asks of the kernel is answered by the kernel gVisor implements, never by the
+kernel of the node, which receives only the few, plain requests of gVisor itself. Inside
+gVisor, BuildKit runs as an unprivileged user (UID 1000) and builds inside a user
+namespace of its own. gVisor makes a build slower, about twice for a Python image, only
+for the first build of a commit. It pulls base images through the
 Harbor caches and pushes the image to a staging project of Harbor made for that build
 alone, with a robot that can reach only that project: a build can neither read the code
 of other builds nor replace their images. BuildKit itself is pinned by digest, and the
@@ -63,15 +67,23 @@ records the commit, so every result names the code that produced it. If the buil
 fails, the run stops: it never falls back to an older commit. For final results, enter a
 **Pinned commit**: every run then builds that commit instead of the branch.
 
-**What the management nodes need.** Ubuntu 24.04 lets a program create a user namespace
-only when its AppArmor profile allows it. When KubePhos creates a cluster, it loads the
-profile `kubephos-buildkit` on the management nodes and labels them
-`kubephos.dev/image-builds=rootless`; only build pods use that profile, and the
-restriction stays in force for every other process. The build pod also runs without the
-default seccomp profile, which forbids user namespaces, so its namespace allows the
-`privileged` pod security level; the pod itself is not privileged. Clusters created
-before builds used BuildKit lack the profile: their runs stop before the build and ask
-to recreate the cluster.
+**What the management nodes need.** When KubePhos creates a cluster, it installs gVisor
+on the management nodes from its GitHub release, verified by its SHA-256, adds its
+runtime `runsc` to the containerd of K3s, and labels the nodes
+`kubephos.dev/image-builds=gvisor`; the build pod asks for the runtime class
+`kubephos-gvisor`. Ubuntu 24.04 also lets a program create a user namespace only when its
+AppArmor profile allows it: KubePhos loads the profile `kubephos-buildkit`, which only
+build pods use, so the restriction stays in force for every other process. The build pod
+runs without the default seccomp profile, which forbids user namespaces, inside gVisor,
+so its namespace allows the `privileged` pod security level; the pod itself is not
+privileged. Clusters created before builds ran in gVisor lack it: their runs stop before
+the build and ask to recreate the cluster.
+
+Builds never run without gVisor: the build pod asks for its runtime, and Kubernetes does
+not start it otherwise. A build runs only on the nodes whose container runtime still
+offers gVisor; if someone removed it from every node, the run stops before the build and
+names the nodes, and if the pod cannot start in gVisor anyway, the build stops within a
+few seconds with the reason, instead of waiting for the pod.
 
 Harbor keeps the 3 latest images of each repository. Every Sunday it deletes older ones
 at 02:00 and frees their space at 03:00; a run of an older commit builds it again. Every
@@ -200,13 +212,13 @@ that such code harms, at most, the run that builds it:
 | Where | Limit |
 | --- | --- |
 | KubePhos server | Reads HTTPS repositories on the allowed hosts only, one commit, within 10 minutes; ignores hooks, submodules, Git LFS and the Git configuration of the server; never follows a symbolic link out of the repository; reads a descriptor of at most 64 KiB. |
-| Build | Runs as an unprivileged user on a management node, for at most 45 minutes, with 2 CPUs, 4 GiB of memory, 24 GiB of disk and 4096 processes. Reaches only the cluster DNS, Harbor and public addresses on ports 80 and 443. |
+| Build | Runs in gVisor, as an unprivileged user on a management node, for at most 45 minutes, with 2 CPUs, 4 GiB of memory, 24 GiB of disk and 4096 processes. Reaches only the cluster DNS, Harbor and public addresses on ports 80 and 443. |
 | Harbor | Each build has its own project, of at most 10 GiB, and a robot valid for that project for a day; both are removed after the build. |
 | Permissions | Only those the descriptor asks for and the Catalog approved; a commit asking for more stops its run. |
 | Autoscaler | See above: its own user namespace, a closed network, no secrets, no other namespace, no change to what the pods run, at most 100 replicas of a workload, and nothing it can do to its own controller. |
 
-What remains: during the build, the code runs with the user namespaces of the node
-enabled for it and may download from the Internet; during the run, it may scale and
+What remains: during the build, the code may download from the Internet and could
+attack gVisor itself, which would then need a second flaw to reach the node; during the run, it may scale and
 resize the workloads of its application within those bounds. Connect only repositories
 you trust.
 

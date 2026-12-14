@@ -65,12 +65,12 @@ func (clusterBuilder) Ready(ctx context.Context, step domain.PlanStep) error {
 	if output, err := kubeconfigutil.RunKubectl(ctx, cluster.Spec.Kubeconfig, nil, "get", "--raw=/readyz"); err != nil {
 		return fmt.Errorf("the Kubernetes API is not ready: %s", strings.TrimSpace(string(output)))
 	}
-	output, err := kubeconfigutil.RunKubectl(ctx, cluster.Spec.Kubeconfig, nil, "get", "nodes", "--selector", buildNodeSelector, "--output", "name")
+	ready, missing, err := buildNodes(ctx, cluster)
 	if err != nil {
-		return fmt.Errorf("the nodes of the cluster cannot be read: %s", strings.TrimSpace(string(output)))
+		return err
 	}
-	if strings.TrimSpace(string(output)) == "" {
-		return errors.New("no management node of the cluster is prepared for rootless image builds. Clusters created before KubePhos built with BuildKit lack it: recreate the cluster to build autoscalers from a repository")
+	if len(ready) == 0 {
+		return noBuildNodes(missing)
 	}
 	api, err := newHarborAPI(step, target)
 	if err != nil {
@@ -154,17 +154,34 @@ func (clusterBuilder) Publish(ctx context.Context, step domain.PlanStep, root st
 		return ocibuild.Image{}, fmt.Errorf("prepare the build namespace: %s", strings.TrimSpace(string(output)))
 	}
 	staged := ocibuild.StagedImage{Repository: access.Host + "/" + project + "/" + name, Tag: tag, Username: builder.Name, Password: builder.Secret}
-	overrides, err := json.Marshal(buildPod(source, staged.Repository+":"+tag))
+	nodes, missing, err := buildNodes(ctx, cluster)
+	if err != nil {
+		return ocibuild.Image{}, err
+	}
+	if len(nodes) == 0 {
+		return ocibuild.Image{}, noBuildNodes(missing)
+	}
+	overrides, err := json.Marshal(buildPod(source, staged.Repository+":"+tag, nodes))
 	if err != nil {
 		return ocibuild.Image{}, err
 	}
 	_ = log("info", fmt.Sprintf("Building %s in a temporary pod of the cluster from %d KiB of code; this takes a few minutes", name+":"+tag, len(archive)>>10))
 	buildContext, cancel := context.WithTimeout(ctx, buildTimeout)
 	defer cancel()
+	stopped := make(chan error, 1)
+	go watchSandbox(buildContext, cluster, namespace, func(reason error) {
+		stopped <- reason
+		cancel()
+	})
 	output, err := kubeconfigutil.RunKubectl(buildContext, cluster.Spec.Kubeconfig, archive, "run", "buildkit", "--namespace", namespace, "--image", buildkitImage, "--restart=Never", "--rm", "--stdin", "--quiet", "--pod-running-timeout="+podStartTimeout, "--overrides", string(overrides))
 	lines := lastLines(string(output), buildLogLines)
 	for _, line := range lines {
 		_ = log("info", line)
+	}
+	select {
+	case reason := <-stopped:
+		return ocibuild.Image{}, reason
+	default:
 	}
 	if err != nil {
 		reason := "see the build output above"
@@ -220,6 +237,8 @@ func buildResources(namespace string, access ocibuild.Access, registry endpoint)
 			"app.kubernetes.io/managed-by": "kubephos", "app.kubernetes.io/name": "kubephos-build",
 			"pod-security.kubernetes.io/enforce": "privileged", "istio.io/dataplane-mode": "none",
 		}}},
+		// The runtime class of gVisor, shared by the builds of the cluster.
+		{"apiVersion": "node.k8s.io/v1", "kind": "RuntimeClass", "metadata": map[string]any{"name": buildRuntimeClass, "labels": labels}, "handler": "runsc"},
 		{"apiVersion": "v1", "kind": "Secret", "type": "Opaque", "metadata": map[string]any{"name": "registry", "namespace": namespace, "labels": labels},
 			"stringData": map[string]string{"config.json": string(config), "ca.crt": access.CABundle, "buildkitd.toml": buildkitConfig(access)}},
 		{"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": map[string]any{"name": "build", "namespace": namespace, "labels": labels},
