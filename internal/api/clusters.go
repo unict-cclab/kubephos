@@ -625,7 +625,7 @@ func (s *Server) recreateKubernetesCluster(response http.ResponseWriter, request
 	// stages that completed stay as they are. Anything else starts over.
 	resume, resuming := clusterResume{}, false
 	if input.Mode == "multi" && (resource.Status == "failed" || resource.Status == "recreation-failed") {
-		resume, resuming = resumeFailedStages(sourceRun, provisionDefinition)
+		resume, resuming = resumeFailedStages(sourceRun, sourcePipeline.Definition, provisionDefinition)
 	}
 	targets := resume.Cleanup
 	if !resuming {
@@ -665,6 +665,7 @@ func (s *Server) recreateKubernetesCluster(response http.ResponseWriter, request
 		writeError(response, http.StatusConflict, "cluster_in_use", "The cluster is running an experiment or another lifecycle operation.")
 		return
 	} else if err != nil {
+		slog.Error("queue cluster recreation", "cluster", resource.ID, "resume", resuming, "error", err)
 		writeError(response, http.StatusInternalServerError, "database_error", "Could not queue the cluster recreation workflow.")
 		return
 	}
@@ -812,6 +813,8 @@ func (s *Server) deleteManagedPipelineResource(response http.ResponseWriter, req
 	definition := domain.PipelineDefinition{}
 	resolution := domain.PipelineResolution{}
 	validation := domain.ValidationReport{Valid: true, CheckedAt: time.Now().UTC()}
+	var stages []domain.PipelineRunStage
+	var sources []domain.Operation
 	for sourcePosition := len(sourceRun.Stages) - 1; sourcePosition >= 0; sourcePosition-- {
 		sourceStage := sourceRun.Stages[sourcePosition]
 		if sourceStage.OperationID == "" || sourceStage.StageID == "prune-machines" {
@@ -823,6 +826,18 @@ func (s *Server) deleteManagedPipelineResource(response http.ResponseWriter, req
 			return
 		}
 		if _, err := cleanupPlan(source); err != nil {
+			continue
+		}
+		stages = append(stages, sourceStage)
+		sources = append(sources, source)
+	}
+	redundant := redundantCleanups(sources, s.lineage(request.Context()))
+	if len(redundant) > 0 {
+		validation.Issues = append(validation.Issues, skippedCleanupIssue)
+	}
+	for index, sourceStage := range stages {
+		source := sources[index]
+		if redundant[source.ID] {
 			continue
 		}
 		cleanup, failure := s.validatedManagedCleanup(request.Context(), source)
