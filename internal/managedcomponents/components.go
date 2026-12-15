@@ -13,7 +13,7 @@ const (
 	MentatVersion      = "v0.3.9"
 	// node-bench measures the nodes of a cluster for its benchmark.
 	NodeBenchName        = "node-bench"
-	NodeBenchVersion     = "v0.1.0"
+	NodeBenchVersion     = "v0.1.1"
 	NodeBenchSourceImage = "ghcr.io/unict-cclab/kubephos-node-bench:" + NodeBenchVersion
 )
 

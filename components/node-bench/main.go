@@ -182,17 +182,28 @@ func sequentialWrite(path string) (float64, error) {
 }
 
 // randomWrites writes 4 KiB blocks at random places of a file for duration, each kept on
-// the disk before the next, in operations per second.
+// the disk before the next, in operations per second. The file is on the disk before the
+// clock starts: otherwise the first synced write would also flush the whole file.
 func randomWrites(path string, duration time.Duration) (float64, error) {
-	if err := os.WriteFile(path, make([]byte, randomFile), 0o600); err != nil {
-		return 0, err
-	}
 	defer os.Remove(path)
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_SYNC, 0)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
 		return 0, err
 	}
-	defer file.Close()
+	// Closes the file open when the function returns: the synced one after the reopening.
+	defer func() { _ = file.Close() }()
+	if _, err := file.Write(make([]byte, randomFile)); err != nil {
+		return 0, err
+	}
+	if err := file.Sync(); err != nil {
+		return 0, err
+	}
+	if err := file.Close(); err != nil {
+		return 0, err
+	}
+	if file, err = os.OpenFile(path, os.O_WRONLY|os.O_SYNC, 0); err != nil {
+		return 0, err
+	}
 	block := make([]byte, randomBlock)
 	operations := 0
 	start := time.Now()
