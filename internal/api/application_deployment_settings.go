@@ -31,7 +31,27 @@ func (s *Server) ownedApplicationDeployment(w http.ResponseWriter, r *http.Reque
 	return resource, input, true
 }
 
+// clusterConnection is the verified access to a cluster, or to a member of a multi cluster
+// environment, and the registry its nodes pull KubePhos images from.
+type clusterConnection struct {
+	Kubeconfig      string
+	RegistryHost    string
+	RegistryProject string
+}
+
 func (s *Server) clusterKubeconfigs(ctx context.Context, cluster domain.ManagedResource) ([]string, error) {
+	connections, err := s.clusterConnections(ctx, cluster)
+	if err != nil {
+		return nil, err
+	}
+	kubeconfigs := make([]string, len(connections))
+	for index, connection := range connections {
+		kubeconfigs[index] = connection.Kubeconfig
+	}
+	return kubeconfigs, nil
+}
+
+func (s *Server) clusterConnections(ctx context.Context, cluster domain.ManagedResource) ([]clusterConnection, error) {
 	stages := []string{""}
 	if group, multi := multiClusterSpec(cluster.Spec); multi {
 		stages = nil
@@ -39,7 +59,7 @@ func (s *Server) clusterKubeconfigs(ctx context.Context, cluster domain.ManagedR
 			stages = append(stages, fmt.Sprintf("c%d-kubernetes", i+1))
 		}
 	}
-	result := []string{}
+	result := []clusterConnection{}
 	for _, stage := range stages {
 		var artifact domain.Artifact
 		var err error
@@ -57,13 +77,15 @@ func (s *Server) clusterKubeconfigs(ctx context.Context, cluster domain.ManagedR
 		}
 		var connection struct {
 			Spec struct {
-				Kubeconfig string `json:"kubeconfig"`
+				Kubeconfig      string `json:"kubeconfig"`
+				RegistryHost    string `json:"registryHost"`
+				RegistryProject string `json:"registryProject"`
 			} `json:"spec"`
 		}
 		if json.Unmarshal(raw, &connection) != nil || connection.Spec.Kubeconfig == "" {
 			return nil, errors.New("Verified cluster access is invalid.")
 		}
-		result = append(result, connection.Spec.Kubeconfig)
+		result = append(result, clusterConnection{Kubeconfig: connection.Spec.Kubeconfig, RegistryHost: connection.Spec.RegistryHost, RegistryProject: connection.Spec.RegistryProject})
 	}
 	return result, nil
 }

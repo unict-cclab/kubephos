@@ -42,7 +42,7 @@ jobs:
           if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?', os.environ['GITHUB_REF_NAME']):
               raise SystemExit('Invalid release tag')
           source = Path('internal/managedcomponents/components.go').read_text()
-          components = [('cluster-lens', 'ClusterLensVersion'), ('mon-agent', 'MonAgentVersion'), ('mentat', 'MentatVersion')]
+          components = [('cluster-lens', 'ClusterLensVersion'), ('mon-agent', 'MonAgentVersion'), ('mentat', 'MentatVersion'), ('node-bench', 'NodeBenchVersion')]
           matrix = {'include': [{'name': name, 'version': re.search(r'\b' + constant + r'\s*=\s*"([^"]+)"', source).group(1), 'context': 'components/' + name} for name, constant in components]}
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write('matrix=' + json.dumps(matrix, separators=(',', ':')) + '\n')

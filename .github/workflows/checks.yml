@@ -25,6 +25,8 @@ jobs:
             module: components/mon-agent
           - name: Mentat
             module: components/mentat
+          - name: NodeBench
+            module: components/node-bench
     steps:
       - uses: actions/checkout@v6.0.3
       - name: Install runtime test dependencies

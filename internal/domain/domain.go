@@ -411,6 +411,22 @@ type User struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
+// ClusterBenchmark is a benchmark of the application nodes of a cluster.
+type ClusterBenchmark struct {
+	ID          string `json:"id"`
+	ClusterID   string `json:"clusterId"`
+	RequestedBy string `json:"requestedBy,omitempty"`
+	// Status is running, succeeded or failed.
+	Status string `json:"status"`
+	// Stage is what a running benchmark measures; Percent how much of it is done.
+	Stage      string          `json:"stage,omitempty"`
+	Percent    int             `json:"percent"`
+	Result     json.RawMessage `json:"result,omitempty"`
+	Error      string          `json:"error,omitempty"`
+	StartedAt  time.Time       `json:"startedAt"`
+	FinishedAt *time.Time      `json:"finishedAt,omitempty"`
+}
+
 type ClusterUserAssignment struct {
 	UserID            string    `json:"userId"`
 	ClusterResourceID string    `json:"clusterResourceId"`

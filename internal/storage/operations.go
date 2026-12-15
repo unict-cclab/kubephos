@@ -507,6 +507,23 @@ func (s *Store) CreateManagedClusterMemberAddition(ctx context.Context, resource
 	return s.createManagedResourceRecreationWithDependencies(ctx, clusterKinds, resourceID, expectedRunID, desiredSpec, pipeline, run, false, reusedStages, dependencies)
 }
 
+// clusterBusyQuery tells whether cluster $1 runs a lifecycle operation (queued $2 or
+// running $3), an experiment or a benchmark.
+const clusterBusyQuery = `
+	SELECT EXISTS (
+		SELECT 1 FROM pipeline_runs
+		WHERE cluster_resource_id = $1 AND status IN ($2, $3)
+	) OR EXISTS (
+		SELECT 1 FROM experiments e
+		JOIN experiment_variants v ON v.experiment_id = e.id
+		LEFT JOIN experiment_configurations c ON c.id = v.configuration_id
+		LEFT JOIN experiment_trials t ON t.variant_id = v.id
+		LEFT JOIN pipeline_runs r ON r.id = t.pipeline_run_id
+		WHERE e.status IN ('queued', 'initializing', 'initialized', 'running') AND (c.cluster_resource_id = $1 OR r.cluster_resource_id = $1)
+	) OR EXISTS (
+		SELECT 1 FROM cluster_benchmarks WHERE cluster_resource_id = $1 AND status = 'running'
+	)`
+
 func (s *Store) createManagedResourceRecreation(ctx context.Context, kinds []string, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun, reuseCompleted bool, reusedStages []string) error {
 	return s.createManagedResourceRecreationWithDependencies(ctx, kinds, resourceID, expectedRunID, desiredSpec, pipeline, run, reuseCompleted, reusedStages, nil)
 }
@@ -549,19 +566,7 @@ func (s *Store) createManagedResourceRecreationWithDependencies(ctx context.Cont
 		return ErrConflict
 	}
 	var active bool
-	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS(
-			SELECT 1 FROM pipeline_runs
-			WHERE cluster_resource_id = $1 AND status IN ($2, $3)
-        ) OR EXISTS (
-          SELECT 1 FROM experiments e
-          JOIN experiment_variants v ON v.experiment_id=e.id
-          LEFT JOIN experiment_configurations c ON c.id=v.configuration_id
-          LEFT JOIN experiment_trials t ON t.variant_id=v.id
-          LEFT JOIN pipeline_runs r ON r.id=t.pipeline_run_id
-          WHERE e.status IN ('queued','initializing','initialized','running') AND (c.cluster_resource_id=$1 OR r.cluster_resource_id=$1)
-        )
-	`, resourceID, domain.OperationQueued, domain.OperationRunning).Scan(&active); err != nil {
+	if err := tx.QueryRow(ctx, clusterBusyQuery, resourceID, domain.OperationQueued, domain.OperationRunning).Scan(&active); err != nil {
 		return err
 	}
 	if active {

@@ -11,6 +11,10 @@ const (
 	MonAgentVersion    = "v0.0.11"
 	MentatName         = "mentat"
 	MentatVersion      = "v0.3.9"
+	// node-bench measures the nodes of a cluster for its benchmark.
+	NodeBenchName        = "node-bench"
+	NodeBenchVersion     = "v0.1.0"
+	NodeBenchSourceImage = "ghcr.io/unict-cclab/kubephos-node-bench:" + NodeBenchVersion
 )
 
 type Component struct {
@@ -24,6 +28,7 @@ func Catalog() []Component {
 		{Name: ClusterLensName, Version: ClusterLensVersion, SourceImage: "ghcr.io/unict-cclab/kubephos-cluster-lens:" + ClusterLensVersion},
 		{Name: MonAgentName, Version: MonAgentVersion, SourceImage: "ghcr.io/unict-cclab/kubephos-mon-agent:" + MonAgentVersion},
 		{Name: MentatName, Version: MentatVersion, SourceImage: "ghcr.io/unict-cclab/kubephos-mentat:" + MentatVersion},
+		{Name: NodeBenchName, Version: NodeBenchVersion, SourceImage: NodeBenchSourceImage},
 	}
 }
 

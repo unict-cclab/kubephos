@@ -466,3 +466,18 @@ databaseChangeLog:
         - sqlFile:
             path: changes/065-user-avatars.sql
             relativeToChangelogFile: true
+  - changeSet:
+      id: 066-cluster-benchmarks
+      author: kubephos
+      changes:
+        - sqlFile:
+            path: changes/066-cluster-benchmarks.sql
+            relativeToChangelogFile: true
+  - changeSet:
+      id: 067-run-concurrency-per-cluster
+      author: kubephos
+      changes:
+        - sqlFile:
+            path: changes/067-run-concurrency-per-cluster.sql
+            relativeToChangelogFile: true
+            splitStatements: false

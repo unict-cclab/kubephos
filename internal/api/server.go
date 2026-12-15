@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"net/http"
 	"net/http/httputil"
@@ -132,6 +133,9 @@ func NewServer(store *storage.Store, registry *plugins.Registry, artifactStore *
 	router.HandleFunc("GET /api/v1/application-deployments/{id}/placement-defaults", server.getDeploymentPlacementDefaults)
 	router.HandleFunc("POST /api/v1/application-deployments/{id}/retry", server.retryApplicationDeployment)
 	router.HandleFunc("GET /api/v1/kubernetes-clusters/{id}/istio-proxy-defaults", server.getIstioProxyDefaults)
+	router.HandleFunc("GET /api/v1/kubernetes-clusters/{id}/capacity", server.getClusterCapacity)
+	router.HandleFunc("GET /api/v1/kubernetes-clusters/{id}/benchmarks", server.listClusterBenchmarks)
+	router.HandleFunc("POST /api/v1/kubernetes-clusters/{id}/benchmarks", server.startClusterBenchmark)
 	router.HandleFunc("GET /api/v1/cluster-components", server.listClusterComponents)
 	router.HandleFunc("POST /api/v1/administration/state/export", server.exportState)
 	router.HandleFunc("GET /api/v1/administration/state/readiness", server.stateImportReadiness)
@@ -288,6 +292,9 @@ func NewServer(store *storage.Store, registry *plugins.Registry, artifactStore *
 	}
 	router.Handle("/", webHandler)
 	go server.warmApplicationPreviews()
+	if err := store.FailInterruptedClusterBenchmarks(context.Background()); err != nil {
+		slog.Warn("mark interrupted cluster benchmarks failed", "error", err)
+	}
 	return securityHeaders(requestLog(server.authenticate(auditMutations(store, attributeResources(store, recoverer(router)))))), nil
 }
 

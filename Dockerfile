@@ -31,7 +31,7 @@ RUN set -eu; \
     done
 RUN set -eu; \
     mkdir -p /out/managed-images; \
-    for component in cluster-lens:ClusterLensVersion mon-agent:MonAgentVersion mentat:MentatVersion; do \
+    for component in cluster-lens:ClusterLensVersion mon-agent:MonAgentVersion mentat:MentatVersion node-bench:NodeBenchVersion; do \
       name="${component%:*}"; constant="${component#*:}"; \
       version=$(awk -v key="${constant}" '$1 == key && $2 == "=" {gsub(/"/, "", $3); print $3}' internal/managedcomponents/components.go); \
       test -n "${version}"; \

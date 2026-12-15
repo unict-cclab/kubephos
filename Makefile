@@ -1,10 +1,11 @@
 CLUSTER_LENS_VERSION := $(shell awk '/^[[:space:]]*ClusterLensVersion[[:space:]]*=/ {gsub(/"/, "", $$3); print $$3}' internal/managedcomponents/components.go)
 MON_AGENT_VERSION := $(shell awk '/^[[:space:]]*MonAgentVersion[[:space:]]*=/ {gsub(/"/, "", $$3); print $$3}' internal/managedcomponents/components.go)
 MENTAT_VERSION := $(shell awk '/^[[:space:]]*MentatVersion[[:space:]]*=/ {gsub(/"/, "", $$3); print $$3}' internal/managedcomponents/components.go)
+NODE_BENCH_VERSION := $(shell awk '/^[[:space:]]*NodeBenchVersion[[:space:]]*=/ {gsub(/"/, "", $$3); print $$3}' internal/managedcomponents/components.go)
 
 DEV_COMPOSE = docker compose --env-file deploy/dev.env -f compose.yaml -f compose.dev.yaml
 
-.PHONY: up down ps logs build test managed-component-images cluster-lens-image mon-agent-image mentat-image doctor migrate
+.PHONY: up down ps logs build test managed-component-images cluster-lens-image mon-agent-image mentat-image node-bench-image doctor migrate
 
 up: build
 	$(DEV_COMPOSE) up -d --wait --wait-timeout 300
@@ -28,9 +29,10 @@ test:
 	cd components/cluster-lens/backend && go test ./...
 	cd components/mon-agent && go test ./...
 	cd components/mentat && go test ./...
+	cd components/node-bench && go test ./...
 	npm --prefix frontend test
 
-managed-component-images: cluster-lens-image mon-agent-image mentat-image
+managed-component-images: cluster-lens-image mon-agent-image mentat-image node-bench-image
 
 cluster-lens-image:
 	docker build -t kubephos/cluster-lens:$(CLUSTER_LENS_VERSION) components/cluster-lens
@@ -40,6 +42,9 @@ mon-agent-image:
 
 mentat-image:
 	docker build -t kubephos/mentat:$(MENTAT_VERSION) components/mentat
+
+node-bench-image:
+	docker build -t kubephos/node-bench:$(NODE_BENCH_VERSION) components/node-bench
 
 doctor:
 	$(DEV_COMPOSE) exec app kubephos doctor
@@ -53,3 +58,4 @@ managed-image-archives: managed-component-images
 	docker image save -o managed-images/cluster-lens-$(CLUSTER_LENS_VERSION).tar kubephos/cluster-lens:$(CLUSTER_LENS_VERSION)
 	docker image save -o managed-images/mon-agent-$(MON_AGENT_VERSION).tar kubephos/mon-agent:$(MON_AGENT_VERSION)
 	docker image save -o managed-images/mentat-$(MENTAT_VERSION).tar kubephos/mentat:$(MENTAT_VERSION)
+	docker image save -o managed-images/node-bench-$(NODE_BENCH_VERSION).tar kubephos/node-bench:$(NODE_BENCH_VERSION)

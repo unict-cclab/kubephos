@@ -19,6 +19,7 @@ import {ClusterMark} from './ClusterMark'
 import {ServiceMove} from './ServiceMove'
 import {ClusterSummary, ClusterTopology} from './ClusterSummary'
 import {ClusterDashboards} from './ClusterDashboards'
+import {ClusterPerformance} from '../clusterPerformance/ClusterPerformance'
 import {ClusterSSHAccess} from './ClusterSSHAccess'
 
 interface Props {
@@ -53,6 +54,7 @@ export function ResourceDetailsPage({resource, close, connections, workspaces, r
       <div><span>Type</span><strong>{resourceLabel(resource.kind)}</strong></div>
       <div><span>Proxmox connection</span><strong>{connection}</strong></div>
     </div>}
+    {cluster && <ClusterPerformance key={resource.id} resource={resource} session={session} />}
     <ClusterDashboards key={resource.id} resource={resource} session={session} /></>}
     {tab === 'access' && <>{resource.kind === 'kubernetes-cluster' && resource.status === 'ready' && session.user?.role === 'admin' && <section className="details-section"><div className="details-heading"><strong>Kubernetes access</strong></div><a className="button secondary compact" href={`/api/v1/kubernetes-clusters/${resource.id}/kubeconfig`}>Download kubeconfig</a></section>}{session.user?.role === 'admin' && <ClusterSSHAccess resource={resource} resources={resources} />}<AccessPanel key={resource.id} resource={resource} session={session} /></>}
     {tab === 'activity' && <ResourceActivity key={resource.deletionPipelineRunId ?? resource.recreationPipelineRunId ?? resource.pipelineRunId ?? resource.id} resource={resource} initialRun={run} openOperation={openOperation} openPipelineRun={openPipelineRun} />}

@@ -384,11 +384,25 @@ func (s *Store) ClaimPipelineRun(ctx context.Context, owner string) (domain.Pipe
 				  AND (earlier_variant.position < candidate_variant.position OR earlier_variant.position = candidate_variant.position AND earlier_trial.position < candidate_trial.position)
 				  AND earlier_trial.status NOT IN ($4, $5, $6)
 			  )
+			  -- An experiment configuration runs once at a time on a cluster, whoever starts it.
+			  AND NOT EXISTS (
+				SELECT 1
+				FROM pipeline_runs active
+				JOIN experiment_trials active_trial ON active_trial.pipeline_run_id = active.id
+				JOIN experiment_variants active_variant ON active_variant.id = active_trial.variant_id
+				WHERE candidate_variant.configuration_id IS NOT NULL
+				  AND active_variant.configuration_id = candidate_variant.configuration_id
+				  AND active.cluster_resource_id IS NOT DISTINCT FROM candidate.cluster_resource_id
+				  AND active.id <> candidate.id
+				  AND active.status = $2
+			  )
+			  -- One run at a time per person on a cluster; on different clusters they run together.
 			  AND NOT EXISTS (
 				SELECT 1
 				FROM pipeline_runs active
 				WHERE candidate.owner_user_id IS NOT NULL
 				  AND active.owner_user_id = candidate.owner_user_id
+				  AND active.cluster_resource_id IS NOT DISTINCT FROM candidate.cluster_resource_id
 				  AND active.id <> candidate.id
 				  AND active.status = $2
 			  )

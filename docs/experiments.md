@@ -149,6 +149,11 @@ Sharing a configuration does not share its experiments or grant cluster access.
 Recipients cannot edit, delete, execute or reshare another user's resources.
 Sensitive artifacts are not available through ordinary result downloads.
 
+Each person runs one experiment at a time on a cluster: a second one on the same
+cluster waits in the queue. Experiments on different clusters run at the same time.
+The same experiment configuration runs once at a time on a cluster, whoever starts
+it: a second start waits until the first run ends.
+
 ## Applications and resources
 
 CPU and memory requests/limits are optional across the catalog. Empty fields omit
@@ -305,6 +310,30 @@ counts remain fixed. Maintenance requires a ready cluster with no queued or
 running experiments; experiment admission is blocked during maintenance.
 Existing VMIDs, addresses and keys are preserved. New nodes require unused
 VMID/IP allocations; removed nodes are drained before their VMs are deleted.
+
+## Cluster performance
+
+The **Performance** section of a ready cluster tells how fast its application nodes
+are before an experiment.
+
+**Benchmark** (administrators) measures the application nodes with `node-bench`, a
+KubePhos component without third-party tools. In a temporary namespace with the
+restricted Pod Security level and a network policy that allows only its own pods, an
+unprivileged pod on each node measures:
+
+- processor: SHA-256 on one thread and on all threads;
+- memory: copy bandwidth over a 256 MiB buffer;
+- disk: a 256 MiB synced sequential write and synced 4 KiB random writes;
+- network: TCP throughput and median round trip to the next node.
+
+Each measure scores `50 + 25 × log2(value / reference)`, between 1 and 100. The
+reference, which scores 50, is a VM with 4 vCPUs of a recent server, an SSD and a
+10 GbE network: each doubling of speed adds 25 points. A node scores processor 40%,
+memory, disk and network 20% each; the cluster scores the mean of its nodes. A
+benchmark takes about two minutes and shows its progress; it needs a cluster without
+queued or running experiments, operations or another benchmark, and blocks
+maintenance while it runs. The namespace is removed afterwards. On shared Proxmox
+servers results vary with the load of other VMs: compare several runs.
 
 ## Independent application deployments
 
