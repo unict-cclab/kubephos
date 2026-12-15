@@ -35,16 +35,16 @@ func TestClusterBenchmarksRunOneAtATimeOnAnIdleCluster(t *testing.T) {
 	if _, err := store.pool.Exec(ctx, `UPDATE pipeline_runs SET cluster_resource_id = 'lab', status = $1 WHERE id = 'run'`, domain.OperationRunning); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.StartClusterBenchmark(ctx, "bench_busy", "lab", "admin"); !errors.Is(err, ErrConflict) {
+	if err := store.StartResourceBenchmark(ctx, "bench_busy", "lab", "admin"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("a benchmark started during a lifecycle operation: %v", err)
 	}
 	if _, err := store.pool.Exec(ctx, `UPDATE pipeline_runs SET status = $1 WHERE id = 'run'`, domain.OperationSucceeded); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.StartClusterBenchmark(ctx, "bench_1", "lab", "admin"); err != nil {
+	if err := store.StartResourceBenchmark(ctx, "bench_1", "lab", "admin"); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.StartClusterBenchmark(ctx, "bench_2", "lab", "admin"); !errors.Is(err, ErrConflict) {
+	if err := store.StartResourceBenchmark(ctx, "bench_2", "lab", "admin"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("a second benchmark started: %v", err)
 	}
 	var busy bool
@@ -52,24 +52,24 @@ func TestClusterBenchmarksRunOneAtATimeOnAnIdleCluster(t *testing.T) {
 		t.Fatalf("maintenance could start during a benchmark: %v %v", busy, err)
 	}
 	for _, percent := range []int{40, 20, 140} {
-		if err := store.SetClusterBenchmarkProgress(ctx, "bench_1", percent, "Measuring"); err != nil {
+		if err := store.SetResourceBenchmarkProgress(ctx, "bench_1", percent, "Measuring"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	benchmarks, err := store.ListClusterBenchmarks(ctx, "lab", 10)
-	if err != nil || len(benchmarks) != 1 || benchmarks[0].Percent != 100 || benchmarks[0].Stage != "Measuring" || benchmarks[0].RequestedBy != "admin" || benchmarks[0].Status != "running" {
+	benchmarks, err := store.ListResourceBenchmarks(ctx, "lab", 10)
+	if err != nil || len(benchmarks) != 1 || benchmarks[0].ClusterID != "lab" || benchmarks[0].ResourceID != "lab" || benchmarks[0].Percent != 100 || benchmarks[0].Stage != "Measuring" || benchmarks[0].RequestedBy != "admin" || benchmarks[0].Status != "running" {
 		t.Fatalf("running benchmark: %+v %v", benchmarks, err)
 	}
-	if err := store.FinishClusterBenchmark(ctx, "bench_1", json.RawMessage(`{"score":57}`), ""); err != nil {
+	if err := store.FinishResourceBenchmark(ctx, "bench_1", json.RawMessage(`{"score":57}`), ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.StartClusterBenchmark(ctx, "bench_2", "lab", "admin"); err != nil {
+	if err := store.StartResourceBenchmark(ctx, "bench_2", "lab", "admin"); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.FailInterruptedClusterBenchmarks(ctx); err != nil {
+	if err := store.FailInterruptedResourceBenchmarks(ctx); err != nil {
 		t.Fatal(err)
 	}
-	benchmarks, err = store.ListClusterBenchmarks(ctx, "lab", 10)
+	benchmarks, err = store.ListResourceBenchmarks(ctx, "lab", 10)
 	if err != nil || len(benchmarks) != 2 {
 		t.Fatalf("benchmarks: %+v %v", benchmarks, err)
 	}
@@ -81,7 +81,7 @@ func TestClusterBenchmarksRunOneAtATimeOnAnIdleCluster(t *testing.T) {
 		t.Fatalf("finished benchmark: %+v %s", finished, finished.Result)
 	}
 	if _, err := store.pool.Exec(ctx, `DELETE FROM managed_resources WHERE id = 'lab'`); err == nil {
-		if benchmarks, _ := store.ListClusterBenchmarks(ctx, "lab", 10); len(benchmarks) != 0 {
+		if benchmarks, _ := store.ListResourceBenchmarks(ctx, "lab", 10); len(benchmarks) != 0 {
 			t.Fatal("the benchmarks outlived their cluster")
 		}
 	}

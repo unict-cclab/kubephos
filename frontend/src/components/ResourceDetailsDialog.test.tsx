@@ -166,3 +166,15 @@ it('shows deletion validation in the detail status and blocks conflicting mainte
   expect(screen.getByRole('button', {name: 'Recreate cluster'})).toBeDisabled()
   expect(screen.queryByText(/Validating cluster health/)).not.toBeInTheDocument()
 })
+
+it('opens standalone VM benchmarks in a dedicated Performance tab', async () => {
+ const vm={...resource,id:'vm_01',name:'vm-01',kind:'vm',spec:{address:'192.0.2.20',cores:2,memoryMiB:4096,diskGiB:40}} as ManagedResource
+ serve({'/infrastructure-services/vm_01/benchmarks':{benchmarks:[],reference:'reference'}})
+ render(createElement(ResourceDetailsPage,{resource:vm,close:()=>{},connections:[],workspaces:[],resources:[vm],runs:[],session:{authenticated:true,user:{id:'admin',username:'admin',role:'admin'}} as Session,openOperation:()=>{}}))
+ expect(request).not.toHaveBeenCalledWith('/infrastructure-services/vm_01/benchmarks',expect.anything(),expect.anything(),expect.anything())
+ fireEvent.click(screen.getByRole('button',{name:'Performance'}))
+ expect(await screen.findByText('No benchmark yet')).toBeInTheDocument()
+ expect(screen.getByRole('button',{name:'Run benchmark'})).toBeInTheDocument()
+ fireEvent.click(screen.getByRole('button',{name:'Overview'}))
+ expect(screen.queryByText('No benchmark yet')).not.toBeInTheDocument()
+})

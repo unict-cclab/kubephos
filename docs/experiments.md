@@ -381,3 +381,17 @@ shows gaps when no matching samples are available; it does not infer movements
 between observations. Runs collected before this feature remain readable but
 have no placement replay. Placement collection is optional: unavailable evidence
 does not discard the execution's other metrics.
+
+## Standalone VM benchmarks
+
+Open a ready standalone VM under **Infrastructure → VM**, then select **Performance**.
+Administrators can start a benchmark; the results and progress are visible to users
+who can view the VM. CPU, memory and disk use the same `node-bench` measurements and
+reference scores as cluster nodes. With no network peer, the overall score weights
+CPU at 50%, memory at 25% and disk at 25%; it does not include a network measurement.
+
+The executable is transferred over the VM's verified SSH connection. No Docker or
+package installation is required in the VM. Linux amd64 and arm64 are supported.
+Temporary benchmark files are removed after execution, and the remote process has
+a time limit. Results and history are stored in PostgreSQL. A running benchmark
+blocks another benchmark, deletion and recreation of the same VM.

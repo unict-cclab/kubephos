@@ -29,6 +29,11 @@ RUN set -eu; \
       CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "${target}/${executable}" "./cmd/${executable}"; \
       cp "${manifest}" "${target}/plugin.yaml"; \
     done
+# Standalone VMs run the same benchmark directly through SSH.
+RUN cd components/node-bench && mkdir -p /out/node-bench && \
+    for arch in amd64 arm64; do \
+      CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "/out/node-bench/$arch" .; \
+    done
 RUN set -eu; \
     mkdir -p /out/managed-images; \
     for component in cluster-lens:ClusterLensVersion mon-agent:MonAgentVersion mentat:MentatVersion node-bench:NodeBenchVersion; do \
@@ -47,6 +52,7 @@ COPY --from=build /out/kubephos /usr/local/bin/kubephos
 COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=build /out/plugins /opt/kubephos/plugins
 COPY --from=build /out/managed-images /opt/kubephos/managed-images
+COPY --from=build /out/node-bench /opt/kubephos/node-bench
 COPY catalog/applications /opt/kubephos/catalog/applications
 COPY migrations /opt/kubephos/migrations
 COPY --from=web /src/frontend/dist /opt/kubephos/web

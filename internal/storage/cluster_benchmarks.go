@@ -12,44 +12,62 @@ import (
 	"kubephos.dev/kubephos/internal/domain"
 )
 
-// ListClusterBenchmarks returns the latest benchmarks of a cluster, newest first.
-func (s *Store) ListClusterBenchmarks(ctx context.Context, clusterID string, limit int) ([]domain.ClusterBenchmark, error) {
+// ListResourceBenchmarks returns the latest benchmarks of a resource, newest first.
+func (s *Store) ListResourceBenchmarks(ctx context.Context, resourceID string, limit int) ([]domain.ResourceBenchmark, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT b.id, b.cluster_resource_id, COALESCE(u.username, ''), b.status, b.stage, b.percent, b.result, b.error, b.started_at, b.finished_at
-		FROM cluster_benchmarks b LEFT JOIN users u ON u.id = b.requested_by
-		WHERE b.cluster_resource_id = $1 ORDER BY b.started_at DESC LIMIT $2`, clusterID, limit)
+		SELECT b.id, b.cluster_resource_id, r.kind, COALESCE(u.username, ''), b.status, b.stage, b.percent, b.result, b.error, b.started_at, b.finished_at
+		FROM cluster_benchmarks b JOIN managed_resources r ON r.id=b.cluster_resource_id LEFT JOIN users u ON u.id = b.requested_by
+		WHERE b.cluster_resource_id = $1 ORDER BY b.started_at DESC LIMIT $2`, resourceID, limit)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.ClusterBenchmark, error) {
-		var benchmark domain.ClusterBenchmark
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.ResourceBenchmark, error) {
+		var benchmark domain.ResourceBenchmark
 		var result []byte
-		err := row.Scan(&benchmark.ID, &benchmark.ClusterID, &benchmark.RequestedBy, &benchmark.Status, &benchmark.Stage, &benchmark.Percent, &result, &benchmark.Error, &benchmark.StartedAt, &benchmark.FinishedAt)
+		var kind string
+		err := row.Scan(&benchmark.ID, &benchmark.ResourceID, &kind, &benchmark.RequestedBy, &benchmark.Status, &benchmark.Stage, &benchmark.Percent, &result, &benchmark.Error, &benchmark.StartedAt, &benchmark.FinishedAt)
 		benchmark.Result = json.RawMessage(result)
+		if kind == "kubernetes-cluster" {
+			benchmark.ClusterID = benchmark.ResourceID
+		}
 		return benchmark, err
 	})
 }
 
-// StartClusterBenchmark records a running benchmark, unless the cluster runs one already
-// or another operation or experiment.
-func (s *Store) StartClusterBenchmark(ctx context.Context, benchmarkID, clusterID, userID string) error {
+// StartResourceBenchmark records one benchmark on a ready, idle cluster or VM.
+// The historical table and column names are retained for existing installations.
+func (s *Store) StartResourceBenchmark(ctx context.Context, benchmarkID, resourceID, userID string) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	// Lock the cluster so that no operation starts between the check and the insert.
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM managed_resources WHERE id = $1 FOR UPDATE`, clusterID); err != nil {
+	// The same row lock serializes benchmarks with deletion and recreation.
+	var kind, creationStatus, recreationStatus string
+	var unavailable bool
+	err = tx.QueryRow(ctx, `SELECT resource.kind,COALESCE(creation.status,creation_run.status,''),COALESCE(recreation.status,''),
+ resource.deleted_at IS NOT NULL OR resource.deletion_operation_id IS NOT NULL OR resource.deletion_pipeline_run_id IS NOT NULL
+ FROM managed_resources resource LEFT JOIN operations creation ON creation.id=resource.operation_id
+ LEFT JOIN pipeline_runs creation_run ON creation_run.id=resource.pipeline_run_id
+ LEFT JOIN pipeline_runs recreation ON recreation.id=resource.recreation_pipeline_run_id
+ WHERE resource.id=$1 FOR UPDATE OF resource`, resourceID).Scan(&kind, &creationStatus, &recreationStatus, &unavailable)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
 		return err
 	}
+	if kind != "vm" && kind != "kubernetes-cluster" || unavailable || creationStatus != domain.OperationSucceeded || recreationStatus != "" && recreationStatus != domain.OperationSucceeded {
+		return ErrConflict
+	}
 	var active bool
-	if err := tx.QueryRow(ctx, clusterBusyQuery, clusterID, domain.OperationQueued, domain.OperationRunning).Scan(&active); err != nil {
+	if err := tx.QueryRow(ctx, clusterBusyQuery, resourceID, domain.OperationQueued, domain.OperationRunning).Scan(&active); err != nil {
 		return err
 	}
 	if active {
 		return ErrConflict
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO cluster_benchmarks (id, cluster_resource_id, requested_by, status) VALUES ($1, $2, NULLIF($3, ''), 'running')`, benchmarkID, clusterID, userID); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO cluster_benchmarks (id, cluster_resource_id, requested_by, status) VALUES ($1, $2, NULLIF($3, ''), 'running')`, benchmarkID, resourceID, userID); err != nil {
 		var pgError *pgconn.PgError
 		if errors.As(err, &pgError) && pgError.Code == "23505" {
 			return ErrConflict
@@ -59,17 +77,17 @@ func (s *Store) StartClusterBenchmark(ctx context.Context, benchmarkID, clusterI
 	return tx.Commit(ctx)
 }
 
-// SetClusterBenchmarkProgress records how much of a running benchmark is done and what it
+// SetResourceBenchmarkProgress records how much of a running benchmark is done and what it
 // measures; the share never goes back.
-func (s *Store) SetClusterBenchmarkProgress(ctx context.Context, benchmarkID string, percent int, stage string) error {
+func (s *Store) SetResourceBenchmarkProgress(ctx context.Context, benchmarkID string, percent int, stage string) error {
 	_, err := s.pool.Exec(ctx, `
 		UPDATE cluster_benchmarks SET percent = GREATEST(percent, $2), stage = $3
 		WHERE id = $1 AND status = 'running'`, benchmarkID, min(max(percent, 0), 100), stage)
 	return err
 }
 
-// FinishClusterBenchmark records the result of a benchmark, or why it failed.
-func (s *Store) FinishClusterBenchmark(ctx context.Context, benchmarkID string, result json.RawMessage, failure string) error {
+// FinishResourceBenchmark records the result of a benchmark, or why it failed.
+func (s *Store) FinishResourceBenchmark(ctx context.Context, benchmarkID string, result json.RawMessage, failure string) error {
 	status := "succeeded"
 	if failure != "" {
 		status, result = "failed", nil
@@ -80,8 +98,8 @@ func (s *Store) FinishClusterBenchmark(ctx context.Context, benchmarkID string, 
 	return err
 }
 
-// FailInterruptedClusterBenchmarks marks failed the benchmarks a stopped server left running.
-func (s *Store) FailInterruptedClusterBenchmarks(ctx context.Context) error {
+// FailInterruptedResourceBenchmarks marks failed the benchmarks a stopped server left running.
+func (s *Store) FailInterruptedResourceBenchmarks(ctx context.Context) error {
 	_, err := s.pool.Exec(ctx, `
 		UPDATE cluster_benchmarks SET status = 'failed', error = 'KubePhos restarted while the benchmark was running.', stage = '', finished_at = now()
 		WHERE status = 'running'`)

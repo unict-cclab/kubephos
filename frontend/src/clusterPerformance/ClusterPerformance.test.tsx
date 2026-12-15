@@ -3,7 +3,7 @@ import {afterEach, expect, it, vi} from 'vitest'
 import {request} from '../api'
 import type {ManagedResource, Session} from '../types'
 import {CapacityPanel} from './CapacityPanel'
-import {ClusterPerformance} from './ClusterPerformance'
+import {ResourcePerformance} from './ClusterPerformance'
 import type {Benchmark, Capacity} from './performance'
 
 vi.mock('../api', () => ({request: vi.fn()}))
@@ -34,7 +34,7 @@ function serve(benchmarks: Benchmark[][], capacityValue: Capacity = capacity) {
 
 it('shows the score, the score of each resource, every node and the runs before', async () => {
   serve([[succeeded('b2', 64), succeeded('b1', 51)]])
-  render(<ClusterPerformance resource={cluster} session={member} />)
+  render(<ResourcePerformance resource={cluster} session={member} />)
   expect(await screen.findByRole('figure', {name: 'Cluster score 64 of 100, High'})).toBeInTheDocument()
   expect(screen.getByRole('meter', {name: 'Processor score'})).toHaveAttribute('aria-valuenow', '60')
   expect(screen.getByRole('meter', {name: 'Network score'})).toHaveAttribute('aria-valuenow', '70')
@@ -48,7 +48,7 @@ it('lets an administrator start a benchmark and follows its progress until it fi
   vi.useFakeTimers({shouldAdvanceTime: true})
   const running = (percent: number, stage: string): Benchmark => ({id: 'bench_new', status: 'running', percent, stage, startedAt: new Date().toISOString(), requestedBy: 'admin'})
   serve([[], [running(5, 'Preparing the benchmark')], [running(40, 'Measuring processor, memory and disk')], [succeeded('bench_new', 57)]])
-  render(<ClusterPerformance resource={cluster} session={admin} />)
+  render(<ResourcePerformance resource={cluster} session={admin} />)
   expect(await screen.findByText('No benchmark yet')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', {name: 'Run benchmark'}))
   expect(await screen.findByRole('progressbar', {name: 'Benchmark progress'})).toHaveAttribute('aria-valuenow', '5')
@@ -64,7 +64,7 @@ it('lets an administrator start a benchmark and follows its progress until it fi
 
 it('says why the last benchmark failed and keeps the result before', async () => {
   serve([[{id: 'b3', status: 'failed', percent: 30, error: 'benchmark pod machine-0 cannot start: ImagePullBackOff', startedAt: '2026-12-15T11:00:00Z'}, succeeded('b2', 64)]])
-  render(<ClusterPerformance resource={cluster} session={admin} />)
+  render(<ResourcePerformance resource={cluster} session={admin} />)
   expect(await screen.findByText(/ImagePullBackOff/)).toBeInTheDocument()
   expect(screen.getByRole('figure', {name: /Cluster score 64/})).toBeInTheDocument()
   expect(screen.getByRole('button', {name: 'Run again'})).toBeEnabled()
@@ -72,7 +72,7 @@ it('says why the last benchmark failed and keeps the result before', async () =>
 
 it('shows only the benchmark on the cluster page', async () => {
   serve([[]])
-  render(<ClusterPerformance resource={cluster} session={member} />)
+  render(<ResourcePerformance resource={cluster} session={member} />)
   expect(await screen.findByText('No benchmark yet')).toBeInTheDocument()
   expect(screen.queryByRole('heading', {name: 'Capacity'})).toBeNull()
   expect(request).not.toHaveBeenCalledWith(expect.stringContaining('/capacity'), expect.anything(), undefined, expect.anything())
@@ -104,7 +104,24 @@ it('names the workloads of an application that does not fit', async () => {
 })
 
 it('shows nothing for a cluster that is not ready', () => {
-  const {container} = render(<ClusterPerformance resource={{...cluster, status: 'provisioning'} as ManagedResource} session={admin} />)
+  const {container} = render(<ResourcePerformance resource={{...cluster, status: 'provisioning'} as ManagedResource} session={admin} />)
   expect(container).toBeEmptyDOMElement()
   expect(request).not.toHaveBeenCalled()
+})
+
+it('benchmarks a standalone VM through its own endpoint and omits the unmeasured network', async () => {
+ const vm={...cluster,id:'vm_1',kind:'vm',name:'vm-01'} as ManagedResource
+ const result=succeeded('vm_bench',50)
+ result.result!.nodes=[{name:'vm-01',machine,scores:{overall:50,cpu:50,memory:50,disk:50}}]
+ result.result!.threads=4
+ serve([[],[result]])
+ render(<ResourcePerformance resource={vm} session={admin}/>)
+ expect(await screen.findByText('No benchmark yet')).toBeInTheDocument()
+ fireEvent.click(screen.getByRole('button',{name:'Run benchmark'}))
+ expect(await screen.findByRole('figure',{name:'VM score 50 of 100, Standard'})).toBeInTheDocument()
+ expect(request).toHaveBeenCalledWith('/infrastructure-services/vm_1/benchmarks',{method:'POST',body:'{}'},'csrf')
+ expect(screen.getByRole('columnheader',{name:'VM'})).toBeInTheDocument()
+ expect(screen.queryByRole('meter',{name:'Network score'})).not.toBeInTheDocument()
+ expect(screen.queryByRole('columnheader',{name:'Network'})).not.toBeInTheDocument()
+ expect(request).not.toHaveBeenCalledWith(expect.stringContaining('/kubernetes-clusters'),expect.anything(),expect.anything(),expect.anything())
 })

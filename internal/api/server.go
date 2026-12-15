@@ -187,6 +187,8 @@ func NewServer(store *storage.Store, registry *plugins.Registry, artifactStore *
 	router.HandleFunc("POST /api/v1/infrastructure-services/{id}/move", server.moveInfrastructureService)
 	router.HandleFunc("POST /api/v1/infrastructure-services/{id}/retry", server.retryInfrastructureService)
 	router.HandleFunc("GET /api/v1/infrastructure-services/{id}/ssh-key", server.downloadClusterSSHKey)
+	router.HandleFunc("GET /api/v1/infrastructure-services/{id}/benchmarks", server.listVMBenchmarks)
+	router.HandleFunc("POST /api/v1/infrastructure-services/{id}/benchmarks", server.startVMBenchmark)
 	router.HandleFunc("GET /api/v1/kubernetes-clusters", server.listKubernetesClusters)
 	router.HandleFunc("POST /api/v1/kubernetes-clusters", server.createKubernetesCluster)
 	router.HandleFunc("POST /api/v1/kubernetes-clusters/{id}/rename", server.renameKubernetesCluster)
@@ -292,8 +294,8 @@ func NewServer(store *storage.Store, registry *plugins.Registry, artifactStore *
 	}
 	router.Handle("/", webHandler)
 	go server.warmApplicationPreviews()
-	if err := store.FailInterruptedClusterBenchmarks(context.Background()); err != nil {
-		slog.Warn("mark interrupted cluster benchmarks failed", "error", err)
+	if err := store.FailInterruptedResourceBenchmarks(context.Background()); err != nil {
+		slog.Warn("mark interrupted resource benchmarks failed", "error", err)
 	}
 	return securityHeaders(requestLog(server.authenticate(auditMutations(store, attributeResources(store, recoverer(router)))))), nil
 }

@@ -25,13 +25,13 @@ func (s *Server) listClusterBenchmarks(w http.ResponseWriter, r *http.Request) {
 	if !s.validateClusterAssignment(w, r, requestUser(r), r.PathValue("id")) {
 		return
 	}
-	benchmarks, err := s.store.ListClusterBenchmarks(r.Context(), r.PathValue("id"), 10)
+	benchmarks, err := s.store.ListResourceBenchmarks(r.Context(), r.PathValue("id"), 10)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "database_error", "Could not read the benchmarks of the cluster.")
 		return
 	}
 	if benchmarks == nil {
-		benchmarks = []domain.ClusterBenchmark{}
+		benchmarks = []domain.ResourceBenchmark{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"benchmarks": benchmarks, "reference": clusterbenchmark.ReferenceDescription})
 }
@@ -49,7 +49,7 @@ func (s *Server) startClusterBenchmark(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	benchmarkID := id.New("bench")
-	if err := s.store.StartClusterBenchmark(r.Context(), benchmarkID, cluster.ID, requestUser(r).ID); err != nil {
+	if err := s.store.StartResourceBenchmark(r.Context(), benchmarkID, cluster.ID, requestUser(r).ID); err != nil {
 		if errors.Is(err, storage.ErrConflict) {
 			writeError(w, http.StatusConflict, "cluster_in_use", "A benchmark needs a cluster without running experiments, operations or benchmarks.")
 		} else {
@@ -57,15 +57,17 @@ func (s *Server) startClusterBenchmark(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	go s.runClusterBenchmark(benchmarkID, connections)
+	go s.runResourceBenchmark(benchmarkID, func(ctx context.Context, progress clusterbenchmark.Progress) (clusterbenchmark.Result, error) {
+		return benchmarkCluster(ctx, connections, progress)
+	})
 	writeJSON(w, http.StatusAccepted, map[string]string{"id": benchmarkID})
 }
 
-func (s *Server) runClusterBenchmark(benchmarkID string, connections []clusterConnection) {
+func (s *Server) runResourceBenchmark(benchmarkID string, measure func(context.Context, clusterbenchmark.Progress) (clusterbenchmark.Result, error)) {
 	ctx, cancel := context.WithTimeout(context.Background(), benchmarkTimeout)
 	defer cancel()
-	result, err := benchmarkCluster(ctx, connections, func(percent int, stage string) {
-		if err := s.store.SetClusterBenchmarkProgress(ctx, benchmarkID, percent, stage); err != nil {
+	result, err := measure(ctx, func(percent int, stage string) {
+		if err := s.store.SetResourceBenchmarkProgress(ctx, benchmarkID, percent, stage); err != nil {
 			slog.Warn("record benchmark progress", "benchmark", benchmarkID, "error", err)
 		}
 	})
@@ -73,11 +75,11 @@ func (s *Server) runClusterBenchmark(benchmarkID string, connections []clusterCo
 	var raw json.RawMessage
 	if err != nil {
 		failure = err.Error()
-		slog.Warn("cluster benchmark failed", "benchmark", benchmarkID, "error", failure, "cause", clusterbenchmark.Cause(err))
+		slog.Warn("resource benchmark failed", "benchmark", benchmarkID, "error", failure, "cause", clusterbenchmark.Cause(err))
 	} else {
 		raw, _ = json.Marshal(result)
 	}
-	if err := s.store.FinishClusterBenchmark(context.WithoutCancel(ctx), benchmarkID, raw, failure); err != nil {
+	if err := s.store.FinishResourceBenchmark(context.WithoutCancel(ctx), benchmarkID, raw, failure); err != nil {
 		slog.Error("record benchmark result", "benchmark", benchmarkID, "error", err)
 	}
 }

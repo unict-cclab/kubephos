@@ -342,6 +342,13 @@ func (s *Store) CreateManagedResourceDeletion(ctx context.Context, resourceID st
 	if creationStatus != domain.OperationSucceeded && creationStatus != domain.OperationFailed && creationStatus != domain.OperationCanceled || deletionID != "" {
 		return ErrConflict
 	}
+	var benchmarking bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM cluster_benchmarks WHERE cluster_resource_id=$1 AND status='running')`, resourceID).Scan(&benchmarking); err != nil {
+		return err
+	}
+	if benchmarking {
+		return ErrConflict
+	}
 	var used bool
 	err = tx.QueryRow(ctx, `
 		SELECT EXISTS(
@@ -395,6 +402,13 @@ func (s *Store) CreateManagedPipelineResourceDeletion(ctx context.Context, resou
 		return err
 	}
 	if creationStatus != domain.OperationSucceeded && creationStatus != domain.OperationFailed && creationStatus != domain.OperationCanceled || deletionOperationID != "" || deletionRunID != "" {
+		return ErrConflict
+	}
+	var benchmarking bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM cluster_benchmarks WHERE cluster_resource_id=$1 AND status='running')`, resourceID).Scan(&benchmarking); err != nil {
+		return err
+	}
+	if benchmarking {
 		return ErrConflict
 	}
 	var used bool

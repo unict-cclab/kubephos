@@ -411,10 +411,11 @@ type User struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
-// ClusterBenchmark is a benchmark of the application nodes of a cluster.
-type ClusterBenchmark struct {
+// ResourceBenchmark records a benchmark of a managed cluster or standalone VM.
+type ResourceBenchmark struct {
 	ID          string `json:"id"`
-	ClusterID   string `json:"clusterId"`
+	ResourceID  string `json:"resourceId"`
+	ClusterID   string `json:"clusterId,omitempty"`
 	RequestedBy string `json:"requestedBy,omitempty"`
 	// Status is running, succeeded or failed.
 	Status string `json:"status"`
