@@ -479,6 +479,15 @@ func (s *Store) CreateManagedClusterComponentChange(ctx context.Context, resourc
 	return s.createManagedResourceRecreation(ctx, clusterKinds, resourceID, expectedRunID, desiredSpec, pipeline, run, false, reusedStages)
 }
 
+// ResumeManagedClusterCreation runs a failed multi cluster workflow again from its failed
+// stages: reusedStages keep the operations and outputs they completed.
+func (s *Store) ResumeManagedClusterCreation(ctx context.Context, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun, reusedStages []string) error {
+	if len(reusedStages) == 0 {
+		return ErrConflict
+	}
+	return s.createManagedResourceRecreation(ctx, clusterKinds, resourceID, expectedRunID, desiredSpec, pipeline, run, false, reusedStages)
+}
+
 // CreateManagedServiceRetry creates a failed VM, Harbor, NFS or AI server anew: it removes
 // what the failed attempt created, then provisions the service again with its settings.
 func (s *Store) CreateManagedServiceRetry(ctx context.Context, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun) error {

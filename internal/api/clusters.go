@@ -621,7 +621,20 @@ func (s *Server) recreateKubernetesCluster(response http.ResponseWriter, request
 		}
 		provisionDefinition = withManagedPlatformStage(provisionDefinition, platformPlugin.Manifest().ID)
 	}
-	definition, resolution, validation, failure := s.recreationWorkflow(request.Context(), resource.WorkspaceID, sourceRun, sourcePipeline.Definition, provisionDefinition, "cluster")
+	// A failed multi cluster workflow continues from its failed stages: the members and
+	// stages that completed stay as they are. Anything else starts over.
+	resume, resuming := clusterResume{}, false
+	if input.Mode == "multi" && (resource.Status == "failed" || resource.Status == "recreation-failed") {
+		resume, resuming = resumeFailedStages(sourceRun, provisionDefinition)
+	}
+	targets := resume.Cleanup
+	if !resuming {
+		if targets, err = clusterRecreationCleanupTargets(sourceRun, sourcePipeline.Definition); err != nil {
+			writeError(response, http.StatusConflict, "recreation_unavailable", err.Error())
+			return
+		}
+	}
+	definition, resolution, validation, failure := s.recreationWorkflow(request.Context(), resource.WorkspaceID, targets, provisionDefinition, "cluster")
 	if failure != nil {
 		failure.write(response)
 		return
@@ -642,7 +655,13 @@ func (s *Server) recreateKubernetesCluster(response http.ResponseWriter, request
 	}
 	run := pipelineRunForManagedPipeline(pipeline, runName)
 	desiredSpec, _ := json.Marshal(input)
-	if err := s.store.CreateManagedResourceRecreation(request.Context(), resource.ID, expectedRunID, desiredSpec, pipeline, run); errors.Is(err, storage.ErrConflict) {
+	queue := s.store.CreateManagedResourceRecreation
+	if resuming {
+		queue = func(ctx context.Context, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun) error {
+			return s.store.ResumeManagedClusterCreation(ctx, resourceID, expectedRunID, desiredSpec, pipeline, run, resume.Reused)
+		}
+	}
+	if err := queue(request.Context(), resource.ID, expectedRunID, desiredSpec, pipeline, run); errors.Is(err, storage.ErrConflict) {
 		writeError(response, http.StatusConflict, "cluster_in_use", "The cluster is running an experiment or another lifecycle operation.")
 		return
 	} else if err != nil {

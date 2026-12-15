@@ -105,6 +105,14 @@ If only the final ClusterMesh stage fails, Retry reuses the completed operations
 and verified outputs, and runs only the mesh stage. No VM or storage replacement
 is performed in that case.
 
+A multi cluster environment whose creation or recreation failed elsewhere resumes
+from its failed stages. Retry reuses every completed stage, so healthy members and
+the completed stages of the failed member stay as they are; it removes what the
+failed or interrupted stages left, the last one first, then runs them and the mesh
+again. It starts over instead when nothing completed, when a cleanup of the
+previous attempt failed, or when the saved workflow no longer has the same stages
+and plugins. Single clusters and failed maintenance always start over.
+
 ## Portable state archives
 
 Administrator-only state transfer uses a password-encrypted `.kps` archive.

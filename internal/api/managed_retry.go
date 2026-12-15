@@ -17,16 +17,14 @@ import (
 // recreationWorkflow first removes, in reverse creation order, what the source run created,
 // then provisions the resource again: how a failed or a ready resource is created anew.
 // label names the resource in the messages: "cluster", "AI server".
-func (s *Server) recreationWorkflow(ctx context.Context, workspaceID string, sourceRun domain.PipelineRun, sourceDefinition, provisionDefinition domain.PipelineDefinition, label string) (domain.PipelineDefinition, domain.PipelineResolution, domain.ValidationReport, *managedOperationFailure) {
+// recreationWorkflow removes what targets created, the first one first, then provisions
+// provisionDefinition.
+func (s *Server) recreationWorkflow(ctx context.Context, workspaceID string, targets []clusterCleanupTarget, provisionDefinition domain.PipelineDefinition, label string) (domain.PipelineDefinition, domain.PipelineResolution, domain.ValidationReport, *managedOperationFailure) {
 	definition := domain.PipelineDefinition{}
 	resolution := domain.PipelineResolution{}
 	validation := domain.ValidationReport{Valid: true, CheckedAt: time.Now().UTC()}
 	refuse := func(status int, code, message string) (domain.PipelineDefinition, domain.PipelineResolution, domain.ValidationReport, *managedOperationFailure) {
 		return definition, resolution, validation, &managedOperationFailure{status: status, code: code, message: message}
-	}
-	targets, err := clusterRecreationCleanupTargets(sourceRun, sourceDefinition)
-	if err != nil {
-		return refuse(http.StatusConflict, "recreation_unavailable", err.Error())
 	}
 	for _, target := range targets {
 		source, err := s.store.GetOperation(ctx, target.OperationID)
@@ -114,7 +112,12 @@ func (s *Server) retryInfrastructureService(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusConflict, "retry_unavailable", "The saved "+label+" workflow is unavailable.")
 		return
 	}
-	definition, resolution, validation, failure := s.recreationWorkflow(r.Context(), resource.WorkspaceID, sourceRun, sourcePipeline.Definition, serviceProvisioningStages(sourcePipeline.Definition), strings.ToLower(label))
+	targets, err := clusterRecreationCleanupTargets(sourceRun, sourcePipeline.Definition)
+	if err != nil {
+		writeError(w, http.StatusConflict, "recreation_unavailable", err.Error())
+		return
+	}
+	definition, resolution, validation, failure := s.recreationWorkflow(r.Context(), resource.WorkspaceID, targets, serviceProvisioningStages(sourcePipeline.Definition), strings.ToLower(label))
 	if failure != nil {
 		failure.write(w)
 		return

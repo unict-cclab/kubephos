@@ -1,0 +1,96 @@
+package api
+
+import (
+	"reflect"
+	"testing"
+
+	"kubephos.dev/kubephos/internal/domain"
+)
+
+const topologyPlugin, k3sPlugin, meshPlugin = "io.kubephos.infrastructure.proxmox.topology", "io.kubephos.cluster.k3s.bootstrap", "io.kubephos.cluster.cilium.mesh"
+
+func twoMemberProvisioning() domain.PipelineDefinition {
+	return domain.PipelineDefinition{Stages: []domain.PipelineStage{
+		{ID: "c1-machines", PluginID: topologyPlugin}, {ID: "c1-kubernetes", PluginID: k3sPlugin},
+		{ID: "c2-machines", PluginID: topologyPlugin}, {ID: "c2-kubernetes", PluginID: k3sPlugin},
+		{ID: "mesh", PluginID: meshPlugin},
+	}}
+}
+
+func stage(id, plugin, status, operation string) domain.PipelineRunStage {
+	return domain.PipelineRunStage{StageID: id, PluginID: plugin, Title: "Provision " + id, Status: status, OperationID: operation}
+}
+
+// The second member failed while its machines were created: the first member stays,
+// the second one's half-created machines are removed, then it is provisioned again.
+func TestAFailedMemberResumesWithoutRecreatingTheOthers(t *testing.T) {
+	run := domain.PipelineRun{Status: domain.OperationFailed, Stages: []domain.PipelineRunStage{
+		stage("c1-machines", topologyPlugin, domain.StepSucceeded, "op-c1-machines"), stage("c1-kubernetes", k3sPlugin, domain.StepSucceeded, "op-c1-kubernetes"),
+		stage("c2-machines", topologyPlugin, domain.StepFailed, "op-c2-machines"), stage("c2-kubernetes", k3sPlugin, domain.StepPending, ""),
+		stage("mesh", meshPlugin, domain.StepPending, ""),
+	}}
+	resume, ok := resumeFailedStages(run, twoMemberProvisioning())
+	if !ok || !reflect.DeepEqual(resume.Reused, []string{"c1-machines", "c1-kubernetes"}) {
+		t.Fatalf("resume %+v %v", resume, ok)
+	}
+	if len(resume.Cleanup) != 1 || resume.Cleanup[0] != (clusterCleanupTarget{StageID: "cleanup-c2-machines", Title: "Remove provision c2-machines", OperationID: "op-c2-machines"}) {
+		t.Fatalf("cleanup %+v", resume.Cleanup)
+	}
+}
+
+// Inside a member, the completed stages stay too: only the failed stage and the ones
+// another failure interrupted are removed, the last one first.
+func TestAResumeKeepsTheCompletedStagesOfAFailedMember(t *testing.T) {
+	run := domain.PipelineRun{Status: domain.OperationFailed, Stages: []domain.PipelineRunStage{
+		stage("c1-machines", topologyPlugin, domain.StepSucceeded, "op-c1-machines"), stage("c1-kubernetes", k3sPlugin, domain.StepCanceled, "op-c1-kubernetes"),
+		stage("c2-machines", topologyPlugin, domain.StepSucceeded, "op-c2-machines"), stage("c2-kubernetes", k3sPlugin, domain.StepFailed, "op-c2-kubernetes"),
+		stage("mesh", meshPlugin, domain.StepPending, ""),
+	}}
+	resume, ok := resumeFailedStages(run, twoMemberProvisioning())
+	if !ok || !reflect.DeepEqual(resume.Reused, []string{"c1-machines", "c2-machines"}) {
+		t.Fatalf("resume %+v %v", resume, ok)
+	}
+	var removed []string
+	for _, target := range resume.Cleanup {
+		removed = append(removed, target.OperationID)
+	}
+	if !reflect.DeepEqual(removed, []string{"op-c2-kubernetes", "op-c1-kubernetes"}) {
+		t.Fatalf("cleanup order %v", removed)
+	}
+}
+
+// The mesh runs again as it is, as a mesh retry does, and completed cleanups of an earlier
+// attempt do not run again.
+func TestAResumeRunsTheMeshAgainAndSkipsCompletedCleanups(t *testing.T) {
+	run := domain.PipelineRun{Status: domain.OperationCanceled, Stages: []domain.PipelineRunStage{
+		stage("cleanup-c2-machines", topologyPlugin, domain.StepSucceeded, "op-cleanup"),
+		stage("c1-machines", topologyPlugin, domain.StepSucceeded, "op-c1-machines"), stage("c1-kubernetes", k3sPlugin, domain.StepSucceeded, "op-c1-kubernetes"),
+		stage("c2-machines", topologyPlugin, domain.StepSucceeded, "op-c2-machines"), stage("c2-kubernetes", k3sPlugin, domain.StepSucceeded, "op-c2-kubernetes"),
+		stage("mesh", meshPlugin, domain.StepFailed, "op-mesh"),
+	}}
+	resume, ok := resumeFailedStages(run, twoMemberProvisioning())
+	if !ok || len(resume.Reused) != 4 || len(resume.Cleanup) != 0 {
+		t.Fatalf("resume %+v %v", resume, ok)
+	}
+}
+
+// Anything uncertain starts over: a cleanup that failed, nothing completed, a workflow
+// that changed its stages or plugins, a run that did not fail.
+func TestAnUncertainRunStartsOver(t *testing.T) {
+	completed := stage("c1-machines", topologyPlugin, domain.StepSucceeded, "op-c1-machines")
+	failed := stage("c2-machines", topologyPlugin, domain.StepFailed, "op-c2-machines")
+	rest := []domain.PipelineRunStage{stage("c1-kubernetes", k3sPlugin, domain.StepSucceeded, "op"), stage("c2-kubernetes", k3sPlugin, domain.StepPending, ""), stage("mesh", meshPlugin, domain.StepPending, "")}
+	runs := map[string]domain.PipelineRun{
+		"failed cleanup":  {Status: domain.OperationFailed, Stages: append([]domain.PipelineRunStage{stage("cleanup-c1-machines", topologyPlugin, domain.StepFailed, "op-cleanup"), completed, failed}, rest...)},
+		"nothing reused":  {Status: domain.OperationFailed, Stages: []domain.PipelineRunStage{stage("c1-machines", topologyPlugin, domain.StepFailed, "op"), stage("c1-kubernetes", k3sPlugin, domain.StepPending, ""), stage("c2-machines", topologyPlugin, domain.StepPending, ""), stage("c2-kubernetes", k3sPlugin, domain.StepPending, ""), stage("mesh", meshPlugin, domain.StepPending, "")}},
+		"other stages":    {Status: domain.OperationFailed, Stages: append([]domain.PipelineRunStage{completed, failed}, rest[:2]...)},
+		"other plugin":    {Status: domain.OperationFailed, Stages: append([]domain.PipelineRunStage{stage("c1-machines", "io.example.machines", domain.StepSucceeded, "op"), failed}, rest...)},
+		"run not failed":  {Status: domain.OperationSucceeded, Stages: append([]domain.PipelineRunStage{completed, failed}, rest...)},
+		"run still going": {Status: domain.OperationRunning, Stages: append([]domain.PipelineRunStage{completed, failed}, rest...)},
+	}
+	for name, run := range runs {
+		if resume, ok := resumeFailedStages(run, twoMemberProvisioning()); ok {
+			t.Errorf("%s resumed: %+v", name, resume)
+		}
+	}
+}
