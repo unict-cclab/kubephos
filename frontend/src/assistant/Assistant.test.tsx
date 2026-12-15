@@ -1,9 +1,10 @@
-import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react'
+import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react'
 import {afterEach, expect, it, vi} from 'vitest'
 import Assistant from './Assistant'
 import {ApiError, request, requestResponse} from '../api'
 vi.mock('../api', () => ({ApiError: class extends Error {constructor(public status: number) {super()}}, request: vi.fn(), requestResponse: vi.fn()}))
-afterEach(() => {vi.resetAllMocks(); sessionStorage.clear(); localStorage.clear()})
+// Unmount first: pending persistence effects must not refill storage after it is cleared.
+afterEach(() => {cleanup(); vi.resetAllMocks(); sessionStorage.clear(); localStorage.clear()})
 
 const connected = {status: 'connected', model: 'qwen3-8b'}
 // The launcher shows once KubePhos tells that Angelo may chat with this user.
