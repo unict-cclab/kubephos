@@ -4,8 +4,8 @@ import "testing"
 
 func TestCatalogUsesVersionedKubePhosImages(t *testing.T) {
 	values := Catalog()
-	if len(values) != 3 {
-		t.Fatalf("catalog size = %d, want 3", len(values))
+	if len(values) != 4 {
+		t.Fatalf("catalog size = %d, want 4", len(values))
 	}
 	for _, value := range values {
 		if value.Name == "" || value.Version == "" || value.SourceImage == "" || value.Version == "latest" {
