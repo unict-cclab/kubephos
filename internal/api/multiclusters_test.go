@@ -28,7 +28,7 @@ func TestPendingMultiClusterClaimsIncludeEveryMember(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"mode":"multi","members":[{"baseVMID":100,"addressStart":"10.0.0.10"},{"baseVMID":200,"addressStart":"10.0.0.20"}]}`), &spec); err != nil {
 		t.Fatal(err)
 	}
-	claims := provisioningClaimSpecs(spec)
+	claims := provisioningClaimSpecs(spec, "conn-a", "conn-a")
 	if len(claims) != 2 || intField(claims[1], "baseVMID") != 200 {
 		t.Fatalf("members not reserved: %+v", claims)
 	}

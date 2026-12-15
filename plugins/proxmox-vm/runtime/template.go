@@ -568,12 +568,13 @@ func (networkTemplateGuest) Prepare(ctx context.Context, address, user, privateK
 		return errors.New("template access private key is invalid")
 	}
 	deadline := time.Now().Add(timeout)
+	hostKey := firstHostKey()
 	var lastErr error
 	for {
 		dialer := net.Dialer{Timeout: 10 * time.Second}
 		connection, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(address, "22"))
 		if err == nil {
-			configuration := &ssh.ClientConfig{User: user, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)}, HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 10 * time.Second}
+			configuration := &ssh.ClientConfig{User: user, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)}, HostKeyCallback: hostKey, Timeout: 10 * time.Second}
 			sshConnection, channels, requests, handshakeErr := ssh.NewClientConn(connection, net.JoinHostPort(address, "22"), configuration)
 			if handshakeErr == nil {
 				client := ssh.NewClient(sshConnection, channels, requests)

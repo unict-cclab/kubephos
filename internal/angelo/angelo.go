@@ -34,7 +34,7 @@ var sidebar = []page{
 	{name: "Users", description: "accounts and cluster access.", administrators: true},
 	{name: "Requests", description: "messages from users to the administrators.", member: "Ask an admin: send a message to the administrators."},
 	{name: "Notifications", description: "Telegram bot settings.", administrators: true},
-	{name: "Angelo", description: "connect this assistant to an AI model and choose which users can chat with it.", administrators: true},
+	{name: "Angelo-AI", description: "connect this assistant to an AI model and choose which users can chat with it.", administrators: true},
 	{name: "Import and export", description: "export and import platform state.", administrators: true},
 }
 

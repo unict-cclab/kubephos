@@ -53,7 +53,7 @@ type Runner interface {
 }
 type Plugin struct{ Runner Runner }
 
-var schema = json.RawMessage(`{"type":"object","additionalProperties":false,"required":["name","members"],"properties":{"name":{"type":"string","minLength":1,"maxLength":32},"members":{"type":"array","minItems":2,"maxItems":6,"items":{"type":"object","additionalProperties":false,"required":["name","clusterId","connectionRef","observabilityRef","platformRef","inventoryRef","podCIDR"],"properties":{"name":{"type":"string"},"clusterId":{"type":"integer","minimum":1,"maximum":255},"connectionRef":{"type":"string","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"ClusterConnection","x-kubephos-artifact-version":"v1alpha1"},"observabilityRef":{"type":"string","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"ObservabilityCapability","x-kubephos-artifact-version":"v1alpha1"},"platformRef":{"type":"string","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"ManagedPlatformCapability","x-kubephos-artifact-version":"v1alpha1"},"inventoryRef":{"type":"string","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"ClusterInventory","x-kubephos-artifact-version":"v1alpha1"},"podCIDR":{"type":"string"}}}}}}`)
+var schema = json.RawMessage(`{"type":"object","additionalProperties":false,"required":["name","members"],"properties":{"name":{"type":"string","minLength":1,"maxLength":32},"members":{"type":"array","minItems":2,"maxItems":8,"items":{"type":"object","additionalProperties":false,"required":["name","clusterId","connectionRef","observabilityRef","platformRef","inventoryRef","podCIDR"],"properties":{"name":{"type":"string"},"clusterId":{"type":"integer","minimum":1,"maximum":255},"connectionRef":{"type":"string","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"ClusterConnection","x-kubephos-artifact-version":"v1alpha1"},"observabilityRef":{"type":"string","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"ObservabilityCapability","x-kubephos-artifact-version":"v1alpha1"},"platformRef":{"type":"string","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"ManagedPlatformCapability","x-kubephos-artifact-version":"v1alpha1"},"inventoryRef":{"type":"string","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"ClusterInventory","x-kubephos-artifact-version":"v1alpha1"},"podCIDR":{"type":"string"}}}}}}`)
 
 func (Plugin) Manifest() plugins.Manifest {
 	return plugins.Manifest{ID: pluginID, Name: "Cilium multi cluster environment", Version: "0.1.0", Description: "Connects independently provisioned Kubernetes clusters and verifies their Cilium mesh.", Schema: schema, ArtifactInputs: []domain.ArtifactContract{{Type: "ClusterConnection", Version: "v1alpha1"}, {Type: "ClusterInventory", Version: "v1alpha1"}, {Type: "ObservabilityCapability", Version: "v1alpha1"}, {Type: "ManagedPlatformCapability", Version: "v1alpha1"}}, ArtifactOutputs: []domain.ArtifactContract{{Type: "ClusterEnvironment", Version: "v1alpha1"}}, Capabilities: []string{"cluster.mesh.connect", "cluster.mesh.preflight", "cluster.mesh.cleanup", "lifecycle.cleanup", "lifecycle.cleanup.compatible"}, Permissions: []string{"cluster.admin", "network.http"}}
@@ -75,8 +75,8 @@ func (Plugin) Validate(ctx context.Context, invocation Invocation) domain.Valida
 	return report
 }
 func validateSpec(spec Spec) error {
-	if spec.Name == "" || len(spec.Members) < 2 || len(spec.Members) > 6 {
-		return errors.New("select two to six clusters")
+	if spec.Name == "" || len(spec.Members) < 2 || len(spec.Members) > 8 {
+		return errors.New("select two to eight clusters")
 	}
 	names, ids, refs := map[string]bool{}, map[int]bool{}, map[string]bool{}
 	networks := []netip.Prefix{}

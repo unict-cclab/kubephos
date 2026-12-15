@@ -453,7 +453,7 @@ func materialize(input materializerInput, config generatorConfig) (materializerR
 
 		}
 	}
-	workloads := make([]workloadTarget, 0, len(config.Models)+1)
+	var workloads []workloadTarget
 	for _, entry := range config.Models {
 		name := entry.Service
 		deployment, service := copyObject(engine), copyObject(engineService)

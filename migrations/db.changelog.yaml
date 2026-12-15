@@ -459,3 +459,10 @@ databaseChangeLog:
         - sqlFile:
             path: changes/064-autoscaler-sources.sql
             relativeToChangelogFile: true
+  - changeSet:
+      id: 065-user-avatars
+      author: kubephos
+      changes:
+        - sqlFile:
+            path: changes/065-user-avatars.sql
+            relativeToChangelogFile: true

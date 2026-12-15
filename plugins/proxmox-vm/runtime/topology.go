@@ -33,7 +33,8 @@ type TopologyPlugin struct {
 }
 
 type sshAccess interface {
-	Wait(context.Context, string, string, string, time.Duration) error
+	// Wait connects to address as user, accepting only a server holding one of hostKeys.
+	Wait(ctx context.Context, address, user, privateKey string, hostKeys []ssh.PublicKey, timeout time.Duration) error
 }
 
 type networkSSHAccess struct{}
@@ -510,7 +511,7 @@ func (plugin TopologyPlugin) Verify(ctx context.Context, step domain.PlanStep, r
 			return unhealthy(fmt.Sprintf("VM %d SSH and network initialization is incomplete", planned.VMID), "access", "rejected"), nil
 		}
 	}
-	if err := verifyTopologySSH(ctx, input, result.MachineAccess.Spec.PrivateKey, 30*time.Second, plugin.sshAccess()); err != nil {
+	if err := verifyTopologySSH(ctx, connection, input, result.MachineAccess.Spec.PrivateKey, 30*time.Second, plugin.sshAccess()); err != nil {
 		return unhealthy(err.Error(), "ssh", "unreachable"), nil
 	}
 	if err := log("info", "All machines, addresses, ownership markers and access artifacts are verified"); err != nil {
@@ -753,12 +754,12 @@ func createTopologyMachine(ctx context.Context, connection *client, input topolo
 }
 
 func topologyExecutionResult(ctx context.Context, connection *client, input topologyStepInput, privateKey, publicKey string, access sshAccess, log plugins.Logger) (topologyResult, error) {
-	if err := verifyTopologySSH(ctx, input, privateKey, 20*time.Second, access); err != nil {
+	if err := verifyTopologySSH(ctx, connection, input, privateKey, 20*time.Second, access); err != nil {
 		if logErr := log("warning", "SSH is not ready after the initial probe; collecting guest diagnostics"); logErr != nil {
 			return topologyResult{}, errors.Join(err, logErr)
 		}
 		collectTopologyGuestDiagnostics(ctx, connection, input, log)
-		if err := verifyTopologySSH(ctx, input, privateKey, 160*time.Second, access); err != nil {
+		if err := verifyTopologySSH(ctx, connection, input, privateKey, 160*time.Second, access); err != nil {
 			return topologyResult{}, err
 		}
 	}
@@ -1164,7 +1165,9 @@ func networkCIDR(address string, prefixLength int) string {
 	return (&net.IPNet{IP: value.Mask(net.CIDRMask(prefixLength, 32)), Mask: net.CIDRMask(prefixLength, 32)}).String()
 }
 
-func verifyTopologySSH(ctx context.Context, input topologyStepInput, privateKey string, timeout time.Duration, access sshAccess) error {
+// verifyTopologySSH signs in to every machine, each checked against the host keys its guest
+// agent reports.
+func verifyTopologySSH(ctx context.Context, connection *client, input topologyStepInput, privateKey string, timeout time.Duration, access sshAccess) error {
 	type result struct {
 		vmid int
 		err  error
@@ -1173,7 +1176,11 @@ func verifyTopologySSH(ctx context.Context, input topologyStepInput, privateKey 
 	for _, planned := range input.Machines {
 		planned := planned
 		go func() {
-			results <- result{vmid: planned.VMID, err: access.Wait(ctx, planned.Address, input.SSHUser, privateKey, timeout)}
+			hostKeys, err := connection.guestHostKeys(ctx, plannedMachineNode(input, planned), planned.VMID, timeout)
+			if err == nil {
+				err = access.Wait(ctx, planned.Address, input.SSHUser, privateKey, hostKeys, timeout)
+			}
+			results <- result{vmid: planned.VMID, err: err}
 		}()
 	}
 	var failures []error
@@ -1186,7 +1193,7 @@ func verifyTopologySSH(ctx context.Context, input topologyStepInput, privateKey 
 	return errors.Join(failures...)
 }
 
-func (networkSSHAccess) Wait(ctx context.Context, address, user, privateKey string, timeout time.Duration) error {
+func (networkSSHAccess) Wait(ctx context.Context, address, user, privateKey string, hostKeys []ssh.PublicKey, timeout time.Duration) error {
 	signer, err := ssh.ParsePrivateKey([]byte(privateKey))
 	if err != nil {
 		return errors.New("machine access private key is invalid")
@@ -1197,7 +1204,7 @@ func (networkSSHAccess) Wait(ctx context.Context, address, user, privateKey stri
 		dialer := net.Dialer{Timeout: 10 * time.Second}
 		connection, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(address, "22"))
 		if err == nil {
-			config := &ssh.ClientConfig{User: user, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)}, HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 10 * time.Second}
+			config := &ssh.ClientConfig{User: user, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)}, HostKeyCallback: knownHostKeys(hostKeys), Timeout: 10 * time.Second}
 			sshConnection, channels, requests, handshakeErr := ssh.NewClientConn(connection, net.JoinHostPort(address, "22"), config)
 			if handshakeErr == nil {
 				client := ssh.NewClient(sshConnection, channels, requests)

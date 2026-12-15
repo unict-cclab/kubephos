@@ -90,7 +90,7 @@ func (s *Server) provisioningInventory(ctx context.Context, connectionID, templa
 		if json.Unmarshal(claim.Spec, &spec) != nil {
 			return nil, preferred, fmt.Errorf("Could not read saved VM allocations.")
 		}
-		for _, spec := range provisioningClaimSpecs(spec) {
+		for _, spec := range provisioningClaimSpecs(spec, claim.ConnectionID, connectionID) {
 			count, vmid := 1, intField(spec, "vmid")
 			if claim.Kind == "kubernetes-cluster" {
 				vmid = intField(spec, "baseVMID")
@@ -197,14 +197,28 @@ func (s *Server) validateProvisioning(response http.ResponseWriter, request *htt
 	return release, true
 }
 
-func provisioningClaimSpecs(spec map[string]any) []map[string]any {
+// provisioningClaimSpecs returns the allocations a saved resource holds on the
+// connection being inspected. A multi cluster member counts on its own
+// connection, or on the resource's when it names none.
+func provisioningClaimSpecs(spec map[string]any, resourceConnectionID, connectionID string) []map[string]any {
 	if spec["mode"] != "multi" {
+		if resourceConnectionID != "" && resourceConnectionID != connectionID {
+			return nil
+		}
 		return []map[string]any{spec}
 	}
 	result := []map[string]any{}
 	if members, ok := spec["members"].([]any); ok {
 		for _, member := range members {
-			if value, ok := member.(map[string]any); ok {
+			value, ok := member.(map[string]any)
+			if !ok {
+				continue
+			}
+			memberConnectionID, _ := value["connectionId"].(string)
+			if memberConnectionID == "" {
+				memberConnectionID = resourceConnectionID
+			}
+			if memberConnectionID == "" || memberConnectionID == connectionID {
 				result = append(result, value)
 			}
 		}

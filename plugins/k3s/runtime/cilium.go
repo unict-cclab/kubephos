@@ -59,6 +59,11 @@ func installCommandForSpec(spec Spec, role, nodeName, server, token string, firs
 	return command
 }
 
+// hubbleHTTPMetric labels each HTTP request with who called whom, so a
+// scheduler can read per-workload demand and latency from Hubble, across the
+// mesh too. Without labelsContext httpV2 carries only method, status and reporter.
+const hubbleHTTPMetric = "httpV2:labelsContext=source_namespace,source_workload,destination_namespace,destination_workload,traffic_direction"
+
 func ciliumBootstrapManifest(spec Spec, host string) ([]byte, error) {
 	values := map[string]any{
 		"kubeProxyReplacement": true, "k8sServiceHost": host, "k8sServicePort": 6443,
@@ -66,7 +71,7 @@ func ciliumBootstrapManifest(spec Spec, host string) ([]byte, error) {
 		"ipam":    map[string]any{"mode": "kubernetes"}, "routingMode": "tunnel", "tunnelProtocol": "vxlan",
 		"gatewayAPI":  map[string]any{"enabled": true},
 		"clustermesh": map[string]any{"useAPIServer": true, "config": map[string]any{"enabled": true}, "enableEndpointSliceSynchronization": true, "apiserver": map[string]any{"nodeSelector": map[string]string{"kubephos.dev/role": "management"}, "service": map[string]any{"type": "NodePort", "nodePort": 32379}}},
-		"hubble":      map[string]any{"enabled": true, "relay": map[string]any{"enabled": true, "nodeSelector": map[string]string{"kubephos.dev/role": "management"}}, "ui": map[string]any{"enabled": true, "nodeSelector": map[string]string{"kubephos.dev/role": "management"}, "service": map[string]any{"type": "NodePort", "nodePort": 31235}}, "metrics": map[string]any{"enabled": []string{"dns", "drop", "tcp", "flow", "icmp", "httpV2"}}},
+		"hubble":      map[string]any{"enabled": true, "relay": map[string]any{"enabled": true, "nodeSelector": map[string]string{"kubephos.dev/role": "management"}}, "ui": map[string]any{"enabled": true, "nodeSelector": map[string]string{"kubephos.dev/role": "management"}, "service": map[string]any{"type": "NodePort", "nodePort": 31235}}, "metrics": map[string]any{"enabled": []string{"dns", "drop", "tcp", "flow", "icmp", hubbleHTTPMetric}}},
 		"operator":    map[string]any{"replicas": 1, "nodeSelector": map[string]string{"kubephos.dev/role": "management"}},
 		"prometheus":  map[string]any{"enabled": true},
 	}

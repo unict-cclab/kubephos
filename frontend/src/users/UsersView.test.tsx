@@ -20,6 +20,24 @@ describe('users view', () => {
     expect(screen.getByText('All')).toHaveClass('user-cluster-count')
   })
 
+  it('shows the avatar of a person on their page, or their initial', () => {
+    const session = {authenticated: true, csrfToken: 'csrf', user: {id: 'admin', username: 'admin', role: 'admin'}} as Session
+    const users: User[] = [
+      {id: 'user-1', username: 'researcher', role: 'user', enabled: true, avatar: '0123456789abcdef'},
+      {id: 'user-2', username: 'analyst', role: 'user', enabled: true},
+    ]
+    const {unmount} = render(<UsersView users={users} assignments={[]} clusters={[]} session={session} changed={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', {name: 'View researcher'}))
+    const heading = screen.getByRole('heading', {name: 'researcher'})
+    expect(heading.querySelector('.avatar-drawn svg')).not.toBeNull()
+    unmount()
+    render(<UsersView users={users} assignments={[]} clusters={[]} session={session} changed={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', {name: 'View analyst'}))
+    const initial = screen.getByRole('heading', {name: 'analyst'})
+    expect(initial.querySelector('svg')).toBeNull()
+    expect(initial.querySelector('.avatar')).toHaveTextContent('a')
+  })
+
   it('renders an empty state without an empty table', () => {
     const session = {authenticated: true, csrfToken: 'csrf', user: {id: 'admin-1', username: 'administrator', role: 'admin'}} as Session
 

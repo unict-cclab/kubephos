@@ -209,7 +209,12 @@ export function matplotlibScript(model: FigureModel, options: CodeOptions): {scr
 // ---------------------------------------------------------------------------------------
 // pgfplots
 
-const tex = (value: string) => value.replaceAll('\\', '\\textbackslash{}').replaceAll(/([%&_#${}])/g, '\\$1').replaceAll('~', '\\textasciitilde{}').replaceAll('^', '\\textasciicircum{}').replaceAll('−', '-').replaceAll('·', '$\\cdot$').replaceAll('×', '$\\times$').replaceAll('–', '--').replaceAll('—', '---')
+// LaTeX escapes, applied in one pass so that the text of an escape is never escaped again.
+const texEscapes: Record<string, string> = {
+  '\\': '\\textbackslash{}', '%': '\\%', '&': '\\&', '_': '\\_', '#': '\\#', '$': '\\$', '{': '\\{', '}': '\\}',
+  '~': '\\textasciitilde{}', '^': '\\textasciicircum{}', '−': '-', '·': '$\\cdot$', '×': '$\\times$', '–': '--', '—': '---',
+}
+export const tex = (value: string) => value.replace(/[\\%&_#${}~^−·×–—]/g, character => texEscapes[character])
 const texNumber = (value: number) => Number.isFinite(value) ? String(Number(value.toPrecision(8))) : 'nan'
 const colorName = (hex: string) => `kp${hex.slice(1).toLowerCase()}`
 const pgfMarker = (shape: MarkerShape, hollow: boolean) => ({circle: hollow ? 'o' : '*', square: hollow ? 'square' : 'square*', triangle: hollow ? 'triangle' : 'triangle*', diamond: hollow ? 'diamond' : 'diamond*', cross: '+', x: 'x', none: ''}[shape])

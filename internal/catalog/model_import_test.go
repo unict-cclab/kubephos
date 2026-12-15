@@ -62,3 +62,12 @@ func TestModelConnectionErrorsDoNotExposeURLSecrets(t *testing.T) {
 		}
 	}
 }
+
+func TestModelImportNeverReachesThisServerOrLinkLocalAddresses(t *testing.T) {
+	for _, source := range []string{"http://127.0.0.1:1/model.gguf", "http://[::1]:1/model.gguf", "http://169.254.169.254/model.gguf", "http://0.0.0.0:1/model.gguf"} {
+		_, err := ImportModel(context.Background(), source, nil)
+		if err == nil || !strings.Contains(err.Error(), "does not contact") {
+			t.Fatalf("%s: %v", source, err)
+		}
+	}
+}

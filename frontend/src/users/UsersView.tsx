@@ -1,15 +1,16 @@
-import {ValidatedInput} from './ValidatedInput'
-import {ErrorFeedback, useErrorState} from './ToastRegion'
-import {ResourceListHeading} from './ResourceListHeading'
-import {ResourceListTable} from './ResourceListTable'
-import {ResourceAttribution} from './ResourceAttribution'
-import {ResourceAction} from './ResourceAction'
-import {useDeleteConfirmation} from './ConfirmationDialog'
+import {ValidatedInput} from '../components/ValidatedInput'
+import {ErrorFeedback, useErrorState} from '../components/ToastRegion'
+import {ResourceListHeading} from '../components/ResourceListHeading'
+import {ResourceListTable} from '../components/ResourceListTable'
+import {ResourceAttribution} from '../components/ResourceAttribution'
+import {ResourceAction} from '../components/ResourceAction'
+import {useDeleteConfirmation} from '../components/ConfirmationDialog'
 import {useEffect, useMemo, useState, type FormEvent} from 'react'
 import {request} from '../api'
 import type {ClusterUserAssignment, ManagedResource, Session, User} from '../types'
-import {DetailBreadcrumb} from './DetailBreadcrumb'
-import {Dialog} from './Dialog'
+import {DetailBreadcrumb} from '../components/DetailBreadcrumb'
+import {Dialog} from '../components/Dialog'
+import {UserAvatar} from './UserAvatar'
 
 export function UsersView({users, assignments, clusters, session, changed}: {users: User[]; assignments: ClusterUserAssignment[]; clusters: ManagedResource[]; session: Session; changed: () => Promise<void>}) {
   const [creating, setCreating] = useState(false)
@@ -103,7 +104,7 @@ function UserDetailsPage({user, close, assignments, clusters, session, changed, 
     }
   }
   const self = user.id === session.user?.id
-  return <div className="detail-page">{confirmationDialog}<header className="page-header"><DetailBreadcrumb parent="Users" current={user.username} back={close} /><div className="detail-page-heading"><h2>{user.username}</h2><div className="detail-page-actions"><button className="button secondary" onClick={edit} disabled={pending}>Edit email</button><button className="button secondary" onClick={reset} disabled={pending}>Reset password</button>{!self && <button className="button secondary" onClick={() => void changeRole()} disabled={pending}>{promote ? 'Make administrator' : 'Make user'}</button>}{!self && <ResourceAction action="delete" label={`Delete user ${user.username}`} disabled={pending} onClick={() => void remove()} />}{user.role === 'user' && <button className="button primary" disabled={pending} onClick={() => void save()}>{pending ? 'Saving…' : 'Save'}</button>}</div></div></header><ResourceAttribution resource={user} editable /><article className="detail-page-card simple-resource-detail"><dl className="simple-detail-grid"><div><dt>Username</dt><dd>{user.username}</dd></div><div><dt>Email</dt><dd>{user.email || '—'}</dd></div><div><dt>Role</dt><dd>{user.role === 'admin' ? 'Administrator' : 'User'}</dd></div><div><dt>Status</dt><dd>{user.enabled ? 'Enabled' : 'Disabled'}</dd></div></dl>{user.role === 'user' && <section className="details-section user-cluster-assignment"><div className="details-heading"><strong>Assigned clusters</strong><span>{selected.length} of {clusters.length}</span></div><div className="cluster-assignment-list">{clusters.length ? clusters.map(cluster => {
+  return <div className="detail-page">{confirmationDialog}<header className="page-header"><DetailBreadcrumb parent="Users" current={user.username} back={close} /><div className="detail-page-heading"><h2 className="user-heading"><UserAvatar username={user.username} avatar={user.avatar} className="avatar avatar-large" />{user.username}</h2><div className="detail-page-actions"><button className="button secondary" onClick={edit} disabled={pending}>Edit email</button><button className="button secondary" onClick={reset} disabled={pending}>Reset password</button>{!self && <button className="button secondary" onClick={() => void changeRole()} disabled={pending}>{promote ? 'Make administrator' : 'Make user'}</button>}{!self && <ResourceAction action="delete" label={`Delete user ${user.username}`} disabled={pending} onClick={() => void remove()} />}{user.role === 'user' && <button className="button primary" disabled={pending} onClick={() => void save()}>{pending ? 'Saving…' : 'Save'}</button>}</div></div></header><ResourceAttribution resource={user} editable /><article className="detail-page-card simple-resource-detail"><dl className="simple-detail-grid"><div><dt>Username</dt><dd>{user.username}</dd></div><div><dt>Email</dt><dd>{user.email || '—'}</dd></div><div><dt>Role</dt><dd>{user.role === 'admin' ? 'Administrator' : 'User'}</dd></div><div><dt>Status</dt><dd>{user.enabled ? 'Enabled' : 'Disabled'}</dd></div></dl>{user.role === 'user' && <section className="details-section user-cluster-assignment"><div className="details-heading"><strong>Assigned clusters</strong><span>{selected.length} of {clusters.length}</span></div><div className="cluster-assignment-list">{clusters.length ? clusters.map(cluster => {
     const checked = selected.includes(cluster.id)
     return <label className={`cluster-assignment-row${checked ? ' selected' : ''}`} key={cluster.id}><input type="checkbox" checked={checked} onChange={event => setSelected(items => event.target.checked ? [...items, cluster.id] : items.filter(id => id !== cluster.id))} /><span className="cluster-assignment-check" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m3.5 8.2 2.7 2.7 6.3-6.1" /></svg></span><span className="cluster-assignment-name">{cluster.name}</span><span className={`status ${cluster.status}`}>{cluster.status}</span></label>
   }) : <p className="cluster-assignment-empty">No Kubernetes clusters available.</p>}</div></section>}{error && <ErrorFeedback message={error} />}</article></div>

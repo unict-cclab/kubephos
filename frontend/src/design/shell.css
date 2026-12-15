@@ -102,7 +102,6 @@ body {
 .signed-user-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .account-identity { display: grid; gap: 3px; min-width: 0; }
 .account-role { color: var(--muted-foreground); font-size: 12px; font-weight: 400; }
-.avatar { display: grid; width: 34px; height: 34px; flex: 0 0 34px; place-items: center; border-radius: 50%; background: var(--secondary); color: var(--foreground); font-size: 12px; font-weight: 650; text-transform: uppercase; }
 .app-account .icon-button { width: 32px; height: 32px; min-height: 32px; flex-basis: 32px; }
 
 /* Account menu: opens upward from the account bar. */

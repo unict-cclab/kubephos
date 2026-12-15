@@ -277,10 +277,10 @@ func loadDefinition(value []byte, baseDirectory string, resolver SecretResolver,
 		if baseDirectory == "" {
 			return nil, errors.New("imported plugins must use an OCI image runtime")
 		}
-		executable = definition.Spec.Runtime.Executable
-		if !filepath.IsAbs(executable) {
-			executable = filepath.Join(baseDirectory, executable)
+		if !filepath.IsLocal(definition.Spec.Runtime.Executable) {
+			return nil, errors.New("plugin executable must be a file inside the plugin directory")
 		}
+		executable = filepath.Join(baseDirectory, definition.Spec.Runtime.Executable)
 		info, err := os.Stat(executable)
 		if err != nil {
 			return nil, err

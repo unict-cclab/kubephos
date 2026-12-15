@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"kubephos.dev/kubephos/internal/domain"
 )
@@ -213,6 +214,27 @@ func (s *Store) ListManagedResources(ctx context.Context, kind string) ([]domain
 		result = append(result, resource)
 	}
 	return result, rows.Err()
+}
+
+// RenameManagedCluster changes the display name of a cluster that is not
+// deleted. A name another resource of the same kind and connection uses is a conflict.
+func (s *Store) RenameManagedCluster(ctx context.Context, resourceID, name string) error {
+	command, err := s.pool.Exec(ctx, `
+		UPDATE managed_resources SET name = $2, updated_at = now()
+		WHERE id = $1 AND kind = 'kubernetes-cluster' AND deleted_at IS NULL
+		  AND deletion_operation_id IS NULL AND deletion_pipeline_run_id IS NULL
+	`, resourceID, name)
+	var databaseError *pgconn.PgError
+	if errors.As(err, &databaseError) && databaseError.Code == "23505" {
+		return ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	if command.RowsAffected() != 1 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *Store) GetManagedResource(ctx context.Context, resourceID string) (domain.ManagedResource, error) {
@@ -474,7 +496,22 @@ func (s *Store) RetryManagedClusterMesh(ctx context.Context, resourceID, expecte
 	return s.createManagedResourceRecreation(ctx, clusterKinds, resourceID, expectedRunID, desiredSpec, pipeline, run, true, nil)
 }
 
+// CreateManagedClusterMemberAddition queues the workflow that adds a member to
+// a multi cluster environment. The existing members' stages are reused as
+// completed; only the new member and the mesh run. dependencies records the
+// template, Harbor and NFS of the new member.
+func (s *Store) CreateManagedClusterMemberAddition(ctx context.Context, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun, reusedStages []string, dependencies []domain.ManagedResourceDependency) error {
+	if len(reusedStages) == 0 {
+		return ErrConflict
+	}
+	return s.createManagedResourceRecreationWithDependencies(ctx, clusterKinds, resourceID, expectedRunID, desiredSpec, pipeline, run, false, reusedStages, dependencies)
+}
+
 func (s *Store) createManagedResourceRecreation(ctx context.Context, kinds []string, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun, reuseCompleted bool, reusedStages []string) error {
+	return s.createManagedResourceRecreationWithDependencies(ctx, kinds, resourceID, expectedRunID, desiredSpec, pipeline, run, reuseCompleted, reusedStages, nil)
+}
+
+func (s *Store) createManagedResourceRecreationWithDependencies(ctx context.Context, kinds []string, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun, reuseCompleted bool, reusedStages []string, dependencies []domain.ManagedResourceDependency) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -580,6 +617,17 @@ func (s *Store) createManagedResourceRecreation(ctx context.Context, kinds []str
 			FROM pipeline_run_stages old WHERE current.run_id = $1 AND old.run_id = $2
 			 AND current.position = old.position AND old.position < $3
 		`, run.ID, expectedRunID, len(run.Stages)); err != nil {
+			return err
+		}
+	}
+	for _, dependency := range dependencies {
+		if dependency.ResourceID != resourceID || dependency.DependsOnID == "" || dependency.Relation == "" {
+			return ErrConflict
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO managed_resource_dependencies (resource_id, depends_on_id, relation)
+			VALUES ($1, $2, $3) ON CONFLICT DO NOTHING
+		`, dependency.ResourceID, dependency.DependsOnID, dependency.Relation); err != nil {
 			return err
 		}
 	}

@@ -1,22 +1,29 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 
 	"kubephos.dev/kubephos/internal/domain"
 	"kubephos.dev/kubephos/internal/provisioning"
 )
 
+// maxMultiClusterMembers bounds a Cilium ClusterMesh environment. Cilium accepts
+// up to 255 cluster IDs; the managed profile keeps the full mesh small enough to
+// connect and verify every pair in one workflow.
+const maxMultiClusterMembers = 8
+
 func validateMultiClusterMembers(input managedKubernetesClusterInput) error {
 	if !shortResourceNamePattern.MatchString(input.Name) || strings.HasSuffix(input.Name, "-") {
 		return fmt.Errorf("Use a valid environment name.")
 	}
-	if len(input.Members) < 2 || len(input.Members) > 6 {
-		return fmt.Errorf("A multi cluster environment requires two to six clusters.")
+	if len(input.Members) < 2 || len(input.Members) > maxMultiClusterMembers {
+		return fmt.Errorf("A multi cluster environment requires two to %d clusters.", maxMultiClusterMembers)
 	}
 	names, ids := map[string]bool{}, map[int]bool{}
 	networks := []netip.Prefix{}
@@ -62,17 +69,7 @@ func (s *Server) createMultiCluster(response http.ResponseWriter, request *http.
 	meshMembers := []map[string]any{}
 	bindings := []domain.PipelineBinding{}
 	for index, member := range input.Members {
-		member.WorkspaceID, member.ConnectionID = input.WorkspaceID, input.ConnectionID
-		member.TemplateID, member.HarborID, member.NFSID = input.TemplateID, input.HarborID, input.NFSID
-		member.ScrapeInterval, member.Retention = input.ScrapeInterval, input.Retention
-		member.Components = input.Components
-		member.Mode, member.Networking = "single", "cilium"
-		member.ControlPlaneZones = []string{member.Name}
-		member.ManagementPool.Zones = []string{member.Name}
-		for i := range member.ApplicationPools {
-			member.ApplicationPools[i].Zones = []string{member.Name}
-		}
-		prepared := s.prepareManagedCluster(response, request, member)
+		prepared := s.prepareManagedCluster(response, request, multiClusterMemberInput(input, member))
 		if prepared == nil {
 			return
 		}
@@ -91,36 +88,12 @@ func (s *Server) createMultiCluster(response http.ResponseWriter, request *http.
 			bindings = append(bindings, domain.PipelineBinding{Path: fmt.Sprintf("/members/%d/%s", index, binding.field), FromStage: prefix + binding.stage, FromOutput: binding.output})
 		}
 	}
-	release, err := s.store.LockProvisioning(request.Context(), input.ConnectionID)
-	if err != nil {
-		writeError(response, http.StatusConflict, "allocation_busy", "Another provisioning request is being validated. Please retry.")
+	release, failure := s.validateMemberAllocations(request.Context(), preparedMembers, input.Members)
+	if failure != nil {
+		failure.write(response)
 		return
 	}
 	defer release()
-	inventory, _, err := s.provisioningInventory(request.Context(), input.ConnectionID, "", true)
-	if err != nil {
-		writeError(response, http.StatusUnprocessableEntity, "inventory_unavailable", err.Error())
-		return
-	}
-	for _, prepared := range preparedMembers {
-		allocation := provisioning.Allocation{VMID: prepared.Input.BaseVMID, Network: provisioning.Network{Address: prepared.Input.AddressStart, PrefixLength: prepared.Input.PrefixLength, Gateway: prepared.Input.Gateway, DNSServer: prepared.Input.DNSServer}}
-		if err := inventory.Validate(allocation, prepared.MachineCount); err != nil {
-			writeError(response, http.StatusUnprocessableEntity, "allocation_conflict", prepared.Input.Name+": "+err.Error())
-			return
-		}
-		ip, _ := netip.ParseAddr(allocation.Address)
-		prefix := netip.PrefixFrom(ip, allocation.PrefixLength)
-		for _, member := range input.Members {
-			for _, cidr := range []string{member.PodCIDR, member.ServiceCIDR} {
-				network, _ := netip.ParsePrefix(cidr)
-				if network.Overlaps(prefix) {
-					writeError(response, http.StatusUnprocessableEntity, "network_conflict", "VM, pod and service networks must not overlap.")
-					return
-				}
-			}
-		}
-		inventory.Reserve(allocation.VMID, prepared.MachineCount, allocation.Network)
-	}
 	definition.Stages = append(definition.Stages, domain.PipelineStage{ID: "mesh", PluginID: meshPlugin.Manifest().ID, Title: "Connect and verify Cilium ClusterMesh", Spec: marshalRaw(map[string]any{"name": input.Name, "members": meshMembers}), Bindings: bindings})
 	definition.Result = domain.PipelineOutput{Stage: "mesh", Output: "cluster-environment"}
 	definition = withParallelClusterProvisioning(withSharedMultiClusterSSHKey(definition, len(input.Members)), len(input.Members))
@@ -136,7 +109,94 @@ func (s *Server) createMultiCluster(response http.ResponseWriter, request *http.
 	prepared.Input = input
 	prepared.Definition = definition
 	prepared.Manifest = meshPlugin.Manifest()
+	for _, member := range preparedMembers[1:] {
+		prepared.ExtraDependencyIDs = append(prepared.ExtraDependencyIDs, member.DependencyIDs...)
+	}
 	s.persistManagedCluster(response, request, &prepared)
+}
+
+// multiClusterMemberInput applies the environment settings to one member. A
+// member may name its own Proxmox connection, template, Harbor and NFS, for
+// clusters placed on another Proxmox cluster; otherwise it uses the environment's.
+func multiClusterMemberInput(environment, member managedKubernetesClusterInput) managedKubernetesClusterInput {
+	member.WorkspaceID = environment.WorkspaceID
+	if strings.TrimSpace(member.ConnectionID) == "" {
+		member.ConnectionID, member.TemplateID, member.HarborID, member.NFSID = environment.ConnectionID, environment.TemplateID, environment.HarborID, environment.NFSID
+	}
+	member.ScrapeInterval, member.Retention = environment.ScrapeInterval, environment.Retention
+	member.Components = environment.Components
+	member.Mode, member.Networking = "single", "cilium"
+	member.Members = nil
+	member.ControlPlaneZones = []string{member.Name}
+	member.ManagementPool.Zones = []string{member.Name}
+	for i := range member.ApplicationPools {
+		member.ApplicationPools[i].Zones = []string{member.Name}
+	}
+	return member
+}
+
+// validateMemberAllocations locks every Proxmox connection the new members use,
+// in a fixed order, and checks their VM IDs and addresses against that
+// connection's inventory and the networks of the whole mesh.
+func (s *Server) validateMemberAllocations(ctx context.Context, prepared []*preparedManagedCluster, mesh []managedKubernetesClusterInput) (func(), *managedOperationFailure) {
+	connections := []string{}
+	for _, member := range prepared {
+		if !slices.Contains(connections, member.Connection.ID) {
+			connections = append(connections, member.Connection.ID)
+		}
+	}
+	slices.Sort(connections)
+	releases := []func(){}
+	release := func() {
+		for index := len(releases) - 1; index >= 0; index-- {
+			releases[index]()
+		}
+	}
+	inventories := map[string]*provisioning.Inventory{}
+	for _, connectionID := range connections {
+		unlock, err := s.store.LockProvisioning(ctx, connectionID)
+		if err != nil {
+			release()
+			return nil, &managedOperationFailure{status: http.StatusConflict, code: "allocation_busy", message: "Another provisioning request is being validated. Please retry."}
+		}
+		releases = append(releases, unlock)
+		inventory, _, err := s.provisioningInventory(ctx, connectionID, "", true)
+		if err != nil {
+			release()
+			return nil, &managedOperationFailure{status: http.StatusUnprocessableEntity, code: "inventory_unavailable", message: err.Error()}
+		}
+		inventories[connectionID] = inventory
+	}
+	for _, member := range prepared {
+		inventory := inventories[member.Connection.ID]
+		allocation := provisioning.Allocation{VMID: member.Input.BaseVMID, Network: provisioning.Network{Address: member.Input.AddressStart, PrefixLength: member.Input.PrefixLength, Gateway: member.Input.Gateway, DNSServer: member.Input.DNSServer}}
+		if err := inventory.Validate(allocation, member.MachineCount); err != nil {
+			release()
+			return nil, &managedOperationFailure{status: http.StatusUnprocessableEntity, code: "allocation_conflict", message: member.Input.Name + ": " + err.Error()}
+		}
+		if meshNetworksOverlap(allocation.Address, allocation.PrefixLength, mesh) {
+			release()
+			return nil, &managedOperationFailure{status: http.StatusUnprocessableEntity, code: "network_conflict", message: "VM, pod and service networks must not overlap."}
+		}
+		inventory.Reserve(allocation.VMID, member.MachineCount, allocation.Network)
+	}
+	return release, nil
+}
+
+func meshNetworksOverlap(address string, prefixLength int, mesh []managedKubernetesClusterInput) bool {
+	ip, err := netip.ParseAddr(address)
+	if err != nil {
+		return false
+	}
+	vms := netip.PrefixFrom(ip, prefixLength)
+	for _, member := range mesh {
+		for _, cidr := range []string{member.PodCIDR, member.ServiceCIDR} {
+			if network, err := netip.ParsePrefix(cidr); err == nil && network.Overlaps(vms) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func multiClusterSpec(raw json.RawMessage) (managedKubernetesClusterInput, bool) {

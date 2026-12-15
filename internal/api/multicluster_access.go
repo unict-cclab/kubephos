@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"mime"
 	"net/http"
 	"strings"
 
@@ -37,7 +38,7 @@ func (s *Server) downloadMultiClusterKubeconfig(response http.ResponseWriter, re
 		return
 	}
 	response.Header().Set("Content-Type", "application/yaml")
-	response.Header().Set("Content-Disposition", `attachment; filename="`+resource.Name+`-kubeconfig.yaml"`)
+	response.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": resource.Name + "-kubeconfig.yaml"}))
 	response.Header().Set("Cache-Control", "no-store")
 	response.Write(raw)
 }
