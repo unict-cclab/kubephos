@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 
@@ -29,7 +30,7 @@ func TestAFailedMemberResumesWithoutRecreatingTheOthers(t *testing.T) {
 		stage("c2-machines", topologyPlugin, domain.StepFailed, "op-c2-machines"), stage("c2-kubernetes", k3sPlugin, domain.StepPending, ""),
 		stage("mesh", meshPlugin, domain.StepPending, ""),
 	}}
-	resume, ok := resumeFailedStages(run, twoMemberProvisioning())
+	resume, ok := resumeFailedStages(run, domain.PipelineDefinition{}, twoMemberProvisioning())
 	if !ok || !reflect.DeepEqual(resume.Reused, []string{"c1-machines", "c1-kubernetes"}) {
 		t.Fatalf("resume %+v %v", resume, ok)
 	}
@@ -46,7 +47,7 @@ func TestAResumeKeepsTheCompletedStagesOfAFailedMember(t *testing.T) {
 		stage("c2-machines", topologyPlugin, domain.StepSucceeded, "op-c2-machines"), stage("c2-kubernetes", k3sPlugin, domain.StepFailed, "op-c2-kubernetes"),
 		stage("mesh", meshPlugin, domain.StepPending, ""),
 	}}
-	resume, ok := resumeFailedStages(run, twoMemberProvisioning())
+	resume, ok := resumeFailedStages(run, domain.PipelineDefinition{}, twoMemberProvisioning())
 	if !ok || !reflect.DeepEqual(resume.Reused, []string{"c1-machines", "c2-machines"}) {
 		t.Fatalf("resume %+v %v", resume, ok)
 	}
@@ -68,7 +69,7 @@ func TestAResumeRunsTheMeshAgainAndSkipsCompletedCleanups(t *testing.T) {
 		stage("c2-machines", topologyPlugin, domain.StepSucceeded, "op-c2-machines"), stage("c2-kubernetes", k3sPlugin, domain.StepSucceeded, "op-c2-kubernetes"),
 		stage("mesh", meshPlugin, domain.StepFailed, "op-mesh"),
 	}}
-	resume, ok := resumeFailedStages(run, twoMemberProvisioning())
+	resume, ok := resumeFailedStages(run, domain.PipelineDefinition{}, twoMemberProvisioning())
 	if !ok || len(resume.Reused) != 4 || len(resume.Cleanup) != 0 {
 		t.Fatalf("resume %+v %v", resume, ok)
 	}
@@ -81,7 +82,7 @@ func TestAnUncertainRunStartsOver(t *testing.T) {
 	failed := stage("c2-machines", topologyPlugin, domain.StepFailed, "op-c2-machines")
 	rest := []domain.PipelineRunStage{stage("c1-kubernetes", k3sPlugin, domain.StepSucceeded, "op"), stage("c2-kubernetes", k3sPlugin, domain.StepPending, ""), stage("mesh", meshPlugin, domain.StepPending, "")}
 	runs := map[string]domain.PipelineRun{
-		"failed cleanup":  {Status: domain.OperationFailed, Stages: append([]domain.PipelineRunStage{stage("cleanup-c1-machines", topologyPlugin, domain.StepFailed, "op-cleanup"), completed, failed}, rest...)},
+		"lost cleanup":    {Status: domain.OperationFailed, Stages: append([]domain.PipelineRunStage{stage("cleanup-c1-machines", topologyPlugin, domain.StepFailed, "op-cleanup"), completed, failed}, rest...)},
 		"nothing reused":  {Status: domain.OperationFailed, Stages: []domain.PipelineRunStage{stage("c1-machines", topologyPlugin, domain.StepFailed, "op"), stage("c1-kubernetes", k3sPlugin, domain.StepPending, ""), stage("c2-machines", topologyPlugin, domain.StepPending, ""), stage("c2-kubernetes", k3sPlugin, domain.StepPending, ""), stage("mesh", meshPlugin, domain.StepPending, "")}},
 		"other stages":    {Status: domain.OperationFailed, Stages: append([]domain.PipelineRunStage{completed, failed}, rest[:2]...)},
 		"other plugin":    {Status: domain.OperationFailed, Stages: append([]domain.PipelineRunStage{stage("c1-machines", "io.example.machines", domain.StepSucceeded, "op"), failed}, rest...)},
@@ -89,8 +90,31 @@ func TestAnUncertainRunStartsOver(t *testing.T) {
 		"run still going": {Status: domain.OperationRunning, Stages: append([]domain.PipelineRunStage{completed, failed}, rest...)},
 	}
 	for name, run := range runs {
-		if resume, ok := resumeFailedStages(run, twoMemberProvisioning()); ok {
+		if resume, ok := resumeFailedStages(run, domain.PipelineDefinition{}, twoMemberProvisioning()); ok {
 			t.Errorf("%s resumed: %+v", name, resume)
 		}
+	}
+}
+
+// A resume whose cleanup failed resumes again: the unfinished cleanups of that attempt run
+// first, on what they were removing, and the stages it reused stay as they are.
+func TestAResumeWhoseCleanupFailedResumesAgain(t *testing.T) {
+	run := domain.PipelineRun{Status: domain.OperationFailed, Stages: []domain.PipelineRunStage{
+		stage("cleanup-c2-machines", topologyPlugin, domain.StepSucceeded, "op-cleanup-c2"),
+		stage("cleanup-c1-kubernetes", k3sPlugin, domain.StepFailed, "op-cleanup-c1"),
+		stage("c1-machines", topologyPlugin, domain.StepSucceeded, "op-c1-machines"), stage("c1-kubernetes", k3sPlugin, domain.StepPending, ""),
+		stage("c2-machines", topologyPlugin, domain.StepPending, ""), stage("c2-kubernetes", k3sPlugin, domain.StepPending, ""),
+		stage("mesh", meshPlugin, domain.StepPending, ""),
+	}}
+	definition := domain.PipelineDefinition{Stages: []domain.PipelineStage{
+		{ID: "cleanup-c2-machines", Spec: json.RawMessage(`{"sourceOperationId":"op-old-c2-machines"}`)},
+		{ID: "cleanup-c1-kubernetes", Spec: json.RawMessage(`{"sourceOperationId":"op-old-c1-kubernetes"}`)},
+	}}
+	resume, ok := resumeFailedStages(run, definition, twoMemberProvisioning())
+	if !ok || !reflect.DeepEqual(resume.Reused, []string{"c1-machines"}) {
+		t.Fatalf("resume %+v %v", resume, ok)
+	}
+	if len(resume.Cleanup) != 1 || resume.Cleanup[0].StageID != "cleanup-c1-kubernetes" || resume.Cleanup[0].OperationID != "op-old-c1-kubernetes" {
+		t.Fatalf("cleanup %+v", resume.Cleanup)
 	}
 }

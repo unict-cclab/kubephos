@@ -99,7 +99,11 @@ mesh is not accepted. Disconnect persists the empty membership as well.
 
 Cluster Retry keeps the saved settings and resource identity. It validates and
 removes resources left by the previous attempt before provisioning again with
-the current plugins. Retry is blocked during active experiments or lifecycle
+the current plugins. When a deletion or a Retry deletes a cluster's machines, it
+does not remove K3s, storage, observability, platform components or the mesh from
+them first: those cleanups only reach the machines about to be deleted, so the
+machines do not have to be running. They still run when the machines stay, or when
+the cluster runs on machines KubePhos did not create. Retry is blocked during active experiments or lifecycle
 operations; previous attempts remain available in the history.
 If only the final ClusterMesh stage fails, Retry reuses the completed operations
 and verified outputs, and runs only the mesh stage. No VM or storage replacement
@@ -109,9 +113,10 @@ A multi cluster environment whose creation or recreation failed elsewhere resume
 from its failed stages. Retry reuses every completed stage, so healthy members and
 the completed stages of the failed member stay as they are; it removes what the
 failed or interrupted stages left, the last one first, then runs them and the mesh
-again. It starts over instead when nothing completed, when a cleanup of the
-previous attempt failed, or when the saved workflow no longer has the same stages
-and plugins. Single clusters and failed maintenance always start over.
+again. Cleanups a previous attempt left unfinished run first, on what they were
+removing. It starts over instead when nothing completed or when the saved workflow
+no longer has the same stages and plugins. Single clusters and failed maintenance
+always start over.
 
 ## Portable state archives
 

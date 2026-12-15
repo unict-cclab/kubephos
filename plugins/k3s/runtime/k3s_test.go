@@ -8,6 +8,9 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -252,7 +255,7 @@ func (r *fakeRunner) Run(_ context.Context, target machine, _ machineAccess, com
 		delete(r.installed, target.Name)
 		delete(r.nodeNames, target.Name)
 		return "", nil
-	case strings.HasPrefix(command, "test ! -x /usr/local/bin/k3s && test ! -e /etc/systemd/system/k3s.service"):
+	case command == absentCommand(installedFiles):
 		if _, exists := r.installed[target.Name]; exists {
 			return "", errors.New("k3s remains installed")
 		}
@@ -313,4 +316,47 @@ func testAccess(t *testing.T) machineAccess {
 	value.Spec.PublicKey = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPublic)))
 	value.Spec.PrivateKey = string(pem.EncodeToMemory(block))
 	return value
+}
+
+// The cleanup verification names the files K3s left, so a failed cleanup says what to remove.
+func TestCleanupVerificationNamesTheFilesLeft(t *testing.T) {
+	directory := t.TempDir()
+	kept, removed := filepath.Join(directory, "k3s"), filepath.Join(directory, "k3s.service")
+	if err := os.WriteFile(kept, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	output, err := exec.Command("sh", "-c", absentCommand([]string{kept, removed})).CombinedOutput()
+	if err == nil || strings.TrimSpace(string(output)) != "still present: "+kept {
+		t.Fatalf("output %q, error %v", output, err)
+	}
+	if err := os.Remove(kept); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := exec.Command("sh", "-c", absentCommand([]string{kept, removed})).CombinedOutput(); err != nil || len(output) != 0 {
+		t.Fatalf("output %q, error %v", output, err)
+	}
+}
+
+// A failed uninstall script stops the cleanup instead of passing for a removal.
+func TestCleanupStopsWhenTheUninstallScriptFails(t *testing.T) {
+	step := bootstrapStep(t, 1)
+	step.Cleanup = true
+	runner := &failingUninstall{}
+	err := Plugin{Runner: runner}.Cleanup(context.Background(), step, nil, func(string, string) error { return nil })
+	if err == nil || !strings.Contains(err.Error(), "the K3s uninstall script failed") {
+		t.Fatalf("cleanup error %v", err)
+	}
+	if !strings.Contains(runner.command, "sudo /usr/local/bin/k3s-uninstall.sh || { echo 'the K3s uninstall script failed'; exit 1; }") {
+		t.Fatalf("command %q", runner.command)
+	}
+	if output, err := exec.Command("sh", "-n", "-c", runner.command).CombinedOutput(); err != nil {
+		t.Fatalf("the cleanup is not a valid shell command: %s", output)
+	}
+}
+
+type failingUninstall struct{ command string }
+
+func (r *failingUninstall) Run(_ context.Context, _ machine, _ machineAccess, command string) (string, error) {
+	r.command = command
+	return "", errors.New("remote command failed: the K3s uninstall script failed")
 }

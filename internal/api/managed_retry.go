@@ -26,12 +26,26 @@ func (s *Server) recreationWorkflow(ctx context.Context, workspaceID string, tar
 	refuse := func(status int, code, message string) (domain.PipelineDefinition, domain.PipelineResolution, domain.ValidationReport, *managedOperationFailure) {
 		return definition, resolution, validation, &managedOperationFailure{status: status, code: code, message: message}
 	}
+	var kept []clusterCleanupTarget
+	var sources []domain.Operation
 	for _, target := range targets {
 		source, err := s.store.GetOperation(ctx, target.OperationID)
 		if err != nil {
 			return refuse(http.StatusConflict, "recreation_unavailable", "A "+label+" lifecycle stage is unavailable.")
 		}
 		if _, err := cleanupPlan(source); errors.Is(err, workflows.ErrNoCleanupSteps) {
+			continue
+		}
+		kept = append(kept, target)
+		sources = append(sources, source)
+	}
+	redundant := redundantCleanups(sources, s.lineage(ctx))
+	if len(redundant) > 0 {
+		validation.Issues = append(validation.Issues, skippedCleanupIssue)
+	}
+	for index, target := range kept {
+		source := sources[index]
+		if redundant[source.ID] {
 			continue
 		}
 		cleanup, failure := s.validatedManagedCleanup(ctx, source)
