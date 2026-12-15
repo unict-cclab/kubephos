@@ -450,7 +450,7 @@ func (p Plugin) Verify(ctx context.Context, step domain.PlanStep, raw json.RawMe
 		return domain.HealthReport{}, err
 	}
 	if step.Cleanup {
-		command := "test ! -x /usr/local/bin/k3s && test ! -e /etc/systemd/system/k3s.service && test ! -e /etc/systemd/system/k3s-agent.service && test ! -e /etc/rancher/k3s/registries.yaml && test ! -e /etc/rancher/k3s/kubephos-registry-ca.crt && test ! -e /usr/local/share/ca-certificates/kubephos-registry-ca.crt && test ! -e " + imageBuildProfilePath + " && test ! -e /usr/local/bin/runsc && test ! -e " + containerdTemplate
+		command := absentCommand(installedFiles)
 		if err := runAll(ctx, p.runner(), machines.Spec.Machines, access, func(machine, int) string { return command }); err != nil {
 			return unhealthy("K3s cleanup verification failed: "+err.Error(), "installation", "present"), nil
 		}
@@ -510,7 +510,11 @@ func (p Plugin) Cleanup(ctx context.Context, step domain.PlanStep, _ json.RawMes
 	if err := log("warning", "Removing the incomplete K3s installation from the reserved machines"); err != nil {
 		return err
 	}
-	command := "if [ -x /usr/local/bin/k3s-agent-uninstall.sh ]; then sudo /usr/local/bin/k3s-agent-uninstall.sh; elif [ -x /usr/local/bin/k3s-uninstall.sh ]; then sudo /usr/local/bin/k3s-uninstall.sh; fi; sudo rm -f /etc/rancher/k3s/registries.yaml /etc/rancher/k3s/kubephos-registry-ca.crt /usr/local/share/ca-certificates/kubephos-registry-ca.crt; sudo update-ca-certificates >/dev/null; if [ -e " + imageBuildProfilePath + " ]; then sudo apparmor_parser -R " + imageBuildProfilePath + " 2>/dev/null || true; sudo rm -f " + imageBuildProfilePath + "; fi; sudo rm -rf " + gvisorFiles
+	// A failed uninstall script stops the cleanup with its output. A binary without its
+	// script, from an installation stopped early, is removed with its services.
+	command := "if [ -x /usr/local/bin/k3s-agent-uninstall.sh ]; then sudo /usr/local/bin/k3s-agent-uninstall.sh || { echo 'the K3s agent uninstall script failed'; exit 1; }; " +
+		"elif [ -x /usr/local/bin/k3s-uninstall.sh ]; then sudo /usr/local/bin/k3s-uninstall.sh || { echo 'the K3s uninstall script failed'; exit 1; }; " +
+		"elif [ -e /usr/local/bin/k3s ]; then sudo systemctl disable --now k3s k3s-agent 2>/dev/null; sudo rm -f /usr/local/bin/k3s /etc/systemd/system/k3s.service /etc/systemd/system/k3s-agent.service; sudo systemctl daemon-reload; fi; sudo rm -f /etc/rancher/k3s/registries.yaml /etc/rancher/k3s/kubephos-registry-ca.crt /usr/local/share/ca-certificates/kubephos-registry-ca.crt; sudo update-ca-certificates >/dev/null; if [ -e " + imageBuildProfilePath + " ]; then sudo apparmor_parser -R " + imageBuildProfilePath + " 2>/dev/null || true; sudo rm -f " + imageBuildProfilePath + "; fi; sudo rm -rf " + gvisorFiles
 	return runAll(ctx, p.runner(), machines.Spec.Machines, access, func(machine, int) string { return command })
 }
 
@@ -893,6 +897,15 @@ func installCommandWithLabels(role, nodeName, server, token string, first bool, 
 
 func shellQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
+}
+
+// installedFiles are the files a K3s installation of KubePhos leaves on a machine.
+var installedFiles = []string{"/usr/local/bin/k3s", "/etc/systemd/system/k3s.service", "/etc/systemd/system/k3s-agent.service", "/etc/rancher/k3s/registries.yaml", "/etc/rancher/k3s/kubephos-registry-ca.crt", "/usr/local/share/ca-certificates/kubephos-registry-ca.crt", imageBuildProfilePath, "/usr/local/bin/runsc", containerdTemplate}
+
+// absentCommand succeeds when none of paths exists, and otherwise fails naming those left.
+func absentCommand(paths []string) string {
+	return "left=''; for path in " + strings.Join(paths, " ") + "; do if [ -e \"$path\" ]; then left=\"$left $path\"; fi; done; " +
+		"if [ -n \"$left\" ]; then echo \"still present:$left\"; exit 1; fi"
 }
 
 func runAll(ctx context.Context, runner commandRunner, machines []machine, access machineAccess, command func(machine, int) string) error {
