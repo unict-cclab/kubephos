@@ -9,16 +9,44 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"path"
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
 var modelQuantizationFromName = regexp.MustCompile(`(?i)(IQ[0-9][A-Z0-9_]*|Q[0-9][A-Z0-9_]*)\.gguf$`)
 var modelFilenameCharacters = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+
+// errUnreachableModelAddress refuses a model URL that points to the KubePhos server itself
+// or to a link-local address, such as the metadata service of a cloud.
+var errUnreachableModelAddress = errors.New("model URLs may not point to this server or to link-local addresses")
+
+// publicModelTransport connects only to addresses a model may be served from.
+func publicModelTransport() *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	dialer := &net.Dialer{Timeout: 10 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
+		host, _, err := net.SplitHostPort(address)
+		if err != nil {
+			return err
+		}
+		ip, err := netip.ParseAddr(host)
+		if err != nil {
+			return err
+		}
+		ip = ip.Unmap()
+		if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
+			return errUnreachableModelAddress
+		}
+		return nil
+	}}
+	transport.DialContext = dialer.DialContext
+	return transport
+}
 
 // ImportModel reads file metadata only; the experiment Job downloads model weights.
 func ImportModel(ctx context.Context, source string, client *http.Client) (Model, error) {
@@ -55,7 +83,7 @@ func ImportModel(ctx context.Context, source string, client *http.Client) (Model
 	}
 	model := Model{ID: name, URL: location.String(), Backend: "llama-cpp", Quantization: quantization, Enabled: true}
 	if client == nil {
-		client = &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		client = &http.Client{Timeout: 20 * time.Second, Transport: publicModelTransport(), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodHead, model.URL, nil)
 	if err != nil {
@@ -67,6 +95,8 @@ func ImportModel(ctx context.Context, source string, client *http.Client) (Model
 		var dns *net.DNSError
 		var certificate *tls.CertificateVerificationError
 		switch {
+		case errors.Is(err, errUnreachableModelAddress):
+			return model, errors.New("The download URL points to the KubePhos server or a link-local address, which KubePhos does not contact.")
 		case errors.As(err, &network) && network.Timeout():
 			return model, errors.New("The model server did not respond in time. Try again or check the download URL.")
 		case errors.As(err, &dns):

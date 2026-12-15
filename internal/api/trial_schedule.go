@@ -94,7 +94,7 @@ func (input trialScheduleInput) resolve(savedRest int, savedPilot bool, savedSco
 // slots lists the trials of one configuration. The optional pilot run takes
 // position 0, so measured runs keep positions 1..runs.
 func (schedule trialSchedule) slots(runs int) []trialSlot {
-	result := make([]trialSlot, 0, runs+1)
+	var result []trialSlot
 	if schedule.Pilot {
 		result = append(result, trialSlot{Position: 0, Pilot: true})
 	}

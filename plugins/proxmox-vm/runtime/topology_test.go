@@ -1,7 +1,9 @@
 package proxmoxvm
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -12,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 
 	"kubephos.dev/kubephos/internal/domain"
 )
@@ -279,6 +283,7 @@ type topologyServerState struct {
 	writes            []string
 	failVMID          int
 	guestExecExitCode int
+	guestCommand      string
 }
 
 type topologyServerMachine struct {
@@ -297,8 +302,17 @@ type topologyServerMachine struct {
 
 type fakeSSHAccess struct{}
 
-func (fakeSSHAccess) Wait(context.Context, string, string, string, time.Duration) error {
+func (fakeSSHAccess) Wait(_ context.Context, _, _, _ string, hostKeys []ssh.PublicKey, _ time.Duration) error {
+	if len(hostKeys) != 1 || !bytes.Equal(hostKeys[0].Marshal(), testHostKey().Marshal()) {
+		return fmt.Errorf("SSH was not given the host key the guest agent reported")
+	}
 	return nil
+}
+
+// testHostKey is the SSH host key the fake guest agent reports.
+func testHostKey() ssh.PublicKey {
+	key, _ := ssh.NewPublicKey(ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)).Public())
+	return key
 }
 
 type initialFailureSSHAccess struct {
@@ -306,7 +320,7 @@ type initialFailureSSHAccess struct {
 	calls int
 }
 
-func (access *initialFailureSSHAccess) Wait(context.Context, string, string, string, time.Duration) error {
+func (access *initialFailureSSHAccess) Wait(context.Context, string, string, string, []ssh.PublicKey, time.Duration) error {
 	access.lock.Lock()
 	defer access.lock.Unlock()
 	access.calls++
@@ -460,6 +474,7 @@ func newTopologyServer(t *testing.T, failVMID int) (*httptest.Server, *topologyS
 				http.Error(response, "unexpected guest command", http.StatusBadRequest)
 				return
 			}
+			state.guestCommand = command[2]
 			_, _ = response.Write([]byte(`{"data":{"pid":42}}`))
 		case request.Method == http.MethodGet && strings.HasSuffix(request.URL.Path, "/agent/exec-status"):
 			if request.URL.Query().Get("pid") != "42" {
@@ -467,6 +482,9 @@ func newTopologyServer(t *testing.T, failVMID int) (*httptest.Server, *topologyS
 				return
 			}
 			output := "device=eth0 neighbor=10.10.0.1 dev eth0 lladdr 00:11:22:33:44:55 REACHABLE\nssh-services:\nactive"
+			if strings.Contains(state.guestCommand, "ssh_host_") {
+				output = string(ssh.MarshalAuthorizedKey(testHostKey()))
+			}
 			if state.guestExecExitCode == 0 {
 				_, _ = response.Write([]byte(fmt.Sprintf(`{"data":{"exited":1,"exitcode":0,"out-data":%q}}`, output)))
 			} else {
