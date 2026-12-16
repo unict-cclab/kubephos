@@ -341,14 +341,17 @@ namespace is removed afterwards. On shared Proxmox
 servers results vary with the load of other VMs: compare several runs.
 
 The **Network** schematic draws each node towards the next one with its median round
-trip and throughput. In a multi cluster environment it first draws the clusters and
-the network between every pair of them, then the nodes of each cluster. Between two
-clusters, the first application node of one serves on a NodePort for the benchmark
-only, and the first node of the other sends to it: a network policy lets the server
-receive only from the nodes of the other clusters, and its pods reach only those
-servers. Pairs are measured one at a time; a pair that cannot reach each other is
-drawn as unreachable, and the rest of the benchmark still completes. The network
-between clusters is shown, not scored.
+trip and throughput. In a multi cluster environment it first draws the clusters from
+above, at an angle: the clusters of one connection share an area, an island in its own
+color, and each node is a building, taller with more vCPUs and wider with more memory.
+Arcs between the areas carry the median round trip of their pairs, green under 1 ms,
+amber up to 10 ms, orange beyond; over a cluster, its own links replace them. Then come
+the nodes of each cluster. Between two clusters, a pod on the first application node of
+one sends to a pod on the first application node of the other through the cluster
+mesh, the way experiments go; their namespaces exchange the benchmark port only,
+neither DNS nor anything else. Pairs are measured one at a time; a pair that cannot
+reach each other is shown without a route, and the rest of the benchmark still
+completes. The network between clusters is shown, not scored.
 
 ## Independent application deployments
 

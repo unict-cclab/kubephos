@@ -69,7 +69,12 @@ func (s *Server) startClusterBenchmark(w http.ResponseWriter, r *http.Request) {
 		if err := s.publishManagedImages(ctx, cluster, []string{managedcomponents.NodeBenchName}, func() { progress(0, "Publishing the benchmark image to the cluster registry") }); err != nil {
 			return clusterbenchmark.Result{}, err
 		}
-		return benchmarkCluster(ctx, connections, memberNames(cluster), progress)
+		names, areas := s.clusterMembers(ctx, cluster)
+		result, err := benchmarkCluster(ctx, connections, names, progress)
+		if err == nil && len(names) > 0 {
+			result.Areas = areas
+		}
+		return result, err
 	})
 	writeJSON(w, http.StatusAccepted, map[string]string{"id": benchmarkID})
 }
@@ -110,17 +115,25 @@ func measureSafely(ctx context.Context, measure func(context.Context, clusterben
 	return measure(ctx, progress)
 }
 
-// memberNames names the members of a multi cluster environment in their order.
-func memberNames(cluster domain.ManagedResource) []string {
+// clusterMembers names the members of a multi cluster environment in their order, and the
+// area of each: the name of the connection it runs on, or none when that is unknown.
+func (s *Server) clusterMembers(ctx context.Context, cluster domain.ManagedResource) (names, areas []string) {
 	group, multi := multiClusterSpec(cluster.Spec)
 	if !multi {
-		return nil
+		return nil, nil
 	}
-	names := make([]string, len(group.Members))
+	connectionNames := map[string]string{}
 	for index, member := range group.Members {
-		names[index] = cmp.Or(member.Name, fmt.Sprintf("c%d", index+1))
+		names = append(names, cmp.Or(member.Name, fmt.Sprintf("c%d", index+1)))
+		connectionID := multiClusterMemberInput(group, member).ConnectionID
+		if _, known := connectionNames[connectionID]; !known && connectionID != "" {
+			if connection, err := s.store.GetProviderConnectionConfiguration(ctx, connectionID); err == nil {
+				connectionNames[connectionID] = connection.Name
+			}
+		}
+		areas = append(areas, connectionNames[connectionID])
 	}
-	return names
+	return names, areas
 }
 
 // memberShare is the part of the progress the members take; the network between them, the rest.
@@ -142,9 +155,11 @@ func benchmarkCluster(ctx context.Context, connections []clusterConnection, clus
 	var linked []clusterbenchmark.Member
 	for index, connection := range connections {
 		var nodeNames []string
+		memory := map[string]int64{}
 		for _, node := range members[index] {
 			if node.Usable() {
 				nodeNames = append(nodeNames, node.Name)
+				memory[node.Name] = node.Allocatable.Memory
 			}
 		}
 		prefix := ""
@@ -174,6 +189,7 @@ func benchmarkCluster(ctx context.Context, connections []clusterConnection, clus
 		}
 		for _, node := range result.Nodes {
 			node.Name = prefix + node.Name
+			node.MemoryBytes = memory[node.Name]
 			nodes = append(nodes, node)
 		}
 		if multi {
