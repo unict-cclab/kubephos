@@ -1,4 +1,5 @@
 import {ErrorFeedback, useErrorState} from './ToastRegion'
+import {ValidatedInput} from './ValidatedInput'
 import {ResourceListAction} from './ResourceListHeading'
 import {FormDisclosure} from './FormDisclosure'
 import {ResourceListTable} from './ResourceListTable'
@@ -141,7 +142,7 @@ function StrategyDialog({editing, open, kind, plugins, close, workspaces, sessio
   }
   return <Dialog open={open} onClose={close} title={editing ? `Edit ${editing.name}` : `Add ${kind}`} className="template-modal" presentation="page">
     <form className="form-stack" key={`${open}-${editing?.sourceImage ?? 'new'}`} onSubmit={submit}>
-      <label>Name<input defaultValue={editing?.name} name="name" pattern="[a-z0-9][a-z0-9-]{0,62}" placeholder={`my-${kind}`} required /></label>
+      <label>Name<ValidatedInput defaultValue={editing?.name} name="name" pattern="[a-z0-9][a-z0-9-]{0,62}" placeholder={`my-${kind}`} required /></label>
       {plugins.length > 1 && <label>Type<select value={pluginId} disabled={!!editing} onChange={event => setPluginId(event.target.value)}>{plugins.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>{plugin?.description && <small>{plugin.description}</small>}</label>}
       {repositoryCapable && <label>Source<select value={origin} onChange={event => setOrigin(event.target.value as typeof origin)}><option value="image">Published image</option><option value="repository">Git repository, built at every run</option></select></label>}
       {runsImage && !fromRepository && <label>Image<input name="sourceImage" defaultValue={editing?.sourceImage} placeholder={`ghcr.io/team/${kind}:v1.2.0`} required autoFocus /></label>}

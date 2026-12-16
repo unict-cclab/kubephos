@@ -1,4 +1,5 @@
 import {ErrorFeedback} from './ToastRegion'
+import {ValidatedInput} from './ValidatedInput'
 import {ClusterGeneralReadout,ClusterVMReadout,ClusterPoolsReadout,PoolPropertiesReadout} from './ClusterReadout'
 import {WizardForm,WizardStep} from './WizardForm'
 import {FormTabs} from './FormTabs'
@@ -100,14 +101,14 @@ function MaintenanceEditor({spec, resource, session, onClose, onQueued, onSaved,
         return <section className="maintenance-pool-card" key={index} aria-label={`Pool ${pool.name}`}>
 
           <PoolPlacementFields key={index} actions={<button type="button" className="button secondary compact" disabled={structuralDisabled} onClick={() => {setPools(items => items.filter((_, position) => position !== index));setConfirmed(false)}}>Remove pool {pool.name}</button>} properties={<div className="maintenance-fields">
-            <label>Name<input aria-label={`Pool ${index + 1} name`} value={pool.name} readOnly={existing} pattern="[a-z0-9][a-z0-9-]{0,31}" required onChange={event => updatePool(index, {name: event.target.value})} /></label>
+            <label>Name<ValidatedInput aria-label={`Pool ${index + 1} name`} value={pool.name} readOnly={existing} pattern="[a-z0-9][a-z0-9-]{0,31}" required onChange={event => updatePool(index, {name: event.target.value})} /></label>
             <label>Nodes<input aria-label={`${pool.name} nodes`} disabled={structuralDisabled} type="number" min={1} max={12} required value={pool.count} onChange={event => updatePool(index, {count: Number(event.target.value)})} /></label>
             {!existing && <><label>Zones<input aria-label={`${pool.name} zones`} required value={pool.zones.join(', ')} onChange={event => updatePool(index, {zones: event.target.value.split(',').map(value => value.trim())})} /></label>{(['cores', 'memoryMiB', 'diskGiB'] as const).map(key => <label key={key}>{({cores: 'CPU (cores)', memoryMiB: 'Memory (MiB)', diskGiB: 'Disk (GiB)'})[key]}<input aria-label={`${pool.name} ${key}`} type="number" min={key === 'cores' ? 1 : key === 'memoryMiB' ? 1024 : 8} max={key === 'cores' ? 32 : key === 'memoryMiB' ? 131072 : 2048} value={pool.capacity[key]} required onChange={event => updatePool(index, {capacity: {...pool.capacity, [key]: Number(event.target.value)}})} /></label>)}</>}
           </div>} disclosure={false} defaults={{clusterName:spec.name,name:pool.name,role:'application',zones:pool.zones,count:pool.count,networking:spec.networking}} name={pool.name} labels={pool.labels} taints={pool.taints} onChange={change => updatePool(index,change)} />
         </section>
       }}/></WizardStep>
     <WizardStep title="VM placement"><fieldset disabled={pending||structuralDisabled} className="maintenance-section">
-      <div className="maintenance-placement">{names.map(name => <label className="maintenance-placement-row" key={name}><code>{name}</code><span><span className="maintenance-server-label">Proxmox server</span><input aria-label={`${name} Proxmox server`} value={nodes[name] ?? defaultNode} pattern="[A-Za-z0-9._-]{1,64}" required onChange={event => {setNodes(items => ({...items, [name]: event.target.value}));setConfirmed(false)}} /></span></label>)}</div>
+      <div className="maintenance-placement">{names.map(name => <label className="maintenance-placement-row" key={name}><code>{name}</code><span><span className="maintenance-server-label">Proxmox server</span><ValidatedInput aria-label={`${name} Proxmox server`} value={nodes[name] ?? defaultNode} pattern="[A-Za-z0-9._-]{1,64}" required onChange={event => {setNodes(items => ({...items, [name]: event.target.value}));setConfirmed(false)}} /></span></label>)}</div>
     </fieldset>
     {added.length > 0 && <fieldset disabled={pending} className="maintenance-section"><legend>New VM allocation</legend>
       <div className="maintenance-fields"><label>First new VMID<input aria-label="First new VMID" type="number" min={100} max={999999999} required value={newVMIDStart} onChange={event => setNewVMIDStart(Number(event.target.value))} /></label><label>First new IPv4 address<input aria-label="First new IPv4 address" required value={newAddressStart} onChange={event => setNewAddressStart(event.target.value)} /></label></div>
@@ -178,5 +179,5 @@ async function renameCluster(resource: ManagedResource, name: string, session: S
 }
 
 function DisplayNameField({value, onChange}: {value: string; onChange: (value: string) => void}) {
-  return <label className="field-short">Name<input aria-label="Cluster name" value={value} onChange={event => onChange(event.target.value)} pattern="[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?" maxLength={32} required /><small>Changes the name shown in KubePhos. VMs, nodes, Cilium and kubeconfig contexts keep the name the cluster was created with.</small></label>
+  return <label className="field-short">Name<ValidatedInput aria-label="Cluster name" value={value} onChange={event => onChange(event.target.value)} pattern="[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?" maxLength={32} required /><small>Changes the name shown in KubePhos. VMs, nodes, Cilium and kubeconfig contexts keep the name the cluster was created with.</small></label>
 }

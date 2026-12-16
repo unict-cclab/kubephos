@@ -1,5 +1,8 @@
 import {useId,useRef,useState,type InputHTMLAttributes,type Ref} from 'react'
 
+// Names are lowercase labels: say so when lowercasing is the only fix needed.
+const lowercaseFits=(input:HTMLInputElement)=>{try{return input.value!==input.value.toLowerCase()&&new RegExp(`^(?:${input.pattern})$`,'v').test(input.value.toLowerCase())}catch{return false}}
+
 // Keep validation next to its control, while native validity still blocks submit.
 export function ValidatedInput({error='',inputRef,onChange,onBlur,onInvalid,pattern,...props}:InputHTMLAttributes<HTMLInputElement>&{error?:string;inputRef?:Ref<HTMLInputElement>}) {
  const id=useId()
@@ -14,7 +17,7 @@ export function ValidatedInput({error='',inputRef,onChange,onBlur,onInvalid,patt
   if(state.rangeUnderflow)return `Minimum: ${input.min}.`
   if(state.rangeOverflow)return `Maximum: ${input.max}.`
   if(state.stepMismatch)return input.step==='1'?'Use a whole number.':`Use increments of ${input.step}.`
-  if(state.patternMismatch)return 'Invalid format.'
+  if(state.patternMismatch)return lowercaseFits(input)?'Use lowercase letters only.':'Invalid format.'
   if(state.tooShort)return `At least ${input.minLength} characters.`
   if(state.tooLong)return `Up to ${input.maxLength} characters.`
   if(state.typeMismatch)return input.type==='email'?'Invalid email address.':'Invalid value.'

@@ -1,4 +1,5 @@
 import {ErrorFeedback} from './ToastRegion'
+import {ValidatedInput} from './ValidatedInput'
 import {useEffect, useState} from 'react'
 import {request} from '../api'
 
@@ -22,7 +23,7 @@ export function ProxmoxNodeSelect({connectionID, defaultNode}: {connectionID: st
     return () => controller.abort()
   }, [connectionID, retry])
   return <div className="proxmox-node-select"><label>Proxmox server{error
-    ? <input name="node" value={value} onChange={event => setValue(event.target.value)} pattern="[A-Za-z0-9._-]{1,64}" maxLength={64} required />
+    ? <ValidatedInput name="node" value={value} onChange={event => setValue(event.target.value)} pattern="[A-Za-z0-9._-]{1,64}" maxLength={64} required />
     : <select name="node" value={loading ? '' : value} onChange={event => setValue(event.target.value)} required>
       {(loading || !value) && <option value="">{loading ? 'Loading…' : 'No available server'}</option>}
       {nodes.map(node => <option key={node.name} value={node.name} disabled={!node.online}>{node.name}{node.online ? '' : ' · Offline'}</option>)}

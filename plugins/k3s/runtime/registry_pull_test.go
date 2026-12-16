@@ -14,6 +14,7 @@ func TestRegistryPullRetriesTransportFailures(t *testing.T) {
 		wantSuccess        bool
 	}{
 		{"recovers from EOF", "rpc error: code = Unavailable desc = error reading from server: EOF", 2, 3, true},
+		{"recovers from a proxy-cache miss", `rpc error: code = NotFound desc = failed to pull and unpack image "ghcr.io/chaos-mesh/chaos-daemon:v2.8.3": failed to resolve reference "ghcr.io/chaos-mesh/chaos-daemon:v2.8.3": not found`, 1, 2, true},
 		{"bounds retries", "rpc error: code = Unavailable", 10, 5, false},
 		{"rejects bad credentials", "unauthorized: authentication required", 10, 1, false},
 		{"rejects missing image", "manifest unknown", 10, 1, false},
