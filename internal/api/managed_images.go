@@ -37,7 +37,8 @@ func (s *Server) publishManagedImages(ctx context.Context, cluster domain.Manage
 	return nil
 }
 
-// clusterHarbors lists the Harbors the members of a cluster pull from, each once.
+// clusterHarbors lists the Harbors the members of a cluster pull from, each once; a member
+// without a connection of its own pulls from the Harbor of the environment.
 func clusterHarbors(cluster domain.ManagedResource) []string {
 	var spec managedKubernetesClusterInput
 	if json.Unmarshal(cluster.Spec, &spec) != nil {
@@ -45,7 +46,10 @@ func clusterHarbors(cluster domain.ManagedResource) []string {
 	}
 	members := []managedKubernetesClusterInput{spec}
 	if spec.Mode == "multi" {
-		members = spec.Members
+		members = nil
+		for _, member := range spec.Members {
+			members = append(members, multiClusterMemberInput(spec, member))
+		}
 	}
 	var harbors []string
 	for _, member := range members {

@@ -39,6 +39,8 @@ type Node struct {
 	Machine Machine  `json:"machine"`
 	Network *Network `json:"network,omitempty"`
 	Scores  Scores   `json:"scores"`
+	// MemoryBytes is the memory Kubernetes lets the pods of the node use.
+	MemoryBytes int64 `json:"memoryBytes,omitempty"`
 }
 
 // Result is a benchmark of the application nodes of a cluster.
@@ -48,8 +50,10 @@ type Result struct {
 	Threads   int    `json:"threads"`
 	Reference string `json:"reference"`
 	// Members are the clusters of a multi cluster environment, whose nodes are named
-	// c1/, c2/… in their order; Links is the network between them.
+	// c1/, c2/… in their order; Areas names the connection of each, which clusters of the
+	// same site share; Links is the network between them.
 	Members []string `json:"members,omitempty"`
+	Areas   []string `json:"areas,omitempty"`
 	Links   []Link   `json:"links,omitempty"`
 }
 

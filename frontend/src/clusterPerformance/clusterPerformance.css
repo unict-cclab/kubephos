@@ -66,13 +66,10 @@
 .network-map svg { display: block; width: 100%; max-height: 320px; }
 .network-map text { font-family: var(--font-sans); text-anchor: middle; font-variant-numeric: tabular-nums; }
 .network-map-card { fill: var(--card); stroke: var(--line-strong); stroke-width: 1; }
-.network-map-cluster .network-map-card { stroke: var(--foreground); stroke-width: 1.25; }
 .network-map-vertex text { text-anchor: start; }
 .network-map-kind { fill: var(--muted-foreground); font-size: 9.5px; font-weight: 600; letter-spacing: .08em; }
 .network-map-name { fill: var(--foreground); font-size: 13px; font-weight: 600; }
-.network-map-tile { fill: var(--primary); }
-.network-map-glyph { color: var(--primary-foreground); }
-.network-map-tile-node { fill: var(--muted); stroke: var(--line-strong); }
+.network-map-tile { fill: var(--muted); stroke: var(--line-strong); }
 .network-map-node-glyph { color: var(--foreground); }
 .network-map-node-glyph .cluster-glyph-cut { stroke: var(--muted); }
 .network-map-node-glyph .cluster-glyph-light { fill: var(--muted); }
@@ -85,6 +82,55 @@
 .network-map-link:hover path:first-of-type, .network-map-link:hover rect { stroke: var(--foreground); }
 .network-map-down path:first-of-type { stroke: var(--destructive); stroke-dasharray: 5 4; }
 .network-map-down .network-map-value { fill: var(--error-foreground); }
+
+/* Speed: the status green and amber, and the orange of the chart palette (results.css). */
+.iso-map { --iso-fast: var(--success-foreground); --iso-medium: var(--amber); --iso-slow: #eb6834; --iso-none: var(--muted-foreground); margin: 0; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); }
+:root[data-theme="dark"] .iso-map { --iso-slow: #d95926; }
+/* Areas: hues of the chart palette that keep clear of the speed colors, then a neutral one. */
+.iso-hue-0 { --hue: #2a78d6; }
+.iso-hue-1 { --hue: #6250d6; }
+.iso-hue-2 { --hue: #dc7099; }
+.iso-hue-3 { --hue: #5f7189; }
+.iso-hue-other { --hue: var(--muted-foreground); }
+:root[data-theme="dark"] .iso-hue-0 { --hue: #3987e5; }
+:root[data-theme="dark"] .iso-hue-1 { --hue: #9085e9; }
+:root[data-theme="dark"] .iso-hue-2 { --hue: #d55181; }
+:root[data-theme="dark"] .iso-hue-3 { --hue: #8b98a9; }
+.iso-map svg { display: block; width: 100%; max-height: 540px; }
+.iso-map text { font-family: var(--font-sans); text-anchor: middle; font-variant-numeric: tabular-nums; }
+.iso-map .iso-fast { --speed: var(--iso-fast); }
+.iso-map .iso-medium { --speed: var(--iso-medium); }
+.iso-map .iso-slow { --speed: var(--iso-slow); }
+.iso-map .iso-none { --speed: var(--iso-none); }
+.iso-map-area .iso-map-top { fill: color-mix(in oklab, var(--hue) 13%, var(--card)); }
+.iso-map-area .iso-map-left { fill: color-mix(in oklab, var(--hue) 28%, var(--card)); }
+.iso-map-area .iso-map-right { fill: color-mix(in oklab, var(--hue) 40%, var(--card)); }
+.iso-map-area-name { fill: var(--foreground); font-size: 13px; font-weight: 600; }
+.iso-map-inside { fill: var(--muted-foreground); font-size: 11px; }
+.iso-map-inside tspan { fill: var(--speed); }
+.iso-map-routes { transition: opacity var(--duration-fast) var(--ease-out); }
+.iso-map-faded { opacity: .06; }
+.iso-map-route, .iso-map-link { fill: none; stroke: var(--speed); stroke-linecap: round; }
+.iso-map-route { opacity: .9; }
+.iso-map-link { stroke-width: 2; }
+.iso-map-route.iso-none, .iso-map-link.iso-none { stroke-dasharray: 6 5; }
+.iso-map-pill rect { fill: var(--card); stroke: var(--speed); stroke-width: 1.2; }
+.iso-map-pill text { fill: var(--foreground); font-size: 11px; font-weight: 600; }
+.iso-map-pill.iso-none text { fill: var(--muted-foreground); }
+.iso-map-cluster { cursor: pointer; outline: none; }
+.iso-map-pad { fill: color-mix(in oklab, var(--card) 85%, transparent); stroke: color-mix(in oklab, var(--hue) 60%, var(--card)); stroke-width: .8; transition: stroke-width var(--duration-fast) var(--ease-out); }
+.iso-map-active .iso-map-pad { stroke: var(--hue); stroke-width: 2; }
+.iso-map-cluster:focus-visible .iso-map-pad { stroke: var(--ring, var(--foreground)); stroke-width: 2; }
+.iso-map-building .iso-map-top { fill: color-mix(in oklab, var(--hue) 16%, var(--card)); }
+.iso-map-building .iso-map-left { fill: color-mix(in oklab, var(--hue) 55%, var(--card)); }
+.iso-map-building .iso-map-right { fill: color-mix(in oklab, var(--hue) 80%, var(--card)); }
+.iso-map-building line { stroke: color-mix(in oklab, var(--hue) 16%, var(--card)); stroke-width: 1; opacity: .7; }
+.iso-map-name { fill: var(--foreground); font-size: 10.5px; font-weight: 600; paint-order: stroke; stroke: var(--card); stroke-width: 3px; stroke-linejoin: round; }
+.iso-map figcaption { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 0 14px 12px; color: var(--muted-foreground); font-size: 12px; }
+.iso-map-legend { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
+.iso-map-legend i { width: 18px; height: 4px; margin-left: 8px; border-radius: 2px; background: var(--speed); }
+.iso-map-legend i.iso-none { height: 0; border-top: 2px dashed var(--speed); border-radius: 0; background: none; }
+.iso-map-legend b { margin-left: 12px; font-weight: 500; }
 
 /* Capacity: free CPU and memory, one bar per node, whether an application fits. */
 .capacity-overview { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(240px, 1.1fr); gap: 12px; align-items: stretch; }

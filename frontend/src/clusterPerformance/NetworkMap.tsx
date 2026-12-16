@@ -1,18 +1,14 @@
 import {useId} from 'react'
-import {ClusterGlyph, NodeGlyph} from '../components/ClusterMark'
+import {NodeGlyph} from '../components/ClusterMark'
 import {latencyText, whole} from './performance'
 
 export type MapVertex = {id: string; label: string; detail?: string}
 export type MapEdge = {from: string; to: string; latencyMicroseconds?: number; throughputMbps?: number; error?: string}
-// A map draws either the clusters of a multi cluster environment or the nodes of a cluster.
-export type MapKind = 'cluster' | 'node'
 
-type Size = {width: number; height: number}
-const width = 640, height = 300
-const boxes: Record<MapKind, Size> = {cluster: {width: 176, height: 62}, node: {width: 152, height: 52}}
+const width = 640, height = 300, box = {width: 152, height: 52}
 // The characters a name fits in its box; a longer one loses its middle, since names of
 // the same environment tend to differ at their end (app-1, app-2).
-const nameLength: Record<MapKind, number> = {cluster: 15, node: 12}
+const nameLength = 12
 export const shortName = (name: string, length: number) => name.length <= length
   ? name
   : `${name.slice(0, Math.ceil((length - 1) / 2))}…${name.slice(name.length - Math.floor((length - 1) / 2))}`
@@ -36,7 +32,7 @@ function layout(count: number): Point[] {
 }
 
 // Where a line from a to b leaves the box around a.
-function boxEdge(a: Point, b: Point, box: Size): Point {
+function boxEdge(a: Point, b: Point): Point {
   const dx = b.x - a.x, dy = b.y - a.y
   const scale = 1 / Math.max(Math.abs(dx) / (box.width / 2 + 6), Math.abs(dy) / (box.height / 2 + 6))
   return {x: a.x + dx * scale, y: a.y + dy * scale}
@@ -46,19 +42,10 @@ const edgeTitle = (edge: MapEdge, from: string, to: string) => edge.error
   ? `${from} → ${to}: ${edge.error}`
   : `${from} → ${to}: ${latencyText(edge.latencyMicroseconds ?? 0)} median round trip, ${whole(edge.throughputMbps ?? 0)} Mbit/s`
 
-// The mark of a vertex: a cluster wears the KubePhos cluster glyph on a tile in the brand
-// color; a node is one of its nodes.
-function VertexMark({kind}: {kind: MapKind}) {
-  if (kind === 'node') return <><rect className="network-map-tile network-map-tile-node" width={30} height={30} rx={7} /><g className="network-map-node-glyph" transform="translate(3 3)"><NodeGlyph /></g></>
-  return <><rect className="network-map-tile" width={30} height={30} rx={7} />
-    <g className="network-map-glyph" transform="translate(3 3)"><ClusterGlyph /></g></>
-}
-
-// A schematic of the network between the nodes of a cluster or between clusters: each
-// measured link carries its median round trip and throughput; one that could not be
+// A schematic of the network between the nodes of a cluster, each towards the next one:
+// each measured link carries its median round trip and throughput; one that could not be
 // measured is dashed.
-export function NetworkMap({label, kind, vertices, edges, directed = false}: {label: string; kind: MapKind; vertices: MapVertex[]; edges: MapEdge[]; directed?: boolean}) {
-  const box = boxes[kind]
+export function NetworkMap({label, vertices, edges}: {label: string; vertices: MapVertex[]; edges: MapEdge[]}) {
   const points = new Map(vertices.map((vertex, index) => [vertex.id, layout(vertices.length)[index]]))
   const names = new Map(vertices.map(vertex => [vertex.id, vertex.label]))
   const drawn = edges.filter(edge => points.has(edge.from) && points.has(edge.to) && edge.from !== edge.to)
@@ -74,7 +61,7 @@ export function NetworkMap({label, kind, vertices, edges, directed = false}: {la
         const length = Math.hypot(b.x - a.x, b.y - a.y)
         const normal = {x: -(b.y - a.y) / length, y: (b.x - a.x) / length}
         const control = {x: (a.x + b.x) / 2 + normal.x * bend, y: (a.y + b.y) / 2 + normal.y * bend}
-        const start = boxEdge(a, bend ? control : b, box), end = boxEdge(b, bend ? control : a, box)
+        const start = boxEdge(a, bend ? control : b), end = boxEdge(b, bend ? control : a)
         // Labels of links between neighbours sit midway; across the drawing, nearer their start.
         const steps = Math.abs(order.get(edge.from)! - order.get(edge.to)!)
         const across = vertices.length > 3 && steps !== 1 && steps !== vertices.length - 1
@@ -85,7 +72,7 @@ export function NetworkMap({label, kind, vertices, edges, directed = false}: {la
         const title = edgeTitle(edge, names.get(edge.from)!, names.get(edge.to)!)
         return <g key={`${edge.from}>${edge.to}`} className={edge.error ? 'network-map-link network-map-down' : 'network-map-link'}>
           <title>{title}</title>
-          <path d={bend ? `M${start.x} ${start.y}Q${control.x} ${control.y} ${end.x} ${end.y}` : `M${start.x} ${start.y}L${end.x} ${end.y}`} markerEnd={directed ? `url(#${arrow})` : undefined} />
+          <path d={bend ? `M${start.x} ${start.y}Q${control.x} ${control.y} ${end.x} ${end.y}` : `M${start.x} ${start.y}L${end.x} ${end.y}`} markerEnd={`url(#${arrow})`} />
           <path className="network-map-hit" d={bend ? `M${start.x} ${start.y}Q${control.x} ${control.y} ${end.x} ${end.y}` : `M${start.x} ${start.y}L${end.x} ${end.y}`} />
           <g transform={`translate(${at.x} ${at.y})`}>
             <rect x={-48} y={-17} width={96} height={34} rx={9} />
@@ -97,14 +84,16 @@ export function NetworkMap({label, kind, vertices, edges, directed = false}: {la
       })}
       {vertices.map(vertex => {
         const point = points.get(vertex.id)!
-        const top = kind === 'cluster' ? 19 : 17
-        return <g key={vertex.id} className={`network-map-vertex network-map-${kind}`} transform={`translate(${point.x - box.width / 2} ${point.y - box.height / 2})`}>
+        return <g key={vertex.id} className="network-map-vertex" transform={`translate(${point.x - box.width / 2} ${point.y - box.height / 2})`}>
           <title>{vertex.label}</title>
           <rect className="network-map-card" width={box.width} height={box.height} rx={10} />
-          <g transform={`translate(10 ${(box.height - 30) / 2})`}><VertexMark kind={kind} /></g>
-          <text className="network-map-kind" x={50} y={top}>{kind === 'cluster' ? 'CLUSTER' : 'NODE'}</text>
-          <text className="network-map-name" x={50} y={top + 15}>{shortName(vertex.label, nameLength[kind])}</text>
-          {vertex.detail && <text className="network-map-detail" x={50} y={top + 29}>{vertex.detail}</text>}
+          <g transform={`translate(10 ${(box.height - 30) / 2})`}>
+            <rect className="network-map-tile" width={30} height={30} rx={7} />
+            <g className="network-map-node-glyph" transform="translate(3 3)"><NodeGlyph /></g>
+          </g>
+          <text className="network-map-kind" x={50} y={17}>NODE</text>
+          <text className="network-map-name" x={50} y={32}>{shortName(vertex.label, nameLength)}</text>
+          {vertex.detail && <text className="network-map-detail" x={50} y={46}>{vertex.detail}</text>}
         </g>
       })}
     </svg>

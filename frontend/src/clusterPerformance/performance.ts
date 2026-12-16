@@ -9,7 +9,8 @@ export type CapacityApplication = {id: string; name: string; workloads: Workload
 export type Capacity = {nodes: CapacityNode[]; application?: CapacityApplication}
 
 export type Scores = {overall: number; cpu: number; memory: number; disk: number; network?: number}
-export type BenchmarkNode = {
+// memoryBytes is the memory Kubernetes lets pods use on the node, which older benchmarks lack.
+export type BenchmarkNode = {memoryBytes?: number; 
   name: string
   machine: {threads: number; cpuSingleMBps: number; cpuMultiMBps: number; memoryCopyGBps: number; diskWriteMBps: number; diskRandomWriteIOPS: number}
   network?: {peer: string; throughputMbps: number; latencyMicroseconds: number}
@@ -17,7 +18,7 @@ export type BenchmarkNode = {
 }
 export type BenchmarkLink = {from: string; to: string; throughputMbps?: number; latencyMicroseconds?: number; error?: string}
 // members name the clusters of a multi cluster environment, whose nodes are named c1/, c2/…
-export type BenchmarkResult = {score: number; nodes: BenchmarkNode[]; threads: number; reference: string; members?: string[]; links?: BenchmarkLink[]}
+export type BenchmarkResult = {score: number; nodes: BenchmarkNode[]; threads: number; reference: string; members?: string[]; areas?: string[]; links?: BenchmarkLink[]}
 export type Benchmark = {id: string; status: 'running' | 'succeeded' | 'failed'; stage?: string; percent: number; requestedBy?: string; result?: BenchmarkResult; error?: string; startedAt: string; finishedAt?: string}
 
 export const isApplicationNode = (node: CapacityNode) => node.role === 'application' && node.ready && node.schedulable
