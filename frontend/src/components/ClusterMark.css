@@ -1,5 +1,11 @@
 .cluster-detail-title { display: flex; align-items: center; gap: 12px; min-width: 0; }
 
 .cluster-mark { display: grid; flex: none; width: 40px; height: 40px; place-items: center; border-radius: var(--radius-sm, 8px); background: var(--primary); color: var(--primary-foreground); }
-.cluster-mark svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
-.cluster-mark .cluster-mark-node { fill: currentColor; stroke: none; }
+.cluster-mark svg { width: 28px; height: 28px; }
+
+/* The glyph draws in currentColor on a tile in the brand color. */
+.cluster-glyph { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.cluster-glyph .cluster-glyph-boundary { stroke-width: 1.1; stroke-dasharray: 1.8 1.9; }
+.cluster-glyph .cluster-glyph-machine { fill: currentColor; stroke: none; }
+.cluster-glyph .cluster-glyph-cut { stroke: var(--primary); stroke-width: 1.1; }
+.cluster-glyph .cluster-glyph-light { fill: var(--primary); stroke: none; }

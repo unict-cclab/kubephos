@@ -162,3 +162,10 @@ func TestNodeAddressesBecomeSingleHostBlocks(t *testing.T) {
 		t.Fatal("wrong host blocks")
 	}
 }
+
+// The servers outlive the slowest measure: each server starting, then each pair.
+func TestTheServersBetweenClustersListenUntilEveryPairIsMeasured(t *testing.T) {
+	if got := linkLifetime(3); got != 6*phaseTimeout {
+		t.Fatalf("lifetime = %s, want %s", got, 6*phaseTimeout)
+	}
+}

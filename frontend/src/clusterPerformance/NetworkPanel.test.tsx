@@ -1,5 +1,6 @@
 import {fireEvent, render, screen, within} from '@testing-library/react'
 import {expect, it} from 'vitest'
+import {shortName} from './NetworkMap'
 import {NetworkPanel, networkViews} from './NetworkPanel'
 import {latencyText, type BenchmarkNode, type BenchmarkResult} from './performance'
 
@@ -40,6 +41,15 @@ it('shows the clusters first, then the nodes of each cluster', () => {
   expect(screen.getAllByText('NODE')).toHaveLength(2)
   expect(screen.queryByText('CLUSTER')).toBeNull()
   expect(screen.getByRole('img', {name: 'Network between the nodes of rome'})).toBeInTheDocument()
+})
+
+it('shortens a long name in its middle and keeps it whole on hover', () => {
+  expect([shortName('rome', 12), shortName('production-milan-east-1', 15)]).toEqual(['rome', 'product…-east-1'])
+  const long = 'production-milan-east-1'
+  render(<NetworkPanel result={{...multi, members: ['rome', long], links: [{from: 'rome', to: long, throughputMbps: 870, latencyMicroseconds: 2450}]}} />)
+  expect(screen.getByText('product…-east-1')).toBeInTheDocument()
+  expect(screen.getByRole('img', {name: 'Network between the clusters'}).querySelector('.network-map-cluster:last-of-type title')).toHaveTextContent(long)
+  expect(screen.getByRole('tab', {name: `${long} nodes`})).toHaveAttribute('title', `${long} nodes`)
 })
 
 it('marks a link between clusters that could not be measured', () => {

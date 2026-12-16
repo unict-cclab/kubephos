@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -35,6 +36,8 @@ type Credential struct {
 type Syncer struct {
 	Run        func(context.Context, ...string) ([]byte, error)
 	ArchiveDir string
+	// Only names the components to publish; empty publishes the whole catalog.
+	Only []string
 }
 
 // Ensure publishes missing release images before provisioning depends on them.
@@ -73,6 +76,9 @@ func (syncer Syncer) Ensure(ctx context.Context, endpoint Endpoint, credential C
 		archiveDir = "/opt/kubephos/managed-images"
 	}
 	for _, component := range Catalog() {
+		if len(syncer.Only) > 0 && !slices.Contains(syncer.Only, component.Name) {
+			continue
+		}
 		image := Image(endpoint.Spec.Host, component.Name, component.Version, project)
 		inspect := []string{"inspect", "--raw", "--authfile", authfile, "--cert-dir", dir, "docker://" + image}
 		output, inspectErr := run(ctx, inspect...)

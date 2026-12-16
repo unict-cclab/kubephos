@@ -1,4 +1,5 @@
 import {useId} from 'react'
+import {ClusterGlyph, NodeGlyph} from '../components/ClusterMark'
 import {latencyText, whole} from './performance'
 
 export type MapVertex = {id: string; label: string; detail?: string}
@@ -9,6 +10,12 @@ export type MapKind = 'cluster' | 'node'
 type Size = {width: number; height: number}
 const width = 640, height = 300
 const boxes: Record<MapKind, Size> = {cluster: {width: 176, height: 62}, node: {width: 152, height: 52}}
+// The characters a name fits in its box; a longer one loses its middle, since names of
+// the same environment tend to differ at their end (app-1, app-2).
+const nameLength: Record<MapKind, number> = {cluster: 15, node: 12}
+export const shortName = (name: string, length: number) => name.length <= length
+  ? name
+  : `${name.slice(0, Math.ceil((length - 1) / 2))}…${name.slice(name.length - Math.floor((length - 1) / 2))}`
 // Beyond this many machines the drawing gets crowded; the table below still lists them.
 export const maxMapVertices = 8
 
@@ -39,17 +46,12 @@ const edgeTitle = (edge: MapEdge, from: string, to: string) => edge.error
   ? `${from} → ${to}: ${edge.error}`
   : `${from} → ${to}: ${latencyText(edge.latencyMicroseconds ?? 0)} median round trip, ${whole(edge.throughputMbps ?? 0)} Mbit/s`
 
-// The mark of a vertex, after the KubePhos cluster mark: a cluster is three nodes inside
-// the boundary of their cluster, on a tile in the brand color; a node is one of them.
+// The mark of a vertex: a cluster wears the KubePhos cluster glyph on a tile in the brand
+// color; a node is one of its nodes.
 function VertexMark({kind}: {kind: MapKind}) {
-  if (kind === 'node') return <><rect className="network-map-tile network-map-tile-node" width={30} height={30} rx={7} /><circle className="network-map-node-dot" cx={15} cy={15} r={4.2} /></>
+  if (kind === 'node') return <><rect className="network-map-tile network-map-tile-node" width={30} height={30} rx={7} /><g className="network-map-node-glyph" transform="translate(3 3)"><NodeGlyph /></g></>
   return <><rect className="network-map-tile" width={30} height={30} rx={7} />
-    <g transform="translate(3 3)">
-      <circle className="network-map-boundary" cx={12} cy={12} r={9.2} strokeDasharray="2.2 2.6" />
-      <circle className="network-map-dot" cx={12} cy={7.4} r={2.6} />
-      <circle className="network-map-dot" cx={7.9} cy={14.4} r={2.6} />
-      <circle className="network-map-dot" cx={16.1} cy={14.4} r={2.6} />
-    </g></>
+    <g className="network-map-glyph" transform="translate(3 3)"><ClusterGlyph /></g></>
 }
 
 // A schematic of the network between the nodes of a cluster or between clusters: each
@@ -97,10 +99,11 @@ export function NetworkMap({label, kind, vertices, edges, directed = false}: {la
         const point = points.get(vertex.id)!
         const top = kind === 'cluster' ? 19 : 17
         return <g key={vertex.id} className={`network-map-vertex network-map-${kind}`} transform={`translate(${point.x - box.width / 2} ${point.y - box.height / 2})`}>
+          <title>{vertex.label}</title>
           <rect className="network-map-card" width={box.width} height={box.height} rx={10} />
           <g transform={`translate(10 ${(box.height - 30) / 2})`}><VertexMark kind={kind} /></g>
           <text className="network-map-kind" x={50} y={top}>{kind === 'cluster' ? 'CLUSTER' : 'NODE'}</text>
-          <text className="network-map-name" x={50} y={top + 15}>{vertex.label.length > 15 ? `${vertex.label.slice(0, 14)}…` : vertex.label}</text>
+          <text className="network-map-name" x={50} y={top + 15}>{shortName(vertex.label, nameLength[kind])}</text>
           {vertex.detail && <text className="network-map-detail" x={50} y={top + 29}>{vertex.detail}</text>}
         </g>
       })}

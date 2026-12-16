@@ -57,7 +57,7 @@ export function NetworkPanel({result}: {result: BenchmarkResult}) {
       <h4 id={`${id}-title`}>Network</h4>
       <span>Median round trip · TCP throughput</span>
     </div>
-    {views.length > 1 && <div className="network-tabs" role="tablist" aria-label="Network views" ref={list}>{views.map((view, index) => <button key={view.id} type="button" role="tab" id={`${id}-${view.id}`} aria-controls={`${id}-panel`} aria-selected={view.id === current.id} tabIndex={view.id === current.id ? 0 : -1} onClick={() => setActive(view.id)} onKeyDown={event => keyDown(event, index)}>{view.title}</button>)}</div>}
+    {views.length > 1 && <div className="network-tabs" role="tablist" aria-label="Network views" ref={list}>{views.map((view, index) => <button key={view.id} type="button" role="tab" id={`${id}-${view.id}`} aria-controls={`${id}-panel`} aria-selected={view.id === current.id} tabIndex={view.id === current.id ? 0 : -1} onClick={() => setActive(view.id)} onKeyDown={event => keyDown(event, index)} title={view.title}>{view.title}</button>)}</div>}
     <div id={`${id}-panel`} role={views.length > 1 ? 'tabpanel' : undefined} aria-labelledby={views.length > 1 ? `${id}-${current.id}` : undefined}>
       <NetworkMap key={current.id} label={current.label} kind={current.kind} vertices={current.vertices} edges={current.edges} directed={current.directed} />
     </div>

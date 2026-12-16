@@ -332,9 +332,11 @@ reference, which scores 50, is a VM with 4 vCPUs of a recent server, an SSD and 
 memory, disk and network 20% each; the cluster scores the mean of its nodes. A
 benchmark takes about two minutes and shows its progress; it needs a cluster without
 queued or running experiments, operations or another benchmark, and blocks
-maintenance while it runs. Before measuring, KubePhos publishes to the Harbor of
-every member the KubePhos images it lacks, as creating a cluster does: a cluster
-created before `node-bench`, or before its current version, needs no recreation. The
+maintenance while it runs. Before measuring, KubePhos publishes `node-bench` to the Harbor
+of every member that lacks it, as creating a cluster does: a cluster created before
+`node-bench`, or before its current version, needs no recreation. Clusters are
+measured one at a time, so that clusters sharing a Proxmox server do not slow each
+other down; a benchmark may take 20 minutes per member, and 20 more. The
 namespace is removed afterwards. On shared Proxmox
 servers results vary with the load of other VMs: compare several runs.
 

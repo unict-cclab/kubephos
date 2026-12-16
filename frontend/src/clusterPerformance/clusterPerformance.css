@@ -59,7 +59,7 @@
 .network-panel-header h4 { margin: 0; color: var(--foreground); font-size: 14px; font-weight: var(--font-weight-heading); }
 .network-panel-header span { color: var(--muted-foreground); font-size: 12px; }
 .network-tabs { display: flex; gap: 20px; overflow-x: auto; border-bottom: 1px solid var(--border); scrollbar-width: none; }
-.network-tabs [role="tab"] { min-height: 32px; margin-bottom: -1px; padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted-foreground); font: inherit; font-size: 13px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+.network-tabs [role="tab"] { min-height: 32px; margin-bottom: -1px; padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted-foreground); font: inherit; font-size: 13px; font-weight: 500; white-space: nowrap; cursor: pointer; flex: none; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 .network-tabs [role="tab"]:hover { color: var(--foreground); }
 .network-tabs [role="tab"][aria-selected="true"] { border-bottom-color: var(--foreground); color: var(--foreground); font-weight: 600; }
 .network-map { margin: 0; border: 1px solid var(--border); border-radius: var(--radius-md); background-color: var(--muted); background-image: radial-gradient(var(--border) 1px, transparent 1px); background-size: 16px 16px; }
@@ -71,10 +71,11 @@
 .network-map-kind { fill: var(--muted-foreground); font-size: 9.5px; font-weight: 600; letter-spacing: .08em; }
 .network-map-name { fill: var(--foreground); font-size: 13px; font-weight: 600; }
 .network-map-tile { fill: var(--primary); }
-.network-map-boundary { fill: none; stroke: var(--primary-foreground); stroke-width: 1.6; stroke-linecap: round; }
-.network-map-dot { fill: var(--primary-foreground); }
+.network-map-glyph { color: var(--primary-foreground); }
 .network-map-tile-node { fill: var(--muted); stroke: var(--line-strong); }
-.network-map-node-dot { fill: var(--foreground); }
+.network-map-node-glyph { color: var(--foreground); }
+.network-map-node-glyph .cluster-glyph-cut { stroke: var(--muted); }
+.network-map-node-glyph .cluster-glyph-light { fill: var(--muted); }
 .network-map-detail { fill: var(--muted-foreground); font-size: 11px; }
 .network-map-link path { fill: none; stroke: var(--line-strong); stroke-width: 1.5; transition: stroke var(--duration-fast) var(--ease-out); }
 .network-map-link path.network-map-hit { stroke: transparent; stroke-width: 16; pointer-events: stroke; }

@@ -11,10 +11,10 @@ import (
 	"kubephos.dev/kubephos/internal/managedcomponents"
 )
 
-// publishManagedImages publishes to the Harbor of every member of a cluster the KubePhos
-// images it lacks, as creating a cluster does: a cluster created before a component, or
-// before its current version, gets it without being recreated.
-func (s *Server) publishManagedImages(ctx context.Context, cluster domain.ManagedResource, publishing func()) error {
+// publishManagedImages publishes the named KubePhos components to the Harbor of every member
+// of a cluster when it lacks them, as creating a cluster does: a cluster created before a
+// component, or before its current version, gets it without being recreated.
+func (s *Server) publishManagedImages(ctx context.Context, cluster domain.ManagedResource, components []string, publishing func()) error {
 	unavailable := errors.New("The registry of the cluster is unavailable.")
 	for _, harborID := range clusterHarbors(cluster) {
 		registry, failure := s.harborRegistry(ctx, harborID)
@@ -26,7 +26,7 @@ func (s *Server) publishManagedImages(ctx context.Context, cluster domain.Manage
 		if s.readArtifactJSON(ctx, registry.endpoint, &endpoint) != nil || s.readArtifactJSON(ctx, registry.push, &credential) != nil {
 			return unavailable
 		}
-		err := (managedcomponents.Syncer{}).Ensure(ctx, endpoint, credential, func(string, string) error {
+		err := (managedcomponents.Syncer{Only: components}).Ensure(ctx, endpoint, credential, func(string, string) error {
 			publishing()
 			return nil
 		})

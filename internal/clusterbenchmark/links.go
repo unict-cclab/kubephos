@@ -54,7 +54,7 @@ func MeasureLinks(ctx context.Context, members []Member, progress Progress) ([]L
 			return nil, failure{"the namespace between the clusters could not be created in " + member.Name, err}
 		}
 		namespaces[index] = namespace
-		server := pod(namespace, linkRole, member.Node, linkRole, member.Image, []string{"serve", "-port", strconv.Itoa(serverPort), "-for", "4m"}, true)
+		server := pod(namespace, linkRole, member.Node, linkRole, member.Image, []string{"serve", "-port", strconv.Itoa(serverPort), "-for", linkLifetime(len(members)).String()}, true)
 		if _, err := member.Kubectl(ctx, mustJSON(list(server)), "apply", "--filename", "-"); err != nil {
 			return nil, failure{"the server between the clusters could not be created in " + member.Name, err}
 		}
@@ -106,6 +106,12 @@ func MeasureLinks(ctx context.Context, members []Member, progress Progress) ([]L
 	}
 	progress(100, "Done")
 	return links, nil
+}
+
+// linkLifetime keeps the servers listening while every server starts and every pair is
+// measured, one phase each at most; the namespace and its servers go when the measure ends.
+func linkLifetime(members int) time.Duration {
+	return phaseTimeout * time.Duration(members+members*(members-1)/2)
 }
 
 // nodeAddress is the internal address of the node of a member, which the other clusters reach.
