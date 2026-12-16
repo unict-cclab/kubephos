@@ -313,8 +313,8 @@ VMID/IP allocations; removed nodes are drained before their VMs are deleted.
 
 ## Cluster performance
 
-The **Performance** section of a ready cluster tells how fast its application nodes
-are before an experiment.
+The **Performance** tab of a ready cluster tells how fast its application nodes are
+before an experiment.
 
 **Benchmark** (administrators) measures the application nodes with `node-bench`, a
 KubePhos component without third-party tools. In a temporary namespace with the
@@ -332,8 +332,21 @@ reference, which scores 50, is a VM with 4 vCPUs of a recent server, an SSD and 
 memory, disk and network 20% each; the cluster scores the mean of its nodes. A
 benchmark takes about two minutes and shows its progress; it needs a cluster without
 queued or running experiments, operations or another benchmark, and blocks
-maintenance while it runs. The namespace is removed afterwards. On shared Proxmox
+maintenance while it runs. Before measuring, KubePhos publishes to the Harbor of
+every member the KubePhos images it lacks, as creating a cluster does: a cluster
+created before `node-bench`, or before its current version, needs no recreation. The
+namespace is removed afterwards. On shared Proxmox
 servers results vary with the load of other VMs: compare several runs.
+
+The **Network** schematic draws each node towards the next one with its median round
+trip and throughput. In a multi cluster environment it first draws the clusters and
+the network between every pair of them, then the nodes of each cluster. Between two
+clusters, the first application node of one serves on a NodePort for the benchmark
+only, and the first node of the other sends to it: a network policy lets the server
+receive only from the nodes of the other clusters, and its pods reach only those
+servers. Pairs are measured one at a time; a pair that cannot reach each other is
+drawn as unreachable, and the rest of the benchmark still completes. The network
+between clusters is shown, not scored.
 
 ## Independent application deployments
 

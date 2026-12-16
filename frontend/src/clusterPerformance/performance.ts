@@ -15,7 +15,9 @@ export type BenchmarkNode = {
   network?: {peer: string; throughputMbps: number; latencyMicroseconds: number}
   scores: Scores
 }
-export type BenchmarkResult = {score: number; nodes: BenchmarkNode[]; threads: number; reference: string}
+export type BenchmarkLink = {from: string; to: string; throughputMbps?: number; latencyMicroseconds?: number; error?: string}
+// members name the clusters of a multi cluster environment, whose nodes are named c1/, c2/…
+export type BenchmarkResult = {score: number; nodes: BenchmarkNode[]; threads: number; reference: string; members?: string[]; links?: BenchmarkLink[]}
 export type Benchmark = {id: string; status: 'running' | 'succeeded' | 'failed'; stage?: string; percent: number; requestedBy?: string; result?: BenchmarkResult; error?: string; startedAt: string; finishedAt?: string}
 
 export const isApplicationNode = (node: CapacityNode) => node.role === 'application' && node.ready && node.schedulable
@@ -33,6 +35,13 @@ const decimal = (value: number) => value.toLocaleString('en-US', {maximumFractio
 export const cores = (millicores: number) => decimal(millicores / 1000)
 export const gibibytes = (bytes: number) => decimal(bytes / 2 ** 30)
 export const whole = (value: number) => Math.round(value).toLocaleString('en-US')
+// A node of a multi cluster environment is named after its cluster: c2/node is "milan / node".
+export const nodeLabel = (result: BenchmarkResult, name: string) => {
+  const member = /^c(\d+)\/(.*)$/.exec(name)
+  const cluster = member && result.members?.[Number(member[1]) - 1]
+  return cluster ? `${cluster} / ${member[2]}` : name
+}
+export const latencyText = (microseconds: number) => microseconds < 1000 ? `${whole(microseconds)} µs` : `${(microseconds / 1000).toLocaleString('en-US', {maximumFractionDigits: microseconds < 10000 ? 2 : 1})} ms`
 export const share = (part: number, total: number) => total > 0 ? Math.min(100, Math.max(0, part / total * 100)) : 0
 
 export function sinceText(from: string, now = Date.now()) {

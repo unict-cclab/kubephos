@@ -145,7 +145,7 @@ func TestAFailedOrStuckPodStopsTheBenchmarkWithItsReason(t *testing.T) {
 	stuck := newCluster()
 	stuck.stuckPod = "machine-0"
 	_, err := Run(context.Background(), stuck.kubectl, "registry/kubephos-dev/node-bench:v1", "ns", []string{"a"}, func(int, string) {})
-	if err == nil || err.Error() != "The cluster registry does not have registry/kubephos-dev/node-bench:v1: KubePhos adds it when it creates or recreates the cluster." || !strings.Contains(Cause(err), "ImagePullBackOff not found") {
+	if err == nil || err.Error() != "The cluster registry does not have registry/kubephos-dev/node-bench:v1." || !strings.Contains(Cause(err), "ImagePullBackOff not found") {
 		t.Fatalf("error %v, cause %q", err, Cause(err))
 	}
 	stuck.pullMessage = "dial tcp 192.168.0.61:443: i/o timeout"

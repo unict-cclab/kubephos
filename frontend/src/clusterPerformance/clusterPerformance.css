@@ -53,6 +53,38 @@
 .performance-table small { color: var(--muted-foreground); font-size: 11px; }
 .score-chip { display: inline-block; min-width: 32px; padding: 1px 8px; border-radius: var(--radius-full); background: var(--primary); color: var(--primary-foreground); font-size: 12px; font-weight: 600; text-align: center; }
 
+/* Network: a schematic of the links between nodes or clusters. */
+.network-panel { display: grid; gap: 10px; }
+.network-panel-header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.network-panel-header h4 { margin: 0; color: var(--foreground); font-size: 14px; font-weight: var(--font-weight-heading); }
+.network-panel-header span { color: var(--muted-foreground); font-size: 12px; }
+.network-tabs { display: flex; gap: 20px; overflow-x: auto; border-bottom: 1px solid var(--border); scrollbar-width: none; }
+.network-tabs [role="tab"] { min-height: 32px; margin-bottom: -1px; padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted-foreground); font: inherit; font-size: 13px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+.network-tabs [role="tab"]:hover { color: var(--foreground); }
+.network-tabs [role="tab"][aria-selected="true"] { border-bottom-color: var(--foreground); color: var(--foreground); font-weight: 600; }
+.network-map { margin: 0; border: 1px solid var(--border); border-radius: var(--radius-md); background-color: var(--muted); background-image: radial-gradient(var(--border) 1px, transparent 1px); background-size: 16px 16px; }
+.network-map svg { display: block; width: 100%; max-height: 320px; }
+.network-map text { font-family: var(--font-sans); text-anchor: middle; font-variant-numeric: tabular-nums; }
+.network-map-card { fill: var(--card); stroke: var(--line-strong); stroke-width: 1; }
+.network-map-cluster .network-map-card { stroke: var(--foreground); stroke-width: 1.25; }
+.network-map-vertex text { text-anchor: start; }
+.network-map-kind { fill: var(--muted-foreground); font-size: 9.5px; font-weight: 600; letter-spacing: .08em; }
+.network-map-name { fill: var(--foreground); font-size: 13px; font-weight: 600; }
+.network-map-tile { fill: var(--primary); }
+.network-map-boundary { fill: none; stroke: var(--primary-foreground); stroke-width: 1.6; stroke-linecap: round; }
+.network-map-dot { fill: var(--primary-foreground); }
+.network-map-tile-node { fill: var(--muted); stroke: var(--line-strong); }
+.network-map-node-dot { fill: var(--foreground); }
+.network-map-detail { fill: var(--muted-foreground); font-size: 11px; }
+.network-map-link path { fill: none; stroke: var(--line-strong); stroke-width: 1.5; transition: stroke var(--duration-fast) var(--ease-out); }
+.network-map-link path.network-map-hit { stroke: transparent; stroke-width: 16; pointer-events: stroke; }
+.network-map-link rect { fill: var(--card); stroke: var(--border); transition: stroke var(--duration-fast) var(--ease-out); }
+.network-map-value { fill: var(--foreground); font-size: 12px; font-weight: 600; }
+.network-map-arrowhead { fill: var(--line-strong); }
+.network-map-link:hover path:first-of-type, .network-map-link:hover rect { stroke: var(--foreground); }
+.network-map-down path:first-of-type { stroke: var(--destructive); stroke-dasharray: 5 4; }
+.network-map-down .network-map-value { fill: var(--error-foreground); }
+
 /* Capacity: free CPU and memory, one bar per node, whether an application fits. */
 .capacity-overview { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(240px, 1.1fr); gap: 12px; align-items: stretch; }
 .capacity-total { display: grid; gap: 8px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--muted); }
