@@ -36,7 +36,7 @@ type Observation struct {
 
 func (c Condition) Validate() error {
 	if c.ForSeconds < 0 || c.ForSeconds > 86400 {
-		return errors.New("Persistence must be between 0 and 86400 seconds.")
+		return errors.New("Condition duration must be between 0 and 86400 seconds.")
 	}
 	switch c.Type {
 	case "availability":

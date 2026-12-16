@@ -22,7 +22,7 @@ it('creates an extensible availability rule with states, threshold, duration and
  fireEvent.click(screen.getByRole('tab',{name:'Condition'}))
  fireEvent.change(screen.getByRole('combobox',{name:'Resource threshold'}),{target:{value:'at-least'}})
  fireEvent.change(screen.getByRole('spinbutton',{name:'Resource count'}),{target:{value:'2'}})
- fireEvent.change(screen.getByRole('spinbutton',{name:'Persistence'}),{target:{value:'2'}})
+ fireEvent.change(screen.getByRole('spinbutton',{name:'Condition duration'}),{target:{value:'2'}})
  fireEvent.click(screen.getByRole('checkbox',{name:'Unknown'}))
  fireEvent.click(screen.getByRole('tab',{name:'Recipients'}))
  fireEvent.click(screen.getByRole('checkbox',{name:'Alice'}))

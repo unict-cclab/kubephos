@@ -57,6 +57,11 @@ COPY catalog/applications /opt/kubephos/catalog/applications
 COPY migrations /opt/kubephos/migrations
 COPY --from=web /src/frontend/dist /opt/kubephos/web
 COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/doc/kubephos/
+# Checkouts made with a restrictive umask must still be readable by the runtime user.
+RUN find /opt/kubephos /usr/share/doc/kubephos -type d -exec chmod 0755 {} + && \
+    find /opt/kubephos /usr/share/doc/kubephos -type f -exec chmod 0644 {} + && \
+    find /opt/kubephos/plugins -type f ! -name '*.yaml' -exec chmod 0755 {} + && \
+    chmod 0755 /opt/kubephos/node-bench/amd64 /opt/kubephos/node-bench/arm64
 USER 10001:10001
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/kubephos"]
