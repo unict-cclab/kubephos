@@ -1,8 +1,9 @@
 import {useCallback, useEffect, useState} from 'react'
 import {request} from '../api'
 import type {Session} from '../types'
+import {NetworkPanel} from './NetworkPanel'
 import {ScoreGauge} from './ScoreGauge'
-import {clusterScores, sinceText, whole, type Benchmark, type BenchmarkResult, type Scores} from './performance'
+import {clusterScores, latencyText, nodeLabel, sinceText, whole, type Benchmark, type BenchmarkResult, type Scores} from './performance'
 
 const pollInterval = 2000
 const scoreRows: Array<{key: Exclude<keyof Scores, 'overall'>; label: string; detail: string}> = [
@@ -35,10 +36,10 @@ const unit = (value: string, suffix: string) => <>{value} <small>{suffix}</small
 
 function NodeTable({result, vm = false}: {result: BenchmarkResult; vm?: boolean}) {
   const network = result.nodes.some(node => node.network)
-  return <div className="performance-table-wrap"><table className="performance-table">
+  return <div className="performance-table-wrap"><table className="performance-table" aria-label={vm ? 'VM' : 'Nodes'}>
     <thead><tr><th scope="col">{vm ? 'VM' : 'Node'}</th><th scope="col">Score</th><th scope="col">Threads</th><th scope="col">CPU 1 thread</th><th scope="col">CPU all</th><th scope="col">Memory</th><th scope="col">Disk write</th><th scope="col">Random 4K</th>{network && <><th scope="col">Network</th><th scope="col">Latency</th></>}</tr></thead>
     <tbody>{result.nodes.map(({name, machine, network: link, scores}) => <tr key={name}>
-      <th scope="row">{name}</th>
+      <th scope="row">{nodeLabel(result, name)}</th>
       <td><span className="score-chip">{scores.overall}</span></td>
       <td>{machine.threads}</td>
       <td>{unit(whole(machine.cpuSingleMBps), 'MB/s')}</td>
@@ -46,7 +47,7 @@ function NodeTable({result, vm = false}: {result: BenchmarkResult; vm?: boolean}
       <td>{unit(machine.memoryCopyGBps.toFixed(1), 'GB/s')}</td>
       <td>{unit(whole(machine.diskWriteMBps), 'MB/s')}</td>
       <td>{unit(whole(machine.diskRandomWriteIOPS), 'IOPS')}</td>
-      {network && <><td>{link ? unit(whole(link.throughputMbps), 'Mbit/s') : '—'}</td><td>{link ? unit(whole(link.latencyMicroseconds), 'µs') : '—'}</td></>}
+      {network && <><td>{link ? unit(whole(link.throughputMbps), 'Mbit/s') : '—'}</td><td>{link ? latencyText(link.latencyMicroseconds) : '—'}</td></>}
     </tr>)}</tbody>
   </table></div>
 }
@@ -119,6 +120,7 @@ export function BenchmarkPanel({resourceId, kind = 'kubernetes-cluster', session
         </div>
         <History benchmarks={benchmarks ?? []} />
       </div>
+      <NetworkPanel result={shown.result} />
       <NodeTable result={shown.result} vm={vm} />
     </> : !running && benchmarks && <div className="performance-empty">
       <strong>No benchmark yet</strong>

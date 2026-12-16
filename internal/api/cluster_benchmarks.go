@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -58,7 +59,10 @@ func (s *Server) startClusterBenchmark(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	go s.runResourceBenchmark(benchmarkID, func(ctx context.Context, progress clusterbenchmark.Progress) (clusterbenchmark.Result, error) {
-		return benchmarkCluster(ctx, connections, progress)
+		if err := s.publishManagedImages(ctx, cluster, func() { progress(0, "Publishing the benchmark image to the cluster registry") }); err != nil {
+			return clusterbenchmark.Result{}, err
+		}
+		return benchmarkCluster(ctx, connections, memberNames(cluster), progress)
 	})
 	writeJSON(w, http.StatusAccepted, map[string]string{"id": benchmarkID})
 }
@@ -84,14 +88,36 @@ func (s *Server) runResourceBenchmark(benchmarkID string, measure func(context.C
 	}
 }
 
+// memberNames names the members of a multi cluster environment in their order.
+func memberNames(cluster domain.ManagedResource) []string {
+	group, multi := multiClusterSpec(cluster.Spec)
+	if !multi {
+		return nil
+	}
+	names := make([]string, len(group.Members))
+	for index, member := range group.Members {
+		names[index] = cmp.Or(member.Name, fmt.Sprintf("c%d", index+1))
+	}
+	return names
+}
+
+// memberShare is the part of the progress the members take; the network between them, the rest.
+const memberShare = 85
+
 // benchmarkCluster measures the ready application nodes of every member, one after the
-// other, in a namespace of its own on each; each member is an equal share of the progress.
-func benchmarkCluster(ctx context.Context, connections []clusterConnection, progress clusterbenchmark.Progress) (clusterbenchmark.Result, error) {
+// other, in a namespace of its own on each; then, between several members, the network
+// between every pair of them.
+func benchmarkCluster(ctx context.Context, connections []clusterConnection, names []string, progress clusterbenchmark.Progress) (clusterbenchmark.Result, error) {
 	members, err := clusterNodes(ctx, connections)
 	if err != nil {
 		return clusterbenchmark.Result{}, err
 	}
+	multi := len(connections) > 1
+	if multi && len(names) != len(connections) {
+		return clusterbenchmark.Result{}, errors.New("the members of the cluster do not match its connections")
+	}
 	var nodes []clusterbenchmark.Node
+	var linked []clusterbenchmark.Member
 	for index, connection := range connections {
 		var names []string
 		for _, node := range members[index] {
@@ -107,7 +133,11 @@ func benchmarkCluster(ctx context.Context, connections []clusterConnection, prog
 			}
 		}
 		share := func(percent int, stage string) {
-			progress((index*100+percent)/len(connections), prefix+stage)
+			if multi {
+				progress((index*100+percent)*memberShare/100/len(connections), names[index]+": "+stage)
+				return
+			}
+			progress(percent, stage)
 		}
 		kubectl := func(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
 			return kubeconfigutil.RunKubectl(ctx, connection.Kubeconfig, stdin, args...)
@@ -124,6 +154,20 @@ func benchmarkCluster(ctx context.Context, connections []clusterConnection, prog
 			node.Name = prefix + node.Name
 			nodes = append(nodes, node)
 		}
+		if multi {
+			// Run measured at least one node; the first serves and sends between clusters.
+			linked = append(linked, clusterbenchmark.Member{Name: names[index], Kubectl: kubectl, Image: image, Node: result.Nodes[0].Name})
+		}
 	}
-	return clusterbenchmark.Summarize(nodes), nil
+	summary := clusterbenchmark.Summarize(nodes)
+	if multi {
+		links, err := clusterbenchmark.MeasureLinks(ctx, linked, func(percent int, stage string) {
+			progress(memberShare+percent*(100-memberShare)/100, stage)
+		})
+		if err != nil {
+			return clusterbenchmark.Result{}, err
+		}
+		summary.Members, summary.Links = names, links
+	}
+	return summary, nil
 }

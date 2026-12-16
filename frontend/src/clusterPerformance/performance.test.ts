@@ -1,8 +1,13 @@
 import {expect, it} from 'vitest'
-import {applicationTotals, cores, gibibytes, scoreTier, sinceText, type CapacityNode} from './performance'
+import {applicationTotals, cores, gibibytes, nodeLabel, scoreTier, sinceText, type CapacityNode} from './performance'
 
 it('names the tiers of the score around the reference machine', () => {
   expect([1, 19, 20, 50, 60, 79, 80, 100].map(scoreTier)).toEqual(['Limited', 'Limited', 'Modest', 'Standard', 'High', 'High', 'Exceptional', 'Exceptional'])
+})
+
+it('names the nodes of a multi cluster environment after their cluster', () => {
+  const result = {score: 50, threads: 4, reference: '', nodes: [], members: ['rome', 'milan']}
+  expect([nodeLabel(result, 'c2/app-1'), nodeLabel(result, 'c9/app-1'), nodeLabel({...result, members: undefined}, 'c1/app-1'), nodeLabel(result, 'app-1')]).toEqual(['milan / app-1', 'c9/app-1', 'c1/app-1', 'app-1'])
 })
 
 it('formats cores, memory and time', () => {

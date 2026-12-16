@@ -178,3 +178,14 @@ it('opens standalone VM benchmarks in a dedicated Performance tab', async () => 
  fireEvent.click(screen.getByRole('button',{name:'Overview'}))
  expect(screen.queryByText('No benchmark yet')).not.toBeInTheDocument()
 })
+
+it('opens cluster benchmarks in a dedicated Performance tab, not in the overview', async () => {
+ const cluster={...resource,id:'kc_01',name:'lab',kind:'kubernetes-cluster',status:'ready',spec:{}} as ManagedResource
+ serve({'/kubernetes-clusters/kc_01/benchmarks':{benchmarks:[],reference:'reference'}})
+ render(createElement(ResourceDetailsPage,{resource:cluster,close:()=>{},connections:[],workspaces:[],resources:[cluster],runs:[],session:{authenticated:true,user:{id:'admin',username:'admin',role:'admin'}} as Session,openOperation:()=>{}}))
+ expect(request).not.toHaveBeenCalledWith('/kubernetes-clusters/kc_01/benchmarks',expect.anything(),expect.anything(),expect.anything())
+ fireEvent.click(screen.getByRole('button',{name:'Performance'}))
+ expect(await screen.findByText('No benchmark yet')).toBeInTheDocument()
+ fireEvent.click(screen.getByRole('button',{name:'Overview'}))
+ expect(screen.queryByText('No benchmark yet')).not.toBeInTheDocument()
+})

@@ -39,7 +39,7 @@ it('shows the score, the score of each resource, every node and the runs before'
   expect(screen.getByRole('meter', {name: 'Processor score'})).toHaveAttribute('aria-valuenow', '60')
   expect(screen.getByRole('meter', {name: 'Network score'})).toHaveAttribute('aria-valuenow', '70')
   expect(screen.getByRole('list', {name: 'Score history'}).children).toHaveLength(2)
-  expect(screen.getByRole('row', {name: /app-2/})).toHaveTextContent('9,300 Mbit/s')
+  expect(within(screen.getByRole('table', {name: 'Nodes'})).getByRole('row', {name: /app-2/})).toHaveTextContent('9,300 Mbit/s')
   expect(screen.getByRole('figure', {name: /Cluster score 64/})).toHaveAttribute('title', '50 points: the reference')
   expect(screen.queryByRole('button', {name: /Run/})).toBeNull()
 })
