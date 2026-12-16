@@ -68,8 +68,10 @@ type componentRun struct {
 // helm installs or upgrades a release from one of the downloaded charts.
 func (run *componentRun) helm(ctx context.Context, chartID string, values []byte, release, namespace, timeout string, extra ...string) error {
 	args := append([]string{"upgrade", "--install", release, "@chart", "--namespace", namespace, "--values", "@values", "--wait", "--timeout", timeout, "--atomic"}, extra...)
-	_, err := run.runner.Helm(ctx, run.kubeconfig, run.charts[chartID], values, args...)
-	return err
+	return plugins.RetryTransientAPI(ctx, run.log, "Install of "+release, func() error {
+		_, err := run.runner.Helm(ctx, run.kubeconfig, run.charts[chartID], values, args...)
+		return err
+	})
 }
 
 func (run *componentRun) uninstall(ctx context.Context, release, namespace string) error {
