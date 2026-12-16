@@ -1,4 +1,5 @@
 import {useId, useState, type FormEvent} from 'react'
+import {ValidatedInput} from './ValidatedInput'
 import {request} from '../api'
 import type {Connection, ManagedResource, Session} from '../types'
 import {useProvisioningSuggestions} from '../hooks/useProvisioningSuggestions'
@@ -72,7 +73,7 @@ export function AddClusterMemberDialog({resource, session, connections, resource
   return <Dialog open presentation="page" title={`Add cluster to ${resource.name}`} onClose={pending ? undefined : onClose} className="template-modal cluster-modal">
     <WizardForm id={formId} onSubmit={event => void submit(event)} onCancel={onClose} pending={pending} error={error} submitLabel="Add cluster" submitDisabled={!template || !harbor.length || !nfs.length || count > 12}>
       <WizardStep title="Cluster">
-        <label>Name<input value={name} onChange={event => setName(event.target.value)} pattern="[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?" maxLength={32} required /></label>
+        <label>Name<ValidatedInput value={name} onChange={event => setName(event.target.value)} pattern="[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?" maxLength={32} required /></label>
         <div className="field-row"><label>Proxmox connection<select value={connectionID} onChange={event => {setConnectionID(event.target.value); setTemplateID('')}} required>{connections.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
           <label>VM template<select value={template?.id ?? ''} onChange={event => setTemplateID(event.target.value)} required>{templates.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label></div>
         <div className="field-row"><label>Harbor registry<select name="harborId" required>{harbor.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label>NFS storage<select name="nfsId" required>{nfs.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label></div>
@@ -95,7 +96,7 @@ export function AddClusterMemberDialog({resource, session, connections, resource
       </WizardStep>
       <WizardStep title="VM placement">
         <div className="vm-placement-grid"><fieldset className="vm-placement-pool"><legend>{name}</legend><div className="vm-placement-columns" aria-hidden="true"><span>Node</span><span>Proxmox server</span></div>
-          {nodes.map(node => <label className="vm-placement-row" key={node}><span>{node}</span><input aria-label={`${node} · Proxmox server`} value={machineNodes[node] ?? defaultNode} onChange={event => setMachineNodes(current => ({...current, [node]: event.target.value}))} pattern="[A-Za-z0-9._-]{1,64}" required /></label>)}
+          {nodes.map(node => <label className="vm-placement-row" key={node}><span>{node}</span><ValidatedInput aria-label={`${node} · Proxmox server`} value={machineNodes[node] ?? defaultNode} onChange={event => setMachineNodes(current => ({...current, [node]: event.target.value}))} pattern="[A-Za-z0-9._-]{1,64}" required /></label>)}
         </fieldset></div>
       </WizardStep>
       <WizardStep title="Review"><WizardReview /></WizardStep>

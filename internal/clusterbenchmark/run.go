@@ -63,6 +63,9 @@ type failure struct {
 func (f failure) Error() string { return f.message }
 func (f failure) Unwrap() error { return f.cause }
 
+// NewFailure is an error people see as message, whose cause only the server log keeps.
+func NewFailure(message string, cause error) error { return failure{message, cause} }
+
 // Cause returns what kubectl said about a failure of the benchmark, for the server log.
 func Cause(err error) string {
 	var known failure
@@ -78,14 +81,14 @@ func Cause(err error) string {
 // errImagePull marks a benchmark pod whose node cannot pull the node-bench image.
 var errImagePull = errors.New("the node-bench image cannot be pulled")
 
-// explainImagePull tells why the nodes cannot pull image: KubePhos publishes its images
-// to the registry of a cluster when it creates or recreates the cluster.
+// explainImagePull tells why the nodes cannot pull image, which KubePhos publishes to the
+// registry of the cluster before every benchmark.
 func explainImagePull(err error, image string) error {
 	if !errors.Is(err, errImagePull) {
 		return err
 	}
 	if strings.Contains(strings.ToLower(Cause(err)), "not found") {
-		return failure{fmt.Sprintf("The cluster registry does not have %s: KubePhos adds it when it creates or recreates the cluster.", image), err}
+		return failure{fmt.Sprintf("The cluster registry does not have %s.", image), err}
 	}
 	return failure{fmt.Sprintf("The nodes cannot pull %s from the cluster registry.", image), err}
 }

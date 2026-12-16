@@ -608,7 +608,11 @@ type helmResult struct {
 func installWithDiagnostics(ctx context.Context, runner clusterRunner, kubeconfig string, chart, values []byte, log plugins.Logger) error {
 	result := make(chan helmResult, 1)
 	go func() {
-		value, err := runner.Helm(ctx, kubeconfig, chart, values, "upgrade", "--install", releaseName, "@chart", "--namespace", namespace, "--values", "@values", "--wait", "--wait-for-jobs", "--timeout", "15m", "--atomic")
+		var value string
+		err := plugins.RetryTransientAPI(ctx, log, "Managed observability install", func() (err error) {
+			value, err = runner.Helm(ctx, kubeconfig, chart, values, "upgrade", "--install", releaseName, "@chart", "--namespace", namespace, "--values", "@values", "--wait", "--wait-for-jobs", "--timeout", "15m", "--atomic")
+			return err
+		})
 		result <- helmResult{value: value, err: err}
 	}()
 	ticker := time.NewTicker(30 * time.Second)

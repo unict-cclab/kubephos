@@ -47,6 +47,10 @@ type Result struct {
 	Nodes     []Node `json:"nodes"`
 	Threads   int    `json:"threads"`
 	Reference string `json:"reference"`
+	// Members are the clusters of a multi cluster environment, whose nodes are named
+	// c1/, c2/… in their order; Links is the network between them.
+	Members []string `json:"members,omitempty"`
+	Links   []Link   `json:"links,omitempty"`
 }
 
 // The reference machine scores 50 on every measure: a virtual machine with 4 vCPUs of a

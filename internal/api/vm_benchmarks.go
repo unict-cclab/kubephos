@@ -62,7 +62,7 @@ func (s *Server) startVMBenchmark(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	go s.runResourceBenchmark(benchmarkID, func(ctx context.Context, progress clusterbenchmark.Progress) (clusterbenchmark.Result, error) {
+	go s.runResourceBenchmark(benchmarkID, benchmarkTimeout, func(ctx context.Context, progress clusterbenchmark.Progress) (clusterbenchmark.Result, error) {
 		remote := func(ctx context.Context, command string, input io.Reader) (string, error) {
 			return s.terminalSSH.RunWithInput(ctx, target.SSH, target.PrivateKey, command, input)
 		}

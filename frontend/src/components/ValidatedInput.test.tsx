@@ -36,3 +36,15 @@ it('reports numeric bounds inline while preserving the entered value',()=>{
  expect(input).toBeValid()
  expect(screen.queryByText('Maximum: 12.')).not.toBeInTheDocument()
 })
+
+it('explains that names must be lowercase and still blocks them',()=>{
+ render(<label>Name<ValidatedInput aria-label="Name" pattern="[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?"/></label>)
+ const input=screen.getByLabelText('Name')
+ fireEvent.change(input,{target:{value:'Cloud-IT'}})
+ expect(input).toBeInvalid()
+ expect(screen.getByText('Use lowercase letters only.')).toBeVisible()
+ fireEvent.change(input,{target:{value:'cloud_it'}})
+ expect(screen.getByText('Invalid format.')).toBeVisible()
+ fireEvent.change(input,{target:{value:'cloud-it'}})
+ expect(input).toBeValid()
+})

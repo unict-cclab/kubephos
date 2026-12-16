@@ -656,6 +656,8 @@ func registryVerificationCommands(profile registryProfile) []string {
 
 // Each pull runs in a subshell so retry state cannot affect the other probes.
 // Retry transport failures while preserving permanent registry errors and exit codes.
+// A Harbor proxy-cache project answers NotFound when its upstream fetch fails, so a
+// resolve miss through the mirror is retried too; "manifest unknown" stays permanent.
 func registryPullCommand(image string) string {
 	return `(attempt=1; while :; do
   if pull_output=$(sudo k3s crictl pull ` + shellQuote(image) + ` 2>&1); then
@@ -665,7 +667,7 @@ func registryPullCommand(image string) string {
   fi
   printf '%s\n' "$pull_output" >&2
   case "$pull_output" in
-    *"code = Unavailable"*|*"EOF"*|*"connection refused"*|*"connection reset"*|*"context deadline exceeded"*|*"i/o timeout"*) ;;
+    *"code = Unavailable"*|*"EOF"*|*"connection refused"*|*"connection reset"*|*"context deadline exceeded"*|*"i/o timeout"*|*"code = NotFound"*"failed to resolve reference"*) ;;
     *) exit "$pull_status" ;;
   esac
   if [ "$attempt" -ge 5 ]; then exit "$pull_status"; fi

@@ -20,7 +20,7 @@ const maxMultiClusterMembers = 8
 
 func validateMultiClusterMembers(input managedKubernetesClusterInput) error {
 	if !shortResourceNamePattern.MatchString(input.Name) || strings.HasSuffix(input.Name, "-") {
-		return fmt.Errorf("Use a valid environment name.")
+		return fmt.Errorf("Use a lowercase environment name of letters, numbers and hyphens that starts and ends with a letter or number.")
 	}
 	if len(input.Members) < 2 || len(input.Members) > maxMultiClusterMembers {
 		return fmt.Errorf("A multi cluster environment requires two to %d clusters.", maxMultiClusterMembers)
@@ -29,7 +29,7 @@ func validateMultiClusterMembers(input managedKubernetesClusterInput) error {
 	networks := []netip.Prefix{}
 	for _, member := range input.Members {
 		if !shortResourceNamePattern.MatchString(member.Name) || strings.HasSuffix(member.Name, "-") || names[member.Name] || member.Name == "default" {
-			return fmt.Errorf("Each cluster requires a unique name that starts and ends with a letter or number.")
+			return fmt.Errorf("Each cluster requires a unique lowercase name of letters, numbers and hyphens that starts and ends with a letter or number.")
 		}
 		names[member.Name] = true
 		if member.ClusterID < 1 || member.ClusterID > 255 || ids[member.ClusterID] {

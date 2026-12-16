@@ -204,15 +204,22 @@ type managedRegistry struct {
 
 // clusterRegistry returns the managed Harbor the cluster pulls its images from.
 func (s *Server) clusterRegistry(ctx context.Context, cluster domain.ManagedResource) (managedRegistry, *managedOperationFailure) {
-	unavailable := &managedOperationFailure{status: http.StatusConflict, code: "registry_invalid", message: "The managed registry of the cluster is unavailable, so the autoscaler cannot be built."}
 	var spec struct {
 		HarborID string `json:"harborId"`
 	}
-	if json.Unmarshal(cluster.Spec, &spec) != nil || spec.HarborID == "" {
-		return managedRegistry{}, unavailable
+	if json.Unmarshal(cluster.Spec, &spec) == nil && spec.HarborID != "" {
+		if registry, failure := s.harborRegistry(ctx, spec.HarborID); failure == nil {
+			return registry, nil
+		}
 	}
-	harbor, err := s.store.GetManagedResource(ctx, spec.HarborID)
-	if err != nil || harbor.Status != "ready" || harbor.ArtifactID == "" || harbor.PipelineRunID == "" {
+	return managedRegistry{}, &managedOperationFailure{status: http.StatusConflict, code: "registry_invalid", message: "The managed registry of the cluster is unavailable, so the autoscaler cannot be built."}
+}
+
+// harborRegistry returns the endpoint and credentials of a ready managed Harbor.
+func (s *Server) harborRegistry(ctx context.Context, harborID string) (managedRegistry, *managedOperationFailure) {
+	unavailable := &managedOperationFailure{status: http.StatusConflict, code: "registry_invalid", message: "The managed registry is unavailable."}
+	harbor, err := s.store.GetManagedResource(ctx, harborID)
+	if err != nil || harbor.Kind != "harbor" || harbor.Status != "ready" || harbor.ArtifactID == "" || harbor.PipelineRunID == "" {
 		return managedRegistry{}, unavailable
 	}
 	registry := managedRegistry{endpoint: harbor.ArtifactID}

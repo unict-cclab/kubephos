@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -104,5 +105,24 @@ func TestRegistryProjectCompatibility(t *testing.T) {
 	}
 	if !ValidProject(Project) || !ValidProject(LegacyProject) || ValidProject("../other") {
 		t.Fatal("invalid project validation")
+	}
+}
+
+// A benchmark publishes only the image it runs, not the whole catalog.
+func TestOnlyTheNamedComponentsArePublished(t *testing.T) {
+	endpoint := Endpoint{Kind: "RegistryEndpoint"}
+	endpoint.Spec.Host, endpoint.Spec.CABundle = "registry.example", "-----BEGIN CERTIFICATE-----"
+	credential := Credential{Kind: "RegistryCredential"}
+	credential.Spec.Server, credential.Spec.Username, credential.Spec.Password, credential.Spec.Project = "registry.example", "robot", "secret", "kubephos-dev"
+	var inspected []string
+	run := func(_ context.Context, args ...string) ([]byte, error) {
+		inspected = append(inspected, args[len(args)-1])
+		return nil, nil
+	}
+	if err := (Syncer{Run: run, Only: []string{NodeBenchName}}).Ensure(context.Background(), endpoint, credential, nil); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"docker://" + Image("registry.example", NodeBenchName, NodeBenchVersion, "kubephos-dev")}; !slices.Equal(inspected, want) {
+		t.Fatalf("inspected %v, want %v", inspected, want)
 	}
 }
