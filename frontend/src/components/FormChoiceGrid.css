@@ -1,0 +1,12 @@
+/* Choice layouts own their spacing; standalone labels keep the usual form margins. */
+.form-choice-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: .65rem 1rem;
+  min-width: 0;
+}
+.form-choice-grid > .checkbox-field {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

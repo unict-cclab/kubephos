@@ -47,6 +47,8 @@ func (w *Worker) Run(ctx context.Context) error {
 	group.Add(1)
 	go func() { defer group.Done(); w.runConnectivityMonitor(ctx) }()
 	group.Add(1)
+	go func() { defer group.Done(); w.runAlertMonitor(ctx) }()
+	group.Add(1)
 	go func() {
 		defer group.Done()
 		for ctx.Err() == nil {

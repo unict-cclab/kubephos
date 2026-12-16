@@ -150,6 +150,9 @@ func (w *Worker) sendTelegram(ctx context.Context) {
 	}
 }
 func telegramMessage(d storage.TelegramDelivery, applicationURL string) (string, string) {
+	if d.Event == "alert" {
+		return d.AlertBody, ""
+	}
 	if d.Event == "test" {
 		return "Your KubePhos Telegram notifications are working.", ""
 	}

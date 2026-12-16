@@ -208,6 +208,7 @@ func (s *Store) TelegramPollingError(ctx context.Context, owner, message string)
 
 type TelegramDelivery struct {
 	ID, Lease, UserID, Event, ExperimentID, Name, Kind string
+	AlertBody                                          string
 	Chat                                               int64
 	Attempts                                           int
 }
@@ -217,13 +218,14 @@ func (s *Store) ClaimTelegramDelivery(ctx context.Context, lease string, botID i
 	err := s.pool.QueryRow(ctx, `WITH candidate AS(
  SELECT o.id,p.chat_id FROM telegram_outbox o JOIN telegram_preferences p ON p.user_id=o.user_id JOIN users u ON u.id=p.user_id AND u.enabled
  WHERE o.status IN ('pending','sending') AND o.available_at<=now() AND (o.lease_until IS NULL OR o.lease_until<now())
- AND p.enabled AND p.chat_id IS NOT NULL AND (o.event='test' OR (o.event='completed' AND p.completed) OR (o.event='failed' AND p.failed))
+ AND p.enabled AND p.chat_id IS NOT NULL AND (o.event='test' OR (o.event='completed' AND p.completed) OR (o.event='failed' AND p.failed)
+ OR (o.event='alert' AND EXISTS(SELECT 1 FROM alert_rules r JOIN alert_rule_recipients a ON a.rule_id=r.id WHERE r.id=o.alert_rule_id AND r.enabled AND a.user_id=o.user_id)))
  AND EXISTS(SELECT 1 FROM telegram_integration WHERE enabled AND bot_id=$2)
  ORDER BY o.created_at LIMIT 1 FOR UPDATE OF o SKIP LOCKED),
  claimed AS(UPDATE telegram_outbox o SET status='sending',attempts=attempts+1,lease_id=$1,lease_until=now()+interval '90 seconds'
  FROM candidate c WHERE o.id=c.id RETURNING o.*,c.chat_id)
- SELECT c.id,c.lease_id,c.user_id,c.event,coalesce(c.experiment_id,''),coalesce(e.name,''),coalesce(e.kind,''),c.chat_id,c.attempts
- FROM claimed c LEFT JOIN experiments e ON e.id=c.experiment_id`, lease, botID).Scan(&d.ID, &d.Lease, &d.UserID, &d.Event, &d.ExperimentID, &d.Name, &d.Kind, &d.Chat, &d.Attempts)
+ SELECT c.id,c.lease_id,c.user_id,c.event,coalesce(c.experiment_id,''),coalesce(e.name,''),coalesce(e.kind,''),c.chat_id,c.attempts,c.alert_body
+ FROM claimed c LEFT JOIN experiments e ON e.id=c.experiment_id`, lease, botID).Scan(&d.ID, &d.Lease, &d.UserID, &d.Event, &d.ExperimentID, &d.Name, &d.Kind, &d.Chat, &d.Attempts, &d.AlertBody)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = ErrNotFound
 	}

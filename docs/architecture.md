@@ -1,5 +1,29 @@
 # Architecture and configuration
 
+## Alert rules
+
+Administrators manage rules in **Administration → Alert rules**. Resource selectors
+can include all current and future resources of a type or specific resources.
+The first condition type is availability: selected states, at least one/all/at least
+N resources, and a persistence period. Availability uses the existing monitor:
+failures need two consecutive checks; checks older than three minutes are unknown.
+Resources are monitored after provisioning completes. Unknown observations do not
+resolve an incident unless the condition can be evaluated conclusively.
+
+Rules, pending durations and incident sequences are stored in PostgreSQL. The
+worker evaluates them every 30 seconds; transactions prevent duplicate incidents
+across workers. Notifications use the existing Telegram outbox and retries. Only
+enabled users who linked Telegram and enabled notifications can be recipients;
+eligibility is checked both when saving and delivering. Optional resolution
+notifications use the same incident lifecycle. Pausing or deleting a rule cancels
+its queued notifications. Experiment notification preferences remain independent.
+
+Condition definitions are typed under `internal/alerting`; evaluators produce a
+generic observation consumed by incident reconciliation in storage. Adding a
+condition requires its validation, evaluator and form fields, while persistence,
+recipient handling and delivery remain shared. The built-in monitor cannot send
+alerts while KubePhos itself is stopped.
+
 ## Services
 
 | Service | Responsibility |

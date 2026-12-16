@@ -481,3 +481,11 @@ databaseChangeLog:
             path: changes/067-run-concurrency-per-cluster.sql
             relativeToChangelogFile: true
             splitStatements: false
+  - changeSet:
+      id: 068-alert-rules
+      author: kubephos
+      changes:
+        - sqlFile:
+            path: changes/068-alert-rules.sql
+            relativeToChangelogFile: true
+            splitStatements: false
