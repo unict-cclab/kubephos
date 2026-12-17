@@ -54,9 +54,19 @@ spec:
         title: Template VMID
         minimum: 100
         maximum: 999999999
+      imageType:
+        type: string
+        title: Image type
+        enum:
+          - cloud-image
+          - iso
+        x-kubephos-enum-labels:
+          - Cloud image
+          - Ubuntu ISO
+        default: cloud-image
       cloudImageURL:
         type: string
-        title: Cloud image URL
+        title: Image URL
         pattern: "^https://"
         default: https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
       storage:
@@ -66,7 +76,7 @@ spec:
         maxLength: 64
       imageStorage:
         type: string
-        title: Cloud image storage
+        title: Image storage
         minLength: 1
         maxLength: 64
       bridge:
@@ -105,7 +115,8 @@ spec:
         default: ubuntu
   runtime:
     executable: proxmox-template-plugin
-    timeout: 35m
+    # An install from an ISO takes up to an hour and a half before the preparation.
+    timeout: 150m
   artifacts:
     outputs:
       - type: MachineTemplate

@@ -79,6 +79,7 @@ export interface SchemaProperty {
   'x-kubephos-artifact-version'?: string
   'x-kubephos-primary-action'?: boolean
   'x-kubephos-multiline'?: boolean
+  'x-kubephos-enum-labels'?: string[]
   'x-kubephos-schema-from-application'?: string
   'x-kubephos-visible-when'?: {property: string; values: Array<string | number | boolean>}
   'x-kubephos-hidden'?: boolean

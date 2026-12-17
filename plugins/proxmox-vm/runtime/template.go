@@ -29,8 +29,9 @@ type TemplatePlugin struct {
 	Guest templateGuest
 }
 
+// templateGuest prepares the guest over SSH; setup runs first, as root.
 type templateGuest interface {
-	Prepare(context.Context, string, string, string, time.Duration, plugins.Logger) error
+	Prepare(ctx context.Context, address, user, privateKey, setup string, timeout time.Duration, log plugins.Logger) error
 }
 
 type networkTemplateGuest struct{}
@@ -40,6 +41,7 @@ type TemplateSpec struct {
 	Name          string `json:"name"`
 	Node          string `json:"node"`
 	VMID          int    `json:"vmid"`
+	ImageType     string `json:"imageType"`
 	CloudImageURL string `json:"cloudImageURL"`
 	Storage       string `json:"storage"`
 	ImageStorage  string `json:"imageStorage"`
@@ -58,6 +60,7 @@ type templateStepInput struct {
 	Name          string `json:"name"`
 	Node          string `json:"node"`
 	VMID          int    `json:"vmid"`
+	ImageType     string `json:"imageType"`
 	CloudImageURL string `json:"cloudImageURL"`
 	ImageFilename string `json:"imageFilename"`
 	Storage       string `json:"storage"`
@@ -114,7 +117,7 @@ func (TemplatePlugin) Manifest() plugins.Manifest {
 	return plugins.Manifest{
 		ID: templatePluginID, Provider: "proxmox", Name: "Proxmox VM template", Version: "0.1.0",
 		Description:     "Creates and validates a reusable Proxmox VM template.",
-		Schema:          json.RawMessage(`{"type":"object","additionalProperties":false,"required":["connectionRef","name","node","vmid","cloudImageURL","storage","imageStorage","bridge","diskGiB","prefixLength","dnsServer","sshUser"],"properties":{"connectionRef":{"type":"string","title":"Proxmox connection","format":"kubephos-connection-ref","x-kubephos-provider":"proxmox"},"name":{"type":"string","title":"Template name","pattern":"^[a-z0-9][a-z0-9-]{0,31}$"},"node":{"type":"string","title":"Proxmox node","minLength":1,"maxLength":64},"vmid":{"type":"integer","title":"Template VMID","minimum":100,"maximum":999999999},"cloudImageURL":{"type":"string","title":"Cloud image URL","pattern":"^https://","default":"https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"},"storage":{"type":"string","title":"VM disk storage","minLength":1,"maxLength":64},"imageStorage":{"type":"string","title":"Cloud image storage","minLength":1,"maxLength":64},"bridge":{"type":"string","title":"Network bridge","pattern":"^[A-Za-z0-9._-]{1,32}$","default":"vmbr0"},"diskGiB":{"type":"integer","title":"Disk GiB","minimum":8,"maximum":2048,"default":32},"address":{"type":"string","title":"Temporary address","default":""},"prefixLength":{"type":"integer","title":"Prefix length","minimum":1,"maximum":32,"default":24},"gateway":{"type":"string","title":"Gateway","default":""},"dnsServer":{"type":"string","title":"DNS server","default":"1.1.1.1"},"sshUser":{"type":"string","title":"SSH user","pattern":"^[a-z_][a-z0-9_-]{0,31}$","default":"ubuntu"}}}`),
+		Schema:          json.RawMessage(`{"type":"object","additionalProperties":false,"required":["connectionRef","name","node","vmid","cloudImageURL","storage","imageStorage","bridge","diskGiB","prefixLength","dnsServer","sshUser"],"properties":{"connectionRef":{"type":"string","title":"Proxmox connection","format":"kubephos-connection-ref","x-kubephos-provider":"proxmox"},"name":{"type":"string","title":"Template name","pattern":"^[a-z0-9][a-z0-9-]{0,31}$"},"node":{"type":"string","title":"Proxmox node","minLength":1,"maxLength":64},"vmid":{"type":"integer","title":"Template VMID","minimum":100,"maximum":999999999},"imageType":{"type":"string","title":"Image type","enum":["cloud-image","iso"],"x-kubephos-enum-labels":["Cloud image","Ubuntu ISO"],"default":"cloud-image"},"cloudImageURL":{"type":"string","title":"Image URL","pattern":"^https://","default":"https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"},"storage":{"type":"string","title":"VM disk storage","minLength":1,"maxLength":64},"imageStorage":{"type":"string","title":"Image storage","minLength":1,"maxLength":64},"bridge":{"type":"string","title":"Network bridge","pattern":"^[A-Za-z0-9._-]{1,32}$","default":"vmbr0"},"diskGiB":{"type":"integer","title":"Disk GiB","minimum":8,"maximum":2048,"default":32},"address":{"type":"string","title":"Temporary address","default":""},"prefixLength":{"type":"integer","title":"Prefix length","minimum":1,"maximum":32,"default":24},"gateway":{"type":"string","title":"Gateway","default":""},"dnsServer":{"type":"string","title":"DNS server","default":"1.1.1.1"},"sshUser":{"type":"string","title":"SSH user","pattern":"^[a-z_][a-z0-9_-]{0,31}$","default":"ubuntu"}}}`),
 		ArtifactOutputs: []domain.ArtifactContract{{Type: "MachineTemplate", Version: "v1alpha1"}},
 		Capabilities:    []string{"infrastructure.provision", "infrastructure.deprovision", "infrastructure.machine-template.provision", "infrastructure.machine-template.deprovision", "infrastructure.preflight", "lifecycle.cleanup"},
 		Permissions:     []string{"network.proxmox.read", "network.proxmox.write", "network.egress", "secrets.read:proxmox-api-token"},
@@ -145,14 +148,14 @@ func (plugin TemplatePlugin) Validate(ctx context.Context, invocation Invocation
 	if err != nil {
 		return invalidReport(report, "storage", fmt.Sprintf("Proxmox storage inventory cannot be read: %v", err))
 	}
-	if err := validateTemplateStorages(storages, spec.Storage, spec.ImageStorage); err != nil {
+	if err := validateTemplateStorages(storages, spec.Storage, spec.ImageStorage, stagingContent(spec.ImageType)); err != nil {
 		return invalidReport(report, "storage", err.Error())
 	}
 	permissions, err := connection.permissions(ctx)
 	if err != nil {
 		return invalidReport(report, "connectionRef", fmt.Sprintf("Token permissions cannot be verified: %v", err))
 	}
-	for _, privilege := range []string{"Datastore.AllocateSpace", "Datastore.AllocateTemplate", "Datastore.Audit", "VM.Allocate", "VM.Config.Cloudinit", "VM.Config.CPU", "VM.Config.Disk", "VM.Config.Memory", "VM.Config.Network", "VM.Config.Options", "VM.PowerMgmt"} {
+	for _, privilege := range templatePrivileges(spec.ImageType) {
 		if !hasPrivilege(permissions, privilege) {
 			return invalidReport(report, "connectionRef", fmt.Sprintf("Token is missing required privilege %s.", privilege))
 		}
@@ -177,7 +180,7 @@ func (TemplatePlugin) Plan(ctx context.Context, invocation Invocation) (domain.P
 	if err != nil {
 		return domain.Plan{}, err
 	}
-	input := templateStepInput{Action: "provision", ConnectionRef: spec.ConnectionRef, Name: spec.Name, Node: spec.Node, VMID: spec.VMID, CloudImageURL: imageURL, ImageFilename: templateImageFilename(imageURL), Storage: spec.Storage, ImageStorage: spec.ImageStorage, Bridge: spec.Bridge, DiskGiB: spec.DiskGiB, Address: spec.Address, PrefixLength: spec.PrefixLength, Gateway: spec.Gateway, DNSServer: spec.DNSServer, SSHUser: spec.SSHUser, Marker: marker}
+	input := templateStepInput{Action: "provision", ConnectionRef: spec.ConnectionRef, Name: spec.Name, Node: spec.Node, VMID: spec.VMID, ImageType: imageType(spec.ImageType), CloudImageURL: imageURL, ImageFilename: templateImageFilename(imageURL, imageType(spec.ImageType)), Storage: spec.Storage, ImageStorage: spec.ImageStorage, Bridge: spec.Bridge, DiskGiB: spec.DiskGiB, Address: spec.Address, PrefixLength: spec.PrefixLength, Gateway: spec.Gateway, DNSServer: spec.DNSServer, SSHUser: spec.SSHUser, Marker: marker}
 	raw, err := json.Marshal(input)
 	if err != nil {
 		return domain.Plan{}, err
@@ -219,14 +222,14 @@ func (plugin TemplatePlugin) Precheck(ctx context.Context, step domain.PlanStep,
 	if err != nil {
 		return unhealthy("Proxmox storage inventory is unavailable", "storage", "unreachable"), nil
 	}
-	if err := validateTemplateStorages(storages, input.Storage, input.ImageStorage); err != nil {
+	if err := validateTemplateStorages(storages, input.Storage, input.ImageStorage, stagingContent(input.ImageType)); err != nil {
 		return unhealthy(err.Error(), "storage", "blocked"), nil
 	}
 	permissions, err := connection.permissions(ctx)
 	if err != nil {
 		return unhealthy("Proxmox permissions are unavailable", "permissions", "unknown"), nil
 	}
-	for _, privilege := range []string{"Datastore.AllocateSpace", "Datastore.AllocateTemplate", "Datastore.Audit", "VM.Allocate", "VM.Config.Cloudinit", "VM.Config.CPU", "VM.Config.Disk", "VM.Config.Memory", "VM.Config.Network", "VM.Config.Options", "VM.PowerMgmt"} {
+	for _, privilege := range templatePrivileges(input.ImageType) {
 		if !hasPrivilege(permissions, privilege) {
 			return unhealthy("Required Proxmox permissions changed after validation", "permissions", "insufficient"), nil
 		}
@@ -253,7 +256,13 @@ func (plugin TemplatePlugin) Execute(ctx context.Context, step domain.PlanStep, 
 	if err != nil {
 		return nil, err
 	}
-	if err := createTemplateVM(ctx, connection, input, volumeID, publicKey, log); err != nil {
+	setup := ""
+	if input.fromISO() {
+		if err := installFromISO(ctx, connection, input, volumeID, publicKey, log); err != nil {
+			return nil, err
+		}
+		setup = isoCleanup
+	} else if err := createTemplateVM(ctx, connection, input, volumeID, publicKey, log); err != nil {
 		return nil, err
 	}
 	address := input.Address
@@ -266,7 +275,7 @@ func (plugin TemplatePlugin) Execute(ctx context.Context, step domain.PlanStep, 
 			return nil, err
 		}
 	}
-	if err := plugin.templateGuest().Prepare(ctx, address, input.SSHUser, privateKey, 20*time.Minute, log); err != nil {
+	if err := plugin.templateGuest().Prepare(ctx, address, input.SSHUser, privateKey, setup, 20*time.Minute, log); err != nil {
 		return nil, err
 	}
 	if err := log("info", "Shutting down the prepared guest"); err != nil {
@@ -379,7 +388,7 @@ func parseTemplateStep(step domain.PlanStep, secrets, connections map[string]jso
 }
 
 func (input templateStepInput) spec() TemplateSpec {
-	return TemplateSpec{ConnectionRef: input.ConnectionRef, Name: input.Name, Node: input.Node, VMID: input.VMID, CloudImageURL: input.CloudImageURL, Storage: input.Storage, ImageStorage: input.ImageStorage, Bridge: input.Bridge, DiskGiB: input.DiskGiB, Address: input.Address, PrefixLength: input.PrefixLength, Gateway: input.Gateway, DNSServer: input.DNSServer, SSHUser: input.SSHUser}
+	return TemplateSpec{ConnectionRef: input.ConnectionRef, Name: input.Name, Node: input.Node, VMID: input.VMID, ImageType: input.ImageType, CloudImageURL: input.CloudImageURL, Storage: input.Storage, ImageStorage: input.ImageStorage, Bridge: input.Bridge, DiskGiB: input.DiskGiB, Address: input.Address, PrefixLength: input.PrefixLength, Gateway: input.Gateway, DNSServer: input.DNSServer, SSHUser: input.SSHUser}
 }
 
 func validateTemplateValues(spec TemplateSpec) *domain.ValidationIssue {
@@ -399,8 +408,10 @@ func validateTemplateValues(spec TemplateSpec) *domain.ValidationIssue {
 		return &domain.ValidationIssue{Path: "bridge", Message: "Network bridge is invalid."}
 	case spec.DiskGiB < 8 || spec.DiskGiB > 2048:
 		return &domain.ValidationIssue{Path: "diskGiB", Message: "Disk must be between 8 and 2048 GiB."}
+	case imageType(spec.ImageType) != cloudImageType && imageType(spec.ImageType) != isoImageType:
+		return &domain.ValidationIssue{Path: "imageType", Message: "Image type must be a cloud image or an ISO."}
 	case parsed == nil || parsed.Scheme != "https" || parsed.Host == "":
-		return &domain.ValidationIssue{Path: "cloudImageURL", Message: "Cloud image URL must use HTTPS."}
+		return &domain.ValidationIssue{Path: "cloudImageURL", Message: "Image URL must use HTTPS."}
 	case !regexpSSHUser.MatchString(spec.SSHUser):
 		return &domain.ValidationIssue{Path: "sshUser", Message: "SSH user is invalid."}
 	case net.ParseIP(spec.DNSServer) == nil:
@@ -427,7 +438,7 @@ func validateTemplateInventory(resources []vmResource, spec TemplateSpec) error 
 	return nil
 }
 
-func validateTemplateStorages(storages []proxmoxStorage, target, staging string) error {
+func validateTemplateStorages(storages []proxmoxStorage, target, staging, content string) error {
 	find := func(name, content string) bool {
 		for _, storage := range storages {
 			if storage.Storage == name && storage.Active == 1 && storage.Enabled == 1 {
@@ -440,8 +451,8 @@ func validateTemplateStorages(storages []proxmoxStorage, target, staging string)
 		}
 		return false
 	}
-	if !find(staging, "import") {
-		return fmt.Errorf("image storage %q must be active and support import content", staging)
+	if !find(staging, content) {
+		return fmt.Errorf("image storage %q must be active and support %s content", staging, content)
 	}
 	if !find(target, "images") {
 		return fmt.Errorf("VM storage %q must be active and support images content", target)
@@ -454,18 +465,22 @@ func ensureTemplateImage(ctx context.Context, connection *client, input template
 	if err != nil {
 		return "", err
 	}
+	kind := "cloud image"
+	if input.fromISO() {
+		kind = "ISO"
+	}
 	for _, item := range contents {
 		if path.Base(item.VolumeID) == input.ImageFilename || strings.HasSuffix(item.VolumeID, "/"+input.ImageFilename) {
-			if err := log("info", "Reusing the verified cloud image from Proxmox staging storage"); err != nil {
+			if err := log("info", "Reusing the "+kind+" from Proxmox staging storage"); err != nil {
 				return "", err
 			}
 			return item.VolumeID, nil
 		}
 	}
-	if err := log("info", "Downloading the cloud image into Proxmox staging storage"); err != nil {
+	if err := log("info", "Downloading the "+kind+" into Proxmox staging storage"); err != nil {
 		return "", err
 	}
-	upid, err := connection.task(ctx, http.MethodPost, fmt.Sprintf("/api2/json/nodes/%s/storage/%s/download-url", url.PathEscape(input.Node), url.PathEscape(input.ImageStorage)), url.Values{"content": {"import"}, "filename": {input.ImageFilename}, "url": {input.CloudImageURL}})
+	upid, err := connection.task(ctx, http.MethodPost, fmt.Sprintf("/api2/json/nodes/%s/storage/%s/download-url", url.PathEscape(input.Node), url.PathEscape(input.ImageStorage)), url.Values{"content": {stagingContent(input.ImageType)}, "filename": {input.ImageFilename}, "url": {input.CloudImageURL}})
 	if err != nil {
 		return "", err
 	}
@@ -481,7 +496,7 @@ func ensureTemplateImage(ctx context.Context, connection *client, input template
 			return item.VolumeID, nil
 		}
 	}
-	return "", errors.New("downloaded cloud image is not visible in staging storage")
+	return "", errors.New("downloaded " + kind + " is not visible in staging storage")
 }
 
 func createTemplateVM(ctx context.Context, connection *client, input templateStepInput, volumeID, publicKey string, log plugins.Logger) error {
@@ -552,7 +567,7 @@ func deleteOwnedTemplate(ctx context.Context, connection *client, input template
 	return removeVM(ctx, connection, stepInput{Node: input.Node, TargetVMID: input.VMID, Name: input.Name, Marker: input.Marker}, log)
 }
 
-func (networkTemplateGuest) Prepare(ctx context.Context, address, user, privateKey string, timeout time.Duration, log plugins.Logger) error {
+func (networkTemplateGuest) Prepare(ctx context.Context, address, user, privateKey, setup string, timeout time.Duration, log plugins.Logger) error {
 	signer, err := ssh.ParsePrivateKey([]byte(privateKey))
 	if err != nil {
 		return errors.New("template access private key is invalid")
@@ -575,7 +590,7 @@ func (networkTemplateGuest) Prepare(ctx context.Context, address, user, privateK
 						_ = client.Close()
 						return err
 					}
-					sessionErr = session.Run("sudo sh -c 'cloud-init status --wait; rc=$?; test $rc -eq 0 -o $rc -eq 2; export DEBIAN_FRONTEND=noninteractive; apt-get update; apt-get -y dist-upgrade; apt-get -y install qemu-guest-agent nfs-common; apt-get -y autoremove; apt-get clean; cloud-init clean --logs --machine-id'")
+					sessionErr = session.Run("sudo sh -c '" + setup + "cloud-init status --wait; rc=$?; test $rc -eq 0 -o $rc -eq 2; export DEBIAN_FRONTEND=noninteractive; apt-get update; apt-get -y dist-upgrade; apt-get -y install qemu-guest-agent nfs-common; apt-get -y autoremove; apt-get clean; cloud-init clean --logs --machine-id'")
 					_ = session.Close()
 				}
 				_ = client.Close()
@@ -634,22 +649,27 @@ func (c *client) waitVMStatus(ctx context.Context, vmid int, expected string, ti
 	}
 }
 
-func templateImageFilename(imageURL string) string {
-	parsed, err := url.Parse(imageURL)
-	if err != nil {
-		return "cloud-image.qcow2"
+// templateImageFilename names the downloaded image with an extension Proxmox accepts
+// for its content: a disk format to import, or .iso.
+func templateImageFilename(imageURL, kind string) string {
+	extensions, fallback := []string{".qcow2", ".raw", ".vmdk"}, ".qcow2"
+	if kind == isoImageType {
+		extensions, fallback = []string{".iso"}, ".iso"
 	}
-	name := path.Base(parsed.Path)
-	for _, extension := range []string{".qcow2", ".raw", ".vmdk"} {
+	name := "image"
+	if parsed, err := url.Parse(imageURL); err == nil {
+		name = path.Base(parsed.Path)
+	}
+	for _, extension := range extensions {
 		if strings.HasSuffix(strings.ToLower(name), extension) {
 			return name
 		}
 	}
 	name = strings.TrimSuffix(name, path.Ext(name))
 	if name == "" || name == "." || name == "/" {
-		name = "cloud-image"
+		name = "image"
 	}
-	return name + ".qcow2"
+	return name + fallback
 }
 
 func templateIPConfig(input templateStepInput) string {

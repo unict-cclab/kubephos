@@ -126,7 +126,8 @@ function SchemaField({name, prefix, property, value, required, onValue, formValu
       .filter(item => (!type || item.type === type) && (!version || item.version === version))
       .map(item => ({value: item.id, label: `${item.name} · ${item.type}/${item.version} · ${item.operationId.slice(0, 12)}…`}))
   } else if (property.enum) {
-    choices = property.enum.map(value => ({value: String(value), label: String(value)}))
+    const labels = property['x-kubephos-enum-labels']
+    choices = property.enum.map((value, index) => ({value: String(value), label: labels?.[index] ?? String(value)}))
   }
 
   if (property.enum?.length === 1 && typeof property.enum[0] !== 'object' && (value === undefined || String(value) === String(property.enum[0]))) {

@@ -160,6 +160,13 @@ func validateRule(rule map[string]any, path string) error {
 			}
 		}
 	}
+	if value, exists := rule["x-kubephos-enum-labels"]; exists {
+		labels, ok := value.([]any)
+		values, enumerated := rule["enum"].([]any)
+		if !ok || !enumerated || len(labels) != len(values) || slices.ContainsFunc(labels, func(label any) bool { text, ok := label.(string); return !ok || text == "" }) {
+			return fmt.Errorf("%s.x-kubephos-enum-labels must give one label to each enum value", path)
+		}
+	}
 	if value, exists := rule["x-kubephos-multiline"]; exists {
 		enabled, ok := value.(bool)
 		if !ok || enabled && typeName != "string" {

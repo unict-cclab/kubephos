@@ -19,9 +19,10 @@ type fakeTemplateGuest struct {
 	mu       sync.Mutex
 	prepared bool
 	address  string
+	setup    string
 }
 
-func (guest *fakeTemplateGuest) Prepare(_ context.Context, address, user, privateKey string, _ time.Duration, _ plugins.Logger) error {
+func (guest *fakeTemplateGuest) Prepare(_ context.Context, address, user, privateKey, setup string, _ time.Duration, _ plugins.Logger) error {
 	if user != "ubuntu" || !strings.Contains(privateKey, "OPENSSH PRIVATE KEY") {
 		return fmt.Errorf("invalid guest access")
 	}
@@ -29,6 +30,7 @@ func (guest *fakeTemplateGuest) Prepare(_ context.Context, address, user, privat
 	defer guest.mu.Unlock()
 	guest.prepared = true
 	guest.address = address
+	guest.setup = setup
 	return nil
 }
 
@@ -163,7 +165,15 @@ func TestTemplateImageFilename(t *testing.T) {
 		"https://example.test/files/archive.tar.gz": "archive.tar.qcow2",
 	}
 	for input, expected := range values {
-		if actual := templateImageFilename(input); actual != expected {
+		if actual := templateImageFilename(input, cloudImageType); actual != expected {
+			t.Errorf("%s: expected %s, got %s", input, expected, actual)
+		}
+	}
+	for input, expected := range map[string]string{
+		"https://releases.ubuntu.com/26.04/ubuntu-26.04.1-desktop-amd64.iso": "ubuntu-26.04.1-desktop-amd64.iso",
+		"https://example.test/files/installer.img":                           "installer.iso",
+	} {
+		if actual := templateImageFilename(input, isoImageType); actual != expected {
 			t.Errorf("%s: expected %s, got %s", input, expected, actual)
 		}
 	}

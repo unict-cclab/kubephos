@@ -219,16 +219,17 @@ const machineTemplate: ManagedResource = {
 const harborService: ManagedResource = {...machineTemplate, id: 'svc_harbor', name: 'harbor', kind: 'harbor', pipelineRunId: 'run_harbor', artifactId: 'art_harbor'}
 const nfsService: ManagedResource = {...machineTemplate, id: 'svc_nfs', name: 'nfs', kind: 'nfs', pipelineRunId: 'run_nfs', artifactId: 'art_nfs'}
 
-it('keeps Cloud image URL visible on the template step and retains it while navigating storage', async () => {
+it('keeps the image URL visible on the template step and retains it while navigating storage', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({}), {status: 200})))
-  const plugin = {...proxmoxPlugin, capabilities: ['infrastructure.machine-template.provision'], schema: {type: 'object' as const, properties: {cloudImageURL: {type: 'string' as const, title: 'Cloud image URL'}, imageStorage: {type: 'string' as const, title: 'Cloud image storage'}}}}
+  const plugin = {...proxmoxPlugin, capabilities: ['infrastructure.machine-template.provision'], schema: {type: 'object' as const, properties: {imageType: {type: 'string' as const, title: 'Image type', enum: ['cloud-image', 'iso'], 'x-kubephos-enum-labels': ['Cloud image', 'Ubuntu ISO']}, cloudImageURL: {type: 'string' as const, title: 'Image URL'}, imageStorage: {type: 'string' as const, title: 'Image storage'}}}}
   render(<MachineTemplateDialog open close={() => {}} plugins={[plugin]} workspaces={[workspace]} connections={[connection]} session={{authenticated: true}} applications={[]} artifacts={[]} credentials={[]} onDone={async () => {}} />)
-  fireEvent.change(screen.getByLabelText('Cloud image URL'), {target: {value: 'https://example.org/image.img'}})
+  expect(screen.getByRole('option', {name: 'Ubuntu ISO'})).toHaveValue('iso')
+  fireEvent.change(screen.getByLabelText('Image URL'), {target: {value: 'https://example.org/image.img'}})
   fireEvent.change(screen.getByRole('textbox', {name: 'Name'}), {target: {value: 'ubuntu'}})
   fireEvent.click(screen.getByRole('button', {name: 'Continue'}))
-  expect(screen.getByLabelText('Cloud image storage')).toBeVisible()
+  expect(screen.getByLabelText('Image storage')).toBeVisible()
   fireEvent.click(screen.getByRole('button', {name: 'Previous'}))
-  expect(screen.getByLabelText('Cloud image URL')).toHaveValue('https://example.org/image.img')
+  expect(screen.getByLabelText('Image URL')).toHaveValue('https://example.org/image.img')
 })
 
 it.each(['harbor','nfs','vm'] as const)('submits the selected Proxmox server for %s',async kind=>{

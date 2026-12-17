@@ -59,6 +59,13 @@ installations retain their current login credentials.
 
 ## Proxmox provisioning
 
+**Infrastructure → VM template** builds a template from a cloud image, a disk ready
+to boot, or from an Ubuntu ISO (24.04 or later). From an ISO, KubePhos attaches a
+cloud-init seed with the autoinstall answers, confirms the install on the VM
+console and prepares the installed system: this takes up to an hour and the token
+also needs `VM.Config.CDROM` and `VM.Console`. Ubuntu documents autoinstall for its
+server ISO; its desktop ISO may stop at a screen the console keys do not answer.
+
 **Infrastructure → VM** creates standalone Linux VMs from a ready VM template.
 The wizard selects the connection, destination Proxmox server, CPU, memory, disk
 and static network settings. VMID and network suggestions remain editable and are

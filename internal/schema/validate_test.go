@@ -81,6 +81,17 @@ func TestValidateDefinitionChecksMultilineFields(t *testing.T) {
 	}
 }
 
+func TestValidateDefinitionChecksEnumLabels(t *testing.T) {
+	valid := json.RawMessage(`{"type":"object","properties":{"kind":{"type":"string","enum":["a","b"],"x-kubephos-enum-labels":["A","B"]}}}`)
+	if err := ValidateDefinition(valid); err != nil {
+		t.Fatalf("expected labelled enum to be valid: %v", err)
+	}
+	invalid := json.RawMessage(`{"type":"object","properties":{"kind":{"type":"string","enum":["a","b"],"x-kubephos-enum-labels":["A"]}}}`)
+	if err := ValidateDefinition(invalid); err == nil {
+		t.Fatal("expected a missing enum label to fail")
+	}
+}
+
 func TestValidateDefinitionAcceptsConditionalVisibility(t *testing.T) {
 	definition := json.RawMessage(`{"type":"object","required":["action"],"properties":{"action":{"type":"string","enum":["list","write"]},"content":{"type":"string","x-kubephos-visible-when":{"property":"action","values":["write"]}}}}`)
 	if err := ValidateDefinition(definition); err != nil {
