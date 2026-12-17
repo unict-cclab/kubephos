@@ -722,14 +722,23 @@ type httpChartFetcher struct {
 	client *http.Client
 }
 
+// Fetch downloads a chart. An OCI registry that asks for a token gets an anonymous one
+// for the chart's repository, then the download runs again with it.
 func (fetcher httpChartFetcher) Fetch(ctx context.Context, chart chartSpec) ([]byte, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, chart.URL, nil)
+	response, err := fetcher.get(ctx, chart.URL, "")
 	if err != nil {
 		return nil, err
 	}
-	response, err := fetcher.client.Do(request)
-	if err != nil {
-		return nil, err
+	if response.StatusCode == http.StatusUnauthorized {
+		challenge := response.Header.Get("WWW-Authenticate")
+		response.Body.Close()
+		token, err := anonymousRegistryToken(ctx, fetcher.client, chart.URL, challenge)
+		if err != nil {
+			return nil, err
+		}
+		if response, err = fetcher.get(ctx, chart.URL, token); err != nil {
+			return nil, err
+		}
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
@@ -744,6 +753,17 @@ func (fetcher httpChartFetcher) Fetch(ctx context.Context, chart chartSpec) ([]b
 		return nil, errors.New("chart digest does not match the managed release")
 	}
 	return value, nil
+}
+
+func (fetcher httpChartFetcher) get(ctx context.Context, address, token string) (*http.Response, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return nil, err
+	}
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	return fetcher.client.Do(request)
 }
 
 func randomHex(size int) (string, error) {

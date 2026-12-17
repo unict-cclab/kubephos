@@ -36,3 +36,16 @@ func TestProxyImageVersion(t *testing.T) {
 		t.Fatalf("unexpected digest version %q", value)
 	}
 }
+
+func TestIstioImagesAreCopiedFromDockerHubUnderTheirRegistryNames(t *testing.T) {
+	for _, target := range Catalog() {
+		if target.Source != "registry.istio.io" {
+			continue
+		}
+		if got := target.StaticSource("release/pilot"); got != "docker.io/istio/pilot" {
+			t.Fatalf("Istio pilot is copied from %s", got)
+		}
+		return
+	}
+	t.Fatal("the Istio mirror is missing")
+}

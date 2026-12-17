@@ -185,7 +185,7 @@ func TestInstallerIsVersionedAndDigestVerified(t *testing.T) {
 			t.Fatalf("installer command does not configure upstream %s", proxy.Source)
 		}
 		for _, repository := range proxy.StaticRepositories {
-			if !strings.Contains(command, proxy.Source+"/"+repository+":"+proxy.Reference) || !strings.Contains(command, proxy.Project+"/"+repository+":"+proxy.Reference) {
+			if !strings.Contains(command, proxy.StaticSource(repository)+":"+proxy.Reference) || !strings.Contains(command, proxy.Project+"/"+repository+":"+proxy.Reference) {
 				t.Fatalf("installer command does not seed managed mirror %s/%s", proxy.Source, repository)
 			}
 		}

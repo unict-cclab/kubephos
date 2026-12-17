@@ -212,7 +212,7 @@ func ensureHarborStaticTarget(ctx context.Context, client *http.Client, credenti
 	}
 	for _, repository := range target.StaticRepositories {
 		if !checking {
-			source := "docker://" + target.Source + "/" + repository + ":" + target.Reference
+			source := "docker://" + target.StaticSource(repository) + ":" + target.Reference
 			destination := "docker://" + strings.TrimPrefix(baseURL, "https://") + "/" + target.Project + "/" + repository + ":" + target.Reference
 			sourceDigest, err := inspectImageDigest(ctx, source)
 			if err != nil {

@@ -17,11 +17,10 @@ const (
 	istiodRelease    = "kubephos-istiod"
 )
 
-// istioChart is an Istio chart downloaded from its OCI repository on gcr.io, as the blob
-// with the given digest: the istio-release storage bucket no longer serves anonymous
-// downloads.
+// istioChart is an Istio chart downloaded from its OCI repository on ghcr.io, as the blob
+// with the given digest: Istio retired gcr.io/istio-release on 16 December 2026.
 func istioChart(id, name, digest string) chartSpec {
-	return chartSpec{ID: id, URL: "https://gcr.io/v2/istio-release/charts/" + name + "/blobs/sha256:" + digest, Digest: digest}
+	return chartSpec{ID: id, URL: "https://ghcr.io/v2/istio/release/charts/" + name + "/blobs/sha256:" + digest, Digest: digest}
 }
 
 var istiodChart = istioChart("istiod", "istiod", "7a34c7688da34107841e9585b226b94357769749f82502fdc4fb43a6bc3db320")

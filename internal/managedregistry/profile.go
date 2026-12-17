@@ -1,6 +1,7 @@
 package managedregistry
 
 import (
+	"path"
 	"regexp"
 	"strings"
 )
@@ -13,6 +14,17 @@ type Target struct {
 	Repository         string
 	Reference          string
 	StaticRepositories []string
+	// StaticOrigin, when set, is where static repositories are copied from, each by the
+	// last element of its path, instead of Source.
+	StaticOrigin string
+}
+
+// StaticSource is the image a static repository is copied from, without its tag.
+func (target Target) StaticSource(repository string) string {
+	if target.StaticOrigin != "" {
+		return target.StaticOrigin + "/" + path.Base(repository)
+	}
+	return target.Source + "/" + repository
 }
 
 var proxyRepositoryPattern = regexp.MustCompile(`^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$`)
@@ -66,6 +78,8 @@ func Catalog() []Target {
 		{Project: "ghcr-proxy", Upstream: "https://ghcr.io", Type: "github-ghcr", Source: "ghcr.io", Repository: "chaos-mesh/chaos-daemon", Reference: "v2.8.3"},
 		{Project: "gcr-proxy", Upstream: "https://gcr.io", Type: "docker-registry", Source: "gcr.io", Repository: "google-containers/pause", Reference: "3.2"},
 		{Project: "quay-proxy", Upstream: "https://quay.io", Type: "docker-registry", Source: "quay.io", Repository: "prometheus/busybox", Reference: "latest"},
-		{Project: "istio-proxy", Upstream: "https://registry.istio.io", Type: "docker-registry", Source: "registry.istio.io", Repository: "release/pilot", Reference: "1.30.0", StaticRepositories: []string{"release/pilot", "release/proxyv2", "release/install-cni", "release/ztunnel"}},
+		// Istio retired registry.istio.io/release on 16 December 2026: its images are copied
+		// from Docker Hub, and clusters keep pulling them by their registry.istio.io names.
+		{Project: "istio-proxy", Upstream: "https://registry.istio.io", Type: "docker-registry", Source: "registry.istio.io", Repository: "release/pilot", Reference: "1.30.0", StaticRepositories: []string{"release/pilot", "release/proxyv2", "release/install-cni", "release/ztunnel"}, StaticOrigin: "docker.io/istio"},
 	}
 }

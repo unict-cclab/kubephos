@@ -557,7 +557,7 @@ func proxyInstallCommands(address, adminPassword string) []string {
 			projectRequest, _ := json.Marshal(map[string]any{"project_name": proxy.Project, "public": true, "metadata": map[string]string{"public": "true"}})
 			commands = append(commands, createAPICommand(proxy.Project, address, adminPassword, shellQuote(string(projectRequest)), "projects", "/tmp/kubephos-static-project.json"))
 			for _, repository := range proxy.StaticRepositories {
-				source := "docker://" + proxy.Source + "/" + repository + ":" + proxy.Reference
+				source := "docker://" + proxy.StaticSource(repository) + ":" + proxy.Reference
 				target := "docker://" + address + "/" + proxy.Project + "/" + repository + ":" + proxy.Reference
 				commands = append(commands, "skopeo copy --retry-times 3 --dest-creds "+shellQuote("admin:"+adminPassword)+" "+shellQuote(source)+" "+shellQuote(target))
 			}

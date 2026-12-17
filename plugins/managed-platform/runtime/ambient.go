@@ -191,7 +191,7 @@ func (plugin AmbientPlugin) installNodeAgent(ctx context.Context, runner cluster
 		}
 		if reason != "" {
 			remove()
-			return fmt.Errorf("%s cannot pull its image (%s): the managed Harbor does not mirror registry.istio.io/release/install-cni and ztunnel yet. Run kubephos release harbor-profile-sync <harbor-resource-id> once, then retry", agent.daemonSet, reason)
+			return fmt.Errorf("%s cannot pull its image (%s): the managed Harbor does not hold the Istio images yet. Run kubephos release harbor-profile-sync <harbor-resource-id> once, then retry", agent.daemonSet, reason)
 		}
 		if _, err := runner.Kubectl(ctx, kubeconfig, nil, "rollout", "status", "daemonset/"+agent.daemonSet, "-n", istioNamespace, "--timeout=15s"); err == nil {
 			return nil

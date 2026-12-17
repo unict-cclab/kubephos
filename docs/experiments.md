@@ -94,7 +94,8 @@ P95 statistics stay available. Per-service injection and proxy resources do not 
 The first ambient run on a cluster installs istio-cni, ztunnel and the ambient
 control plane profile, which then stay installed; sidecar experiments are unaffected.
 Clusters must pull `registry.istio.io/release/install-cni` and `ztunnel` through the
-managed Harbor: Harbors created before ambient support need
+managed Harbor, which copies the Istio images from `docker.io/istio` since Istio retired
+its Google Cloud registries: Harbors created before ambient support need
 `kubephos release harbor-profile-sync <harbor-resource-id>` once.
 
 Monitoring follows Load profile. Network conditions can remain static
