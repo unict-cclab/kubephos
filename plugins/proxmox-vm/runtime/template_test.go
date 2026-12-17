@@ -109,7 +109,7 @@ func TestTemplateLifecycleValidatesCreatesVerifiesAndDeletes(t *testing.T) {
 	defer server.Close()
 	configuration, _ := json.Marshal(map[string]any{"endpoint": server.URL, "credentialRef": "cred", "verifyTLS": false})
 	secret := json.RawMessage(`{"tokenId":"root@pam!test","tokenSecret":"secret-value"}`)
-	spec := json.RawMessage(`{"connectionRef":"conn","name":"ubuntu-template","node":"pve","vmid":8100,"os":"ubuntu-24.04","cloudImageURL":"","storage":"local-lvm","imageStorage":"local","bridge":"vmbr0","diskGiB":32,"address":"","prefixLength":24,"gateway":"","dnsServer":"1.1.1.1","sshUser":"ubuntu"}`)
+	spec := json.RawMessage(`{"connectionRef":"conn","name":"ubuntu-template","node":"pve","vmid":8100,"cloudImageURL":"https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img","storage":"local-lvm","imageStorage":"local","bridge":"vmbr0","diskGiB":32,"address":"","prefixLength":24,"gateway":"","dnsServer":"1.1.1.1","sshUser":"ubuntu"}`)
 	invocation := Invocation{Input: spec, Secrets: map[string]json.RawMessage{"cred": secret}, Connections: map[string]json.RawMessage{"conn": configuration}}
 	guest := &fakeTemplateGuest{}
 	plugin := TemplatePlugin{Guest: guest}
@@ -170,7 +170,7 @@ func TestTemplateImageFilename(t *testing.T) {
 }
 
 func TestTemplateStaticNetworkValidation(t *testing.T) {
-	spec := TemplateSpec{ConnectionRef: "conn", Name: "template", Node: "pve", VMID: 8100, OS: "ubuntu-24.04", Storage: "local-lvm", ImageStorage: "local", Bridge: "vmbr0", DiskGiB: 32, Address: "10.0.0.50", PrefixLength: 24, Gateway: "", DNSServer: "1.1.1.1", SSHUser: "ubuntu"}
+	spec := TemplateSpec{ConnectionRef: "conn", Name: "template", Node: "pve", VMID: 8100, CloudImageURL: "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img", Storage: "local-lvm", ImageStorage: "local", Bridge: "vmbr0", DiskGiB: 32, Address: "10.0.0.50", PrefixLength: 24, Gateway: "", DNSServer: "1.1.1.1", SSHUser: "ubuntu"}
 	issue := validateTemplateValues(spec)
 	if issue == nil || issue.Path != "address" {
 		t.Fatalf("expected address issue, got %+v", issue)

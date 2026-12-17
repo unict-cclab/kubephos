@@ -40,7 +40,6 @@ type TemplateSpec struct {
 	Name          string `json:"name"`
 	Node          string `json:"node"`
 	VMID          int    `json:"vmid"`
-	OS            string `json:"os"`
 	CloudImageURL string `json:"cloudImageURL"`
 	Storage       string `json:"storage"`
 	ImageStorage  string `json:"imageStorage"`
@@ -59,7 +58,6 @@ type templateStepInput struct {
 	Name          string `json:"name"`
 	Node          string `json:"node"`
 	VMID          int    `json:"vmid"`
-	OS            string `json:"os"`
 	CloudImageURL string `json:"cloudImageURL"`
 	ImageFilename string `json:"imageFilename"`
 	Storage       string `json:"storage"`
@@ -101,7 +99,6 @@ type machineTemplateArtifactSpec struct {
 	ConnectionRef string `json:"connectionRef"`
 	Node          string `json:"node"`
 	VMID          int    `json:"vmid"`
-	OS            string `json:"os"`
 	Storage       string `json:"storage"`
 	Bridge        string `json:"bridge"`
 	DiskGiB       int    `json:"diskGiB"`
@@ -117,7 +114,7 @@ func (TemplatePlugin) Manifest() plugins.Manifest {
 	return plugins.Manifest{
 		ID: templatePluginID, Provider: "proxmox", Name: "Proxmox VM template", Version: "0.1.0",
 		Description:     "Creates and validates a reusable Proxmox VM template.",
-		Schema:          json.RawMessage(`{"type":"object","additionalProperties":false,"required":["connectionRef","name","node","vmid","os","storage","imageStorage","bridge","diskGiB","prefixLength","dnsServer","sshUser"],"properties":{"connectionRef":{"type":"string","title":"Proxmox connection","format":"kubephos-connection-ref","x-kubephos-provider":"proxmox"},"name":{"type":"string","title":"Template name","pattern":"^[a-z0-9][a-z0-9-]{0,31}$"},"node":{"type":"string","title":"Proxmox node","minLength":1,"maxLength":64},"vmid":{"type":"integer","title":"Template VMID","minimum":100,"maximum":999999999},"os":{"type":"string","title":"Operating system","enum":["ubuntu-24.04","ubuntu-22.04","debian-12"],"default":"ubuntu-24.04"},"cloudImageURL":{"type":"string","title":"Cloud image URL","default":""},"storage":{"type":"string","title":"VM disk storage","minLength":1,"maxLength":64},"imageStorage":{"type":"string","title":"Cloud image storage","minLength":1,"maxLength":64},"bridge":{"type":"string","title":"Network bridge","pattern":"^[A-Za-z0-9._-]{1,32}$","default":"vmbr0"},"diskGiB":{"type":"integer","title":"Disk GiB","minimum":8,"maximum":2048,"default":32},"address":{"type":"string","title":"Temporary address","default":""},"prefixLength":{"type":"integer","title":"Prefix length","minimum":1,"maximum":32,"default":24},"gateway":{"type":"string","title":"Gateway","default":""},"dnsServer":{"type":"string","title":"DNS server","default":"1.1.1.1"},"sshUser":{"type":"string","title":"SSH user","pattern":"^[a-z_][a-z0-9_-]{0,31}$","default":"ubuntu"}}}`),
+		Schema:          json.RawMessage(`{"type":"object","additionalProperties":false,"required":["connectionRef","name","node","vmid","cloudImageURL","storage","imageStorage","bridge","diskGiB","prefixLength","dnsServer","sshUser"],"properties":{"connectionRef":{"type":"string","title":"Proxmox connection","format":"kubephos-connection-ref","x-kubephos-provider":"proxmox"},"name":{"type":"string","title":"Template name","pattern":"^[a-z0-9][a-z0-9-]{0,31}$"},"node":{"type":"string","title":"Proxmox node","minLength":1,"maxLength":64},"vmid":{"type":"integer","title":"Template VMID","minimum":100,"maximum":999999999},"cloudImageURL":{"type":"string","title":"Cloud image URL","pattern":"^https://","default":"https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"},"storage":{"type":"string","title":"VM disk storage","minLength":1,"maxLength":64},"imageStorage":{"type":"string","title":"Cloud image storage","minLength":1,"maxLength":64},"bridge":{"type":"string","title":"Network bridge","pattern":"^[A-Za-z0-9._-]{1,32}$","default":"vmbr0"},"diskGiB":{"type":"integer","title":"Disk GiB","minimum":8,"maximum":2048,"default":32},"address":{"type":"string","title":"Temporary address","default":""},"prefixLength":{"type":"integer","title":"Prefix length","minimum":1,"maximum":32,"default":24},"gateway":{"type":"string","title":"Gateway","default":""},"dnsServer":{"type":"string","title":"DNS server","default":"1.1.1.1"},"sshUser":{"type":"string","title":"SSH user","pattern":"^[a-z_][a-z0-9_-]{0,31}$","default":"ubuntu"}}}`),
 		ArtifactOutputs: []domain.ArtifactContract{{Type: "MachineTemplate", Version: "v1alpha1"}},
 		Capabilities:    []string{"infrastructure.provision", "infrastructure.deprovision", "infrastructure.machine-template.provision", "infrastructure.machine-template.deprovision", "infrastructure.preflight", "lifecycle.cleanup"},
 		Permissions:     []string{"network.proxmox.read", "network.proxmox.write", "network.egress", "secrets.read:proxmox-api-token"},
@@ -175,15 +172,12 @@ func (TemplatePlugin) Plan(ctx context.Context, invocation Invocation) (domain.P
 	if err := json.Unmarshal(invocation.Input, &spec); err != nil {
 		return domain.Plan{}, err
 	}
-	imageURL, err := resolvedCloudImageURL(spec.OS, spec.CloudImageURL)
-	if err != nil {
-		return domain.Plan{}, err
-	}
+	imageURL := strings.TrimSpace(spec.CloudImageURL)
 	marker, err := randomMarker()
 	if err != nil {
 		return domain.Plan{}, err
 	}
-	input := templateStepInput{Action: "provision", ConnectionRef: spec.ConnectionRef, Name: spec.Name, Node: spec.Node, VMID: spec.VMID, OS: spec.OS, CloudImageURL: imageURL, ImageFilename: templateImageFilename(imageURL), Storage: spec.Storage, ImageStorage: spec.ImageStorage, Bridge: spec.Bridge, DiskGiB: spec.DiskGiB, Address: spec.Address, PrefixLength: spec.PrefixLength, Gateway: spec.Gateway, DNSServer: spec.DNSServer, SSHUser: spec.SSHUser, Marker: marker}
+	input := templateStepInput{Action: "provision", ConnectionRef: spec.ConnectionRef, Name: spec.Name, Node: spec.Node, VMID: spec.VMID, CloudImageURL: imageURL, ImageFilename: templateImageFilename(imageURL), Storage: spec.Storage, ImageStorage: spec.ImageStorage, Bridge: spec.Bridge, DiskGiB: spec.DiskGiB, Address: spec.Address, PrefixLength: spec.PrefixLength, Gateway: spec.Gateway, DNSServer: spec.DNSServer, SSHUser: spec.SSHUser, Marker: marker}
 	raw, err := json.Marshal(input)
 	if err != nil {
 		return domain.Plan{}, err
@@ -299,7 +293,7 @@ func (plugin TemplatePlugin) Execute(ctx context.Context, step domain.PlanStep, 
 		return nil, err
 	}
 	artifact := templateArtifact(input)
-	metadata, _ := json.Marshal(map[string]any{"vmid": input.VMID, "node": input.Node, "type": "qemu", "storage": input.Storage, "os": input.spec().OS, "ownershipMarker": input.Marker})
+	metadata, _ := json.Marshal(map[string]any{"vmid": input.VMID, "node": input.Node, "type": "qemu", "storage": input.Storage, "ownershipMarker": input.Marker})
 	return json.Marshal(templateResult{Resources: []domain.DiscoveredResource{{ExternalID: externalID(input.VMID), Kind: "virtual-machine-template", Name: input.Name, State: "stopped", Metadata: metadata}}, MachineTemplate: artifact})
 }
 
@@ -385,15 +379,11 @@ func parseTemplateStep(step domain.PlanStep, secrets, connections map[string]jso
 }
 
 func (input templateStepInput) spec() TemplateSpec {
-	return TemplateSpec{ConnectionRef: input.ConnectionRef, Name: input.Name, Node: input.Node, VMID: input.VMID, OS: input.OS, CloudImageURL: input.CloudImageURL, Storage: input.Storage, ImageStorage: input.ImageStorage, Bridge: input.Bridge, DiskGiB: input.DiskGiB, Address: input.Address, PrefixLength: input.PrefixLength, Gateway: input.Gateway, DNSServer: input.DNSServer, SSHUser: input.SSHUser}
+	return TemplateSpec{ConnectionRef: input.ConnectionRef, Name: input.Name, Node: input.Node, VMID: input.VMID, CloudImageURL: input.CloudImageURL, Storage: input.Storage, ImageStorage: input.ImageStorage, Bridge: input.Bridge, DiskGiB: input.DiskGiB, Address: input.Address, PrefixLength: input.PrefixLength, Gateway: input.Gateway, DNSServer: input.DNSServer, SSHUser: input.SSHUser}
 }
 
 func validateTemplateValues(spec TemplateSpec) *domain.ValidationIssue {
-	imageURL, err := resolvedCloudImageURL(spec.OS, spec.CloudImageURL)
-	if err != nil {
-		return &domain.ValidationIssue{Path: "cloudImageURL", Message: err.Error()}
-	}
-	parsed, _ := url.Parse(imageURL)
+	parsed, _ := url.Parse(strings.TrimSpace(spec.CloudImageURL))
 	switch {
 	case spec.ConnectionRef == "":
 		return &domain.ValidationIssue{Path: "connectionRef", Message: "Provider connection is required."}
@@ -644,22 +634,6 @@ func (c *client) waitVMStatus(ctx context.Context, vmid int, expected string, ti
 	}
 }
 
-func resolvedCloudImageURL(osName, custom string) (string, error) {
-	if strings.TrimSpace(custom) != "" {
-		return strings.TrimSpace(custom), nil
-	}
-	values := map[string]string{
-		"ubuntu-24.04": "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img",
-		"ubuntu-22.04": "https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img",
-		"debian-12":    "https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2",
-	}
-	value, ok := values[osName]
-	if !ok {
-		return "", fmt.Errorf("operating system %q is not supported", osName)
-	}
-	return value, nil
-}
-
 func templateImageFilename(imageURL string) string {
 	parsed, err := url.Parse(imageURL)
 	if err != nil {
@@ -686,7 +660,7 @@ func templateIPConfig(input templateStepInput) string {
 }
 
 func templateArtifact(input templateStepInput) machineTemplateArtifact {
-	return machineTemplateArtifact{APIVersion: "artifacts.kubephos.dev/v1alpha1", Kind: "MachineTemplate", Metadata: machineTemplateMetadata{Name: input.Name}, Spec: machineTemplateArtifactSpec{Provider: "proxmox", ConnectionRef: input.ConnectionRef, Node: input.Node, VMID: input.VMID, OS: input.OS, Storage: input.Storage, Bridge: input.Bridge, DiskGiB: input.DiskGiB, SSHUser: input.SSHUser}}
+	return machineTemplateArtifact{APIVersion: "artifacts.kubephos.dev/v1alpha1", Kind: "MachineTemplate", Metadata: machineTemplateMetadata{Name: input.Name}, Spec: machineTemplateArtifactSpec{Provider: "proxmox", ConnectionRef: input.ConnectionRef, Node: input.Node, VMID: input.VMID, Storage: input.Storage, Bridge: input.Bridge, DiskGiB: input.DiskGiB, SSHUser: input.SSHUser}}
 }
 
 func ownedTemplate(configuration vmConfig, input templateStepInput) bool {

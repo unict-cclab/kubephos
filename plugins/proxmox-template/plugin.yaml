@@ -26,7 +26,7 @@ spec:
       - name
       - node
       - vmid
-      - os
+      - cloudImageURL
       - storage
       - imageStorage
       - bridge
@@ -54,18 +54,11 @@ spec:
         title: Template VMID
         minimum: 100
         maximum: 999999999
-      os:
-        type: string
-        title: Operating system
-        enum:
-          - ubuntu-24.04
-          - ubuntu-22.04
-          - debian-12
-        default: ubuntu-24.04
       cloudImageURL:
         type: string
         title: Cloud image URL
-        default: ""
+        pattern: "^https://"
+        default: https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
       storage:
         type: string
         title: VM disk storage
