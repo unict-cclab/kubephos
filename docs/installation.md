@@ -65,6 +65,8 @@ cloud-init seed with the autoinstall answers, confirms the install on the VM
 console and prepares the installed system: this takes up to an hour and the token
 also needs `VM.Config.CDROM` and `VM.Console`. Ubuntu documents autoinstall for its
 server ISO; its desktop ISO may stop at a screen the console keys do not answer.
+When an install fails, its VM keeps running so that the Proxmox console shows where
+it stopped; deleting the failed template removes it.
 
 **Infrastructure → VM** creates standalone Linux VMs from a ready VM template.
 The wizard selects the connection, destination Proxmox server, CPU, memory, disk
@@ -86,6 +88,10 @@ clusters that use it. The status shows **Maintaining** until the move finishes,
 and **Activity** shows its progress. The destination must be online and have at
 least as many CPU cores as the VM, and the Proxmox token needs the `VM.Migrate`
 privilege. A failed move leaves the VM where it was and can be tried again.
+
+Choose **Edit** on a VM, Harbor, NFS or AI server to change the CPU cores and
+memory of its VM. Proxmox applies them when the VM restarts, so it reboots once;
+its disk, address and access stay the same. A failed change can be tried again.
 
 ## Resource connectivity
 

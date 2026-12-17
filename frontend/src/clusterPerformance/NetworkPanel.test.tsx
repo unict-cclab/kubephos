@@ -62,6 +62,15 @@ it('marks a link between clusters that could not be measured', () => {
   expect(within(screen.getByRole('table', {name: 'Network between the clusters'})).getByRole('row', {name: /rome milan/})).toHaveTextContent('No route')
 })
 
+it('lists under the map why links have no route', () => {
+  const {rerender} = render(<NetworkPanel result={{...multi, links: [{from: 'rome', to: 'milan', error: 'The clusters could not reach each other: could not reach 10.9.0.9:5201: i/o timeout'}]}} />)
+  const failures = () => screen.getByRole('list', {name: 'Links without a route'})
+  expect(failures()).toHaveTextContent('rome → milan')
+  expect(failures()).toHaveTextContent('could not reach 10.9.0.9:5201: i/o timeout')
+  rerender(<NetworkPanel result={{...multi, links: [{from: 'rome', to: 'milan', error: 'The clusters could not reach each other.'}]}} />)
+  expect(failures()).toHaveTextContent('No reason recorded')
+})
+
 it('shows nothing without a network measure', () => {
   const {container} = render(<NetworkPanel result={{...single, nodes: [{...single.nodes[0], network: undefined}]}} />)
   expect(container).toBeEmptyDOMElement()

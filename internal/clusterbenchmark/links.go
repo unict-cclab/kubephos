@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -91,12 +92,27 @@ func MeasureLinks(ctx context.Context, members []Member, progress Progress) ([]L
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			link.Error = "The clusters could not reach each other."
+			link.Error = linkFailure(err)
 		}
 		links = append(links, link)
 	}
 	progress(100, "Done")
 	return links, nil
+}
+
+// linkFailure tells why a pair could not be measured: what the client reported, such as
+// a timeout or a refused connection, or why its pod did not run. A failure keeps its
+// cause for the server log only, as kubectl may print more than people should see.
+func linkFailure(err error) string {
+	reason := err.Error()
+	if _, detail, found := strings.Cut(reason, " failed: "); found && strings.HasPrefix(reason, "benchmark pod ") {
+		reason = detail
+	}
+	const longest = 240
+	if len(reason) > longest {
+		reason = reason[:longest] + "…"
+	}
+	return "The clusters could not reach each other: " + reason
 }
 
 // linkLifetime keeps the servers listening while every server starts and every pair is

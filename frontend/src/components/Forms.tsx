@@ -174,7 +174,9 @@ export function MachineTemplateDialog({open, close, plugins, workspaces, ...comm
 
 export function InfrastructureServiceDialog({open, close, workspaces, templates, initialKind = 'harbor', ...common}: CommonProps & {open: boolean; close: () => void; workspaces: Workspace[]; templates: ManagedResource[]; initialKind?: 'harbor' | 'nfs' | 'vm'}) {
   const defaultWorkspaceID = workspaces[0]?.id ?? ''
-  const defaultConnectionID = common.connections[0]?.id ?? ''
+  // Start on a connection that has a ready template, so that one is offered at once.
+  const templateConnectionID = templates.find(item => item.status === 'ready' && common.connections.some(connection => connection.id === item.connectionId))?.connectionId
+  const defaultConnectionID = templateConnectionID ?? common.connections[0]?.id ?? ''
   const [connectionID, setConnectionID] = useState(defaultConnectionID)
   const [kind, setKind] = useState<'harbor' | 'nfs' | 'vm'>(initialKind)
   const [error, setError] = useErrorState()
@@ -227,7 +229,7 @@ export function InfrastructureServiceDialog({open, close, workspaces, templates,
       <WizardStep title="General">
 <div className="field-row"><label>Name<ValidatedInput aria-label="Name" name="name" pattern="[a-z0-9][a-z0-9-]{0,31}" maxLength={32} placeholder={kind === 'vm' ? 'vm-01' : kind === 'harbor' ? 'main-registry' : 'shared-data'} required autoFocus /></label>
       <label>Proxmox connection<select value={connectionID} onChange={event => setConnectionID(event.target.value)} required>{common.connections.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label></div>
-      <div className="field-row"><label>VM template<select name="templateId" value={selectedTemplateID} onChange={event => setTemplateID(event.target.value)} required>{availableTemplates.length ? availableTemplates.map(item => <option key={item.id} value={item.id}>{item.name}</option>) : <option value="">No ready VM template</option>}</select></label>
+      <div className="field-row"><label>VM template<select name="templateId" value={selectedTemplateID} onChange={event => setTemplateID(event.target.value)} required>{availableTemplates.length ? availableTemplates.map(item => <option key={item.id} value={item.id}>{item.name}</option>) : <option value="">No ready VM template on this connection</option>}</select></label>
       <ProxmoxNodeSelect connectionID={connectionID} defaultNode={String(availableTemplates.find(item => item.id === selectedTemplateID)?.spec.node ?? '')} /></div>
       </WizardStep>
       <WizardStep title="Resources">

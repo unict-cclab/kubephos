@@ -42,7 +42,7 @@ func TestAServiceMoveMigratesTheVMAndKeepsTheInstalledService(t *testing.T) {
 		return p, r
 	}
 	p, r := move("first")
-	if err := store.CreateManagedServiceMove(ctx, "registry", "provision", json.RawMessage(`{"node":"pve-2"}`), p, r); err != nil {
+	if err := store.CreateManagedServiceChange(ctx, "registry", "provision", json.RawMessage(`{"node":"pve-2"}`), p, r); err != nil {
 		t.Fatal(err)
 	}
 	got, err := store.GetPipelineRun(ctx, r.ID)
@@ -66,13 +66,13 @@ func TestAServiceMoveMigratesTheVMAndKeepsTheInstalledService(t *testing.T) {
 	}
 	// One move at a time.
 	p, r = move("second")
-	if err := store.CreateManagedServiceMove(ctx, "registry", "provision", json.RawMessage(`{"node":"pve-3"}`), p, r); !errors.Is(err, ErrConflict) {
+	if err := store.CreateManagedServiceChange(ctx, "registry", "provision", json.RawMessage(`{"node":"pve-3"}`), p, r); !errors.Is(err, ErrConflict) {
 		t.Fatalf("a second move while the first runs: %v", err)
 	}
 	// Clusters do not move this way.
 	exec(`INSERT INTO managed_resources(id,workspace_id,name,kind,provider,plugin_id,plugin_version,spec,pipeline_id,pipeline_run_id) VALUES('cluster','ws_default','cluster','kubernetes-cluster','proxmox','test','1','{}','p','provision')`)
 	p, r = move("cluster")
-	if err := store.CreateManagedServiceMove(ctx, "cluster", "provision", json.RawMessage(`{}`), p, r); !errors.Is(err, ErrConflict) {
+	if err := store.CreateManagedServiceChange(ctx, "cluster", "provision", json.RawMessage(`{}`), p, r); !errors.Is(err, ErrConflict) {
 		t.Fatalf("a cluster moved as a service: %v", err)
 	}
 }

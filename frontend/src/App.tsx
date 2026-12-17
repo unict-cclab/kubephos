@@ -10,8 +10,9 @@ import {NotificationProvider, useNotifications} from './components/ToastRegion'
 import {ThemeToggle} from './components/ThemeToggle'
 import {SidebarNavigation} from './components/SidebarNavigation'
 import {Views} from './components/Views'
-import type {Application, Session, View} from './types'
+import type {Application, ManagedResource, Session, View} from './types'
 import {retriesOnlyClusterMesh} from './clusterRetry'
+import {retryMachineTemplate} from './machineTemplateRetry'
 import {hashView} from './detailRoute'
 import {administratorView, currentSection, isNavigableView, navigationTargets, visibleNavigation} from './navigation'
 import {AccountMenu} from './users/AccountMenu'
@@ -173,6 +174,17 @@ function PlatformApp() {
     }
   }
 
+  const retryTemplate = async (template: ManagedResource) => {
+    if (!await confirmAction(`Retry ${template.name}? The failed attempt is removed, its VM included, then the template is created again with the same settings.`, {title: 'Retry template', label: 'Retry'})) return
+    try {
+      notify(`Removing the failed attempt of ${template.name}…`)
+      await retryMachineTemplate(template, session?.csrfToken)
+      await afterMutation('Template creation started again.')
+    } catch (cause) {
+      notify(cause instanceof Error ? cause.message : 'Could not retry the template.', true)
+    }
+  }
+
   const deleteInfrastructureService = async (serviceID: string, name: string) => {
     const vm = data.infrastructureServices.find(item => item.id === serviceID)?.kind === 'vm'
     if (!await confirmDelete(vm ? `Delete VM ${name}?` : `Delete service ${name} and its dedicated VM?`)) return
@@ -262,6 +274,7 @@ function PlatformApp() {
 		  addInfrastructureService={kind => {setServiceKind(kind); setModal('infrastructureService')}}
 		  deleteConnection={deleteConnection}
 		  deleteMachineTemplate={deleteMachineTemplate}
+		  retryMachineTemplate={retryTemplate}
 		  deleteInfrastructureService={deleteInfrastructureService}
 		  addKubernetesCluster={() => setModal('kubernetesCluster')}
 		  deleteKubernetesCluster={deleteKubernetesCluster}

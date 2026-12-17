@@ -3,13 +3,13 @@ package proxmoxvm
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -35,6 +35,8 @@ var (
 	installPoll         = 20 * time.Second
 	installStartTimeout = 20 * time.Minute
 	installTimeout      = 90 * time.Minute
+	volumePoll          = time.Second
+	volumeTimeout       = 2 * time.Minute
 )
 
 // isoCleanup undoes what the installer leaves for its own first boot, so that the clones
@@ -207,12 +209,30 @@ func confirmInstall(ctx context.Context, connection *client, input templateStepI
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("the installer did not start within %s: open the console of VM %d in Proxmox to see where it stopped", installStartTimeout, input.VMID)
+			return fmt.Errorf("the installer did not start writing the disk within %s", installStartTimeout)
 		}
 		if err := connection.sendKeys(ctx, input.Node, input.VMID, "y", "e", "s", "ret"); err != nil {
 			return err
 		}
 	}
+}
+
+// keptForInspection reports whether a failed install left a VM of this run that is not a
+// template yet.
+func keptForInspection(ctx context.Context, connection *client, input templateStepInput) (bool, error) {
+	resource, err := connection.vm(ctx, input.VMID)
+	var responseError apiError
+	if errors.As(err, &responseError) && responseError.Status == http.StatusNotFound {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	configuration, err := connection.config(ctx, input.Node, input.VMID)
+	if err != nil {
+		return false, err
+	}
+	return resource.Node == input.Node && resource.Template == 0 && ownedTemplate(configuration, input), nil
 }
 
 func wait(ctx context.Context, duration time.Duration) error {
@@ -273,7 +293,9 @@ func (c *client) startVM(ctx context.Context, node string, vmid int) error {
 	return c.run(ctx, node, http.MethodPost, fmt.Sprintf("/api2/json/nodes/%s/qemu/%d/status/start", url.PathEscape(node), vmid), nil)
 }
 
-// uploadISO stores a small ISO image in a storage and returns its volume.
+// uploadISO stores a small ISO image in a storage and returns its volume. Proxmox copies
+// the upload in a task whose identifier is not always one its task API accepts, so the
+// upload is complete once the volume is listed.
 func (c *client) uploadISO(ctx context.Context, node, storage, filename string, data []byte) (string, error) {
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
@@ -306,21 +328,43 @@ func (c *client) uploadISO(ctx context.Context, node, storage, filename string, 
 		message, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
 		return "", apiError{Status: response.StatusCode, Message: string(bytes.TrimSpace(message))}
 	}
-	var envelope struct {
-		Data string `json:"data"`
-	}
-	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&envelope); err != nil {
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
+	volume := storage + ":iso/" + filename
+	if err := c.waitVolume(ctx, node, storage, volume, true); err != nil {
 		return "", err
 	}
-	if err := c.waitTask(ctx, node, envelope.Data); err != nil {
-		return "", err
-	}
-	return storage + ":iso/" + filename, nil
+	return volume, nil
 }
 
+// deleteVolume removes a volume and waits until the storage no longer lists it.
 func (c *client) deleteVolume(ctx context.Context, node, storage, volume string) error {
 	if volume == "" {
 		return errors.New("volume is required")
 	}
-	return c.run(ctx, node, http.MethodDelete, fmt.Sprintf("/api2/json/nodes/%s/storage/%s/content/%s", url.PathEscape(node), url.PathEscape(storage), url.PathEscape(volume)), nil)
+	if err := c.request(ctx, http.MethodDelete, fmt.Sprintf("/api2/json/nodes/%s/storage/%s/content/%s", url.PathEscape(node), url.PathEscape(storage), url.PathEscape(volume)), nil, nil); err != nil {
+		return err
+	}
+	return c.waitVolume(ctx, node, storage, volume, false)
+}
+
+func (c *client) waitVolume(ctx context.Context, node, storage, volume string, present bool) error {
+	deadline := time.Now().Add(volumeTimeout)
+	for {
+		contents, err := c.storageContent(ctx, node, storage)
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(contents, func(item storageContent) bool { return item.VolumeID == volume }) == present {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			if present {
+				return fmt.Errorf("%s did not appear in storage %s", volume, storage)
+			}
+			return fmt.Errorf("%s is still in storage %s", volume, storage)
+		}
+		if err := wait(ctx, volumePoll); err != nil {
+			return err
+		}
+	}
 }

@@ -245,3 +245,12 @@ it.each(['harbor','nfs','vm'] as const)('submits the selected Proxmox server for
  const created=fetch.mock.calls.find(call=>call[0]==='/api/v1/infrastructure-services')!
  expect(JSON.parse(created[1].body)).toMatchObject({node:'pve-2',templateId:machineTemplate.id,kind})
 })
+
+it('opens a new VM on the connection that has a ready template', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockImplementation((path: string) => Promise.resolve(new Response(JSON.stringify(path.endsWith('/nodes') ? {items: [{name: 'pve', online: true}]} : {}), {status: 200}))))
+  const other: Connection = {...connection, id: 'conn_other', name: 'Other'}
+  render(<InfrastructureServiceDialog open close={() => {}} workspaces={[workspace]} templates={[machineTemplate]} initialKind="vm" session={{authenticated: true, csrfToken: 'csrf'}} applications={[]} artifacts={[]} connections={[other, connection]} credentials={[]} onDone={async () => {}} />)
+  expect(screen.getByRole('combobox', {name: 'Proxmox connection'})).toHaveValue(connection.id)
+  expect(screen.getByRole('option', {name: machineTemplate.name})).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByRole('option', {name: 'pve'})).toBeInTheDocument())
+})

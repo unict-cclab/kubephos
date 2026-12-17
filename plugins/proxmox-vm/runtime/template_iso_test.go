@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"kubephos.dev/kubephos/internal/domain"
 )
 
 // readSeed lists the root directory of a seed image, as a reader of ISO 9660 does.
@@ -108,8 +110,8 @@ func TestAutoinstallAnswersEverythingWithoutAPassword(t *testing.T) {
 }
 
 func TestTemplateFromISOInstallsConfirmsAndPreparesTheGuest(t *testing.T) {
-	installBootDelay, installPoll = time.Millisecond, time.Millisecond
-	defer func() { installBootDelay, installPoll = 10*time.Second, 20*time.Second }()
+	installBootDelay, installPoll, volumePoll = time.Millisecond, time.Millisecond, time.Millisecond
+	defer func() { installBootDelay, installPoll, volumePoll = 10*time.Second, 20*time.Second, time.Second }()
 	state := struct {
 		sync.Mutex
 		created, configured, seedDeleted bool
@@ -127,7 +129,11 @@ func TestTemplateFromISOInstallsConfirmsAndPreparesTheGuest(t *testing.T) {
 		case request.URL.Path == "/api2/json/cluster/resources":
 			write([]map[string]any{})
 		case request.URL.Path == "/api2/json/nodes/pve/storage/local/content":
-			write([]map[string]string{{"volid": "local:iso/ubuntu-26.04.1-desktop-amd64.iso"}})
+			contents := []map[string]string{{"volid": "local:iso/ubuntu-26.04.1-desktop-amd64.iso"}}
+			if state.seed != nil && !state.seedDeleted {
+				contents = append(contents, map[string]string{"volid": "local:iso/kubephos-8100-seed.iso"})
+			}
+			write(contents)
 		case request.URL.Path == "/api2/json/nodes/pve/storage/local/upload":
 			file, header, err := request.FormFile("filename")
 			if err != nil || request.FormValue("content") != "iso" || header.Filename != "kubephos-8100-seed.iso" {
@@ -135,7 +141,8 @@ func TestTemplateFromISOInstallsConfirmsAndPreparesTheGuest(t *testing.T) {
 				return
 			}
 			state.seed, _ = io.ReadAll(file)
-			write("UPID:pve:upload")
+			// Some Proxmox versions answer with a task their own task API rejects.
+			write("UPID:unknown")
 		case request.Method == http.MethodDelete && request.URL.Path == "/api2/json/nodes/pve/storage/local/content/local:iso/kubephos-8100-seed.iso":
 			state.seedDeleted = true
 			write("UPID:pve:delete")
@@ -173,6 +180,8 @@ func TestTemplateFromISOInstallsConfirmsAndPreparesTheGuest(t *testing.T) {
 			write("UPID:pve:config")
 		case request.URL.Path == "/api2/json/nodes/pve/qemu/8100/agent/network-get-interfaces":
 			write(map[string]any{"result": []map[string]any{{"name": "ens18", "ip-addresses": []map[string]string{{"ip-address": "10.0.0.60", "ip-address-type": "ipv4"}}}}})
+		case strings.Contains(request.URL.Path, "/tasks/UPID:unknown"):
+			http.Error(response, `{"errors":{"upid":"no such task"}}`, http.StatusBadRequest)
 		case strings.Contains(request.URL.Path, "/tasks/"):
 			write(map[string]string{"status": "stopped", "exitstatus": "OK"})
 		default:
@@ -214,5 +223,52 @@ func TestISOTemplatesNeedTheConsoleAndCDROMPrivileges(t *testing.T) {
 	}
 	if issue := validateTemplateValues(TemplateSpec{ConnectionRef: "c", Name: "t", Node: "pve", VMID: 8100, ImageType: "floppy", CloudImageURL: "https://example.test/x.iso", Storage: "s", ImageStorage: "s", Bridge: "vmbr0", DiskGiB: 32, DNSServer: "1.1.1.1", SSHUser: "ubuntu"}); issue == nil || issue.Path != "imageType" {
 		t.Fatalf("unknown image type accepted: %+v", issue)
+	}
+}
+
+func TestFailedISOInstallKeepsItsVMUntilTheTemplateIsDeleted(t *testing.T) {
+	var deleted, stopped bool
+	exists := true
+	server := httptest.NewTLSServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		write := func(value any) { _ = json.NewEncoder(response).Encode(map[string]any{"data": value}) }
+		switch {
+		case request.URL.Path == "/api2/json/cluster/resources":
+			items := []map[string]any{}
+			if exists {
+				items = append(items, map[string]any{"vmid": 126, "name": "desktop", "node": "pve", "status": "running", "type": "qemu", "template": 0})
+			}
+			write(items)
+		case request.URL.Path == "/api2/json/nodes/pve/qemu/126/config":
+			write(map[string]string{"name": "desktop", "tags": managedTag, "description": templateDescription("abc")})
+		case request.URL.Path == "/api2/json/nodes/pve/qemu/126/status/current":
+			status := "running"
+			if stopped {
+				status = "stopped"
+			}
+			write(map[string]any{"status": status})
+		case request.URL.Path == "/api2/json/nodes/pve/qemu/126/status/stop":
+			stopped = true
+			write("UPID:pve:stop")
+		case request.Method == http.MethodDelete && request.URL.Path == "/api2/json/nodes/pve/qemu/126":
+			deleted, exists = true, false
+			write("UPID:pve:delete")
+		case strings.Contains(request.URL.Path, "/tasks/"):
+			write(map[string]string{"status": "stopped", "exitstatus": "OK"})
+		default:
+			http.Error(response, request.Method+" "+request.URL.String(), http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	configuration, _ := json.Marshal(map[string]any{"endpoint": server.URL, "credentialRef": "cred", "verifyTLS": false})
+	secrets := map[string]json.RawMessage{"cred": json.RawMessage(`{"tokenId":"root@pam!test","tokenSecret":"secret-value"}`)}
+	connections := map[string]json.RawMessage{"conn": configuration}
+	input, _ := json.Marshal(templateStepInput{Action: "provision", ConnectionRef: "conn", Name: "desktop", Node: "pve", VMID: 126, ImageType: isoImageType, Marker: "abc"})
+	log := func(string, string) error { return nil }
+	err := TemplatePlugin{}.Cleanup(context.Background(), domain.PlanStep{Input: input, Mutating: true}, nil, secrets, connections, log)
+	if err == nil || !strings.Contains(err.Error(), "kept running") || deleted {
+		t.Fatalf("rollback of a failed install = %v, deleted %t", err, deleted)
+	}
+	if err := (TemplatePlugin{}).Cleanup(context.Background(), domain.PlanStep{Input: input, Mutating: true, Cleanup: true}, nil, secrets, connections, log); err != nil || !deleted {
+		t.Fatalf("deleting the template = %v, deleted %t", err, deleted)
 	}
 }

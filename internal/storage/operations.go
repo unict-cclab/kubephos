@@ -479,9 +479,8 @@ func (s *Store) CreateManagedResourceRecreation(ctx context.Context, resourceID,
 
 // Preserve infrastructure services and their original ownership during node maintenance.
 var (
-	clusterKinds        = []string{"kubernetes-cluster"}
-	movableServiceKinds = []string{"harbor", "nfs"}
-	serviceKinds        = []string{"vm", "harbor", "nfs", "ai-server"}
+	clusterKinds = []string{"kubernetes-cluster"}
+	serviceKinds = []string{"vm", "harbor", "nfs", "ai-server"}
 )
 
 func (s *Store) CreateManagedClusterMaintenance(ctx context.Context, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun) error {
@@ -508,11 +507,12 @@ func (s *Store) CreateManagedServiceRetry(ctx context.Context, resourceID, expec
 	return s.createManagedResourceRecreation(ctx, serviceKinds, resourceID, expectedRunID, desiredSpec, pipeline, run, false, nil)
 }
 
-// CreateManagedServiceMove moves the VM of a ready Harbor or NFS server to another Proxmox
-// server: the machine stage migrates it, and the installed service is reused as it is, so
-// its address, credentials and the clusters that use it stay the same.
-func (s *Store) CreateManagedServiceMove(ctx context.Context, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun) error {
-	return s.createManagedResourceRecreation(ctx, movableServiceKinds, resourceID, expectedRunID, desiredSpec, pipeline, run, false, []string{"service"})
+// CreateManagedServiceChange changes the VM of a ready service, moving it to another
+// Proxmox server or giving it other resources: the machine stage changes it, and the
+// installed service is reused as it is, so its address, credentials and the clusters
+// that use it stay the same.
+func (s *Store) CreateManagedServiceChange(ctx context.Context, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun) error {
+	return s.createManagedResourceRecreation(ctx, serviceKinds, resourceID, expectedRunID, desiredSpec, pipeline, run, false, []string{"service"})
 }
 
 func (s *Store) RetryManagedClusterMesh(ctx context.Context, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun) error {

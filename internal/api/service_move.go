@@ -16,6 +16,8 @@ import (
 // movableServiceKinds are the services whose VM can move to another Proxmox server.
 var movableServiceKinds = map[string]string{"harbor": "Harbor", "nfs": "NFS"}
 
+var proxmoxNodeName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
 // moveInfrastructureService live-migrates the VM of a Harbor or NFS server to another
 // Proxmox server. The service keeps running while it moves and is not reinstalled: its
 // address, credentials and the clusters that use it stay the same.
@@ -30,11 +32,7 @@ func (s *Server) moveInfrastructureService(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusUnprocessableEntity, "move_unavailable", "Only Harbor and NFS servers can move to another Proxmox server.")
 		return
 	}
-	// A failed move leaves the VM where it was, so it can be tried again.
-	if resource.Status != "ready" && resource.Status != "maintenance-failed" {
-		writeError(w, http.StatusConflict, "service_not_ready", "Only a ready "+label+" server can move.")
-		return
-	}
+	label += " server"
 	var input struct {
 		Node string `json:"node"`
 	}
@@ -43,8 +41,26 @@ func (s *Server) moveInfrastructureService(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	input.Node = strings.TrimSpace(input.Node)
-	if !regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`).MatchString(input.Node) {
+	if !proxmoxNodeName.MatchString(input.Node) {
 		writeError(w, http.StatusUnprocessableEntity, "invalid_node", "Select a valid Proxmox server.")
+		return
+	}
+	s.changeServiceMachine(w, r, resource, label, "Move the VM to "+input.Node, func(machine *maintenanceMachine, saved *infrastructureServiceInput) *managedOperationFailure {
+		if machine.Node == input.Node {
+			return &managedOperationFailure{status: http.StatusUnprocessableEntity, code: "already_there", message: fmt.Sprintf("The %s already runs on %s.", label, input.Node)}
+		}
+		machine.Node, saved.Node = input.Node, input.Node
+		return nil
+	})
+}
+
+// changeServiceMachine queues the lifecycle that brings the one VM of a ready service to
+// what change plans for it. The installed service is reused as it is, so its address,
+// credentials and the clusters that use it stay the same. A failed change leaves the
+// service where it was, so it can be tried again.
+func (s *Server) changeServiceMachine(w http.ResponseWriter, r *http.Request, resource domain.ManagedResource, label, title string, change func(*maintenanceMachine, *infrastructureServiceInput) *managedOperationFailure) {
+	if resource.Status != "ready" && resource.Status != "maintenance-failed" {
+		writeError(w, http.StatusConflict, "service_not_ready", "Only a ready "+label+" can change.")
 		return
 	}
 	var saved infrastructureServiceInput
@@ -76,43 +92,41 @@ func (s *Server) moveInfrastructureService(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if len(verified.machines) != 1 {
-		writeError(w, http.StatusConflict, "topology_unavailable", "The "+label+" server must have exactly one VM.")
-		return
-	}
-	if verified.machines[0].Node == input.Node {
-		writeError(w, http.StatusUnprocessableEntity, "already_there", fmt.Sprintf("The %s server already runs on %s.", label, input.Node))
+		writeError(w, http.StatusConflict, "topology_unavailable", "The "+label+" must have exactly one VM.")
 		return
 	}
 	planned := append([]maintenanceMachine(nil), verified.machines...)
-	planned[0].Node = input.Node
+	if failure := change(&planned[0], &saved); failure != nil {
+		failure.write(w)
+		return
+	}
 	verified.reconcile(topology, planned)
 	definition.Stages[machine].Spec, _ = json.Marshal(topology)
-	definition.Stages[machine].Title = "Move the VM to " + input.Node
+	definition.Stages[machine].Title = title
 	validated, failure := s.validatedManagedPipeline(r.Context(), resource.WorkspaceID, definition)
 	if failure != nil {
 		failure.write(w)
 		return
 	}
 	pipeline := domain.Pipeline{ID: id.New("pipe"), WorkspaceID: resource.WorkspaceID, Name: fmt.Sprintf("maintain-%s-%s", resource.ID, id.New("change")), Definition: validated.Definition, Resolution: validated.Resolution, Validation: validated.Validation, Hash: validated.Hash}
-	saved.Node = input.Node
 	desired, _ := json.Marshal(saved)
-	// After a failed move the lifecycle continues from that move, whose service stage is
-	// still the installed one.
+	// After a failed change the lifecycle continues from that change, whose service stage
+	// is still the installed one.
 	current := resource.PipelineRunID
 	if resource.Status == "maintenance-failed" {
 		current = resource.RecreationPipelineRunID
 	}
-	if err := s.store.CreateManagedServiceMove(r.Context(), resource.ID, current, desired, pipeline, pipelineRunForManagedPipeline(pipeline, "Maintain "+resource.Name)); err != nil {
+	if err := s.store.CreateManagedServiceChange(r.Context(), resource.ID, current, desired, pipeline, pipelineRunForManagedPipeline(pipeline, "Maintain "+resource.Name)); err != nil {
 		if errors.Is(err, storage.ErrConflict) {
-			writeError(w, http.StatusConflict, "service_busy", "The "+label+" server is already changing.")
+			writeError(w, http.StatusConflict, "service_busy", "The "+label+" is already changing.")
 		} else {
-			writeError(w, http.StatusInternalServerError, "database_error", "Could not queue the move.")
+			writeError(w, http.StatusInternalServerError, "database_error", "Could not queue the change.")
 		}
 		return
 	}
 	updated, err := s.store.GetManagedResource(r.Context(), resource.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "database_error", "Could not read the moving server.")
+		writeError(w, http.StatusInternalServerError, "database_error", "Could not read the changing "+label+".")
 		return
 	}
 	writeJSON(w, http.StatusAccepted, updated)

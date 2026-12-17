@@ -346,10 +346,22 @@ func (plugin TemplatePlugin) Verify(ctx context.Context, step domain.PlanStep, r
 	return domain.HealthReport{Status: domain.HealthHealthy, Summary: "Proxmox VM template is ready", Checks: map[string]string{"template": "ready", "power": "stopped", "ownership": "verified", "artifact": "verified"}}, nil
 }
 
+// Cleanup removes what a failed run created, or the template a deletion asks for. A failed
+// install from an ISO keeps its VM running instead, so that its console still shows where
+// the installer stopped; deleting the template removes it.
 func (plugin TemplatePlugin) Cleanup(ctx context.Context, step domain.PlanStep, _ json.RawMessage, secrets, connections map[string]json.RawMessage, log plugins.Logger) error {
 	input, connection, err := parseTemplateStep(step, secrets, connections)
 	if err != nil {
 		return err
+	}
+	if !step.Cleanup && input.Action != "delete" && input.fromISO() {
+		kept, err := keptForInspection(ctx, connection, input)
+		if err != nil {
+			return err
+		}
+		if kept {
+			return fmt.Errorf("VM %d was kept running so that its console in Proxmox shows where the install stopped; delete the template in KubePhos to remove it", input.VMID)
+		}
 	}
 	return deleteOwnedTemplate(ctx, connection, input, log)
 }

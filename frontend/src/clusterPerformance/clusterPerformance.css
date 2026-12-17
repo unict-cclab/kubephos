@@ -109,6 +109,11 @@
 .iso-map-legend i { width: 18px; height: 4px; margin-left: 8px; border-radius: 2px; background: var(--speed); }
 .iso-map-legend i.iso-none { height: 0; border-top: 2px dashed var(--speed); border-radius: 0; background: none; }
 .iso-map-legend b { margin-left: 12px; font-weight: 500; }
+.iso-map-failures { display: grid; gap: 4px; margin: 0; padding: 0 14px 12px; list-style: none; color: var(--muted-foreground); font-size: 12px; }
+.iso-map-failures li { display: flex; flex-wrap: wrap; gap: 4px 8px; overflow-wrap: anywhere; }
+.iso-map-failures b { color: var(--foreground); font-weight: 600; }
+.iso-map-failures b::before { content: "× "; color: var(--iso-none); }
+.iso-map-more { font-style: italic; }
 
 /* Capacity: free CPU and memory, one bar per node, whether an application fits. */
 .capacity-overview { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(240px, 1.1fr); gap: 12px; align-items: stretch; }

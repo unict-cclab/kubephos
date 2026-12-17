@@ -191,6 +191,7 @@ func NewServer(store *storage.Store, registry *plugins.Registry, artifactStore *
 	router.HandleFunc("GET /api/v1/infrastructure-services/{id}", server.getInfrastructureService)
 	router.HandleFunc("DELETE /api/v1/infrastructure-services/{id}", server.deleteInfrastructureService)
 	router.HandleFunc("POST /api/v1/infrastructure-services/{id}/move", server.moveInfrastructureService)
+	router.HandleFunc("POST /api/v1/infrastructure-services/{id}/resources", server.resizeInfrastructureService)
 	router.HandleFunc("POST /api/v1/infrastructure-services/{id}/retry", server.retryInfrastructureService)
 	router.HandleFunc("GET /api/v1/infrastructure-services/{id}/ssh-key", server.downloadClusterSSHKey)
 	router.HandleFunc("GET /api/v1/infrastructure-services/{id}/benchmarks", server.listVMBenchmarks)

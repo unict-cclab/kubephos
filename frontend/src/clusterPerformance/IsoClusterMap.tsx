@@ -42,6 +42,11 @@ const pair = (a: string, b: string) => `${a}>${b}`
 const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]
 const speed = (latency?: number): Speed => latency === undefined ? 'none' : latency < 1000 ? 'fast' : latency < 10_000 ? 'medium' : 'slow'
 const roundTrip = (edge: MapEdge) => edge.error ? undefined : edge.latencyMicroseconds ?? 0
+// The failures listed under the map, and why each link has no route: older benchmarks
+// recorded no reason.
+const shownFailures = 6
+const unreachable = 'The clusters could not reach each other'
+const failureReason = (error: string) => error.startsWith(unreachable) ? error.slice(unreachable.length).replace(/^[.:]\s*/, '') || 'No reason recorded: run the benchmark again to see it.' : error
 
 // Areas sit on a grid, in the order of their first cluster; the clusters of an area fill
 // a square of cells.
@@ -170,6 +175,7 @@ export function IsoClusterMap({label, vertices, edges, kind = 'clusters'}: {labe
   const [left, top] = [Math.min(...corners.map(([x]) => x)) - 30, Math.min(...corners.map(([, y]) => y)) - 10]
   const [right, bottom] = [Math.max(...corners.map(([x]) => x)) + 30, Math.max(...corners.map(([, y]) => y)) + 30]
   const machines = current?.machines ?? []
+  const failures = links.filter(edge => edge.error && (!current || edge.from === current.id || edge.to === current.id))
   const viewWidth = (right-left)/zoom, viewHeight = (bottom-top)/zoom
   const reset = () => {setAngle(0);setZoom(1);setPan([0,0])}
   const rotateByKey = (event: KeyboardEvent<SVGSVGElement>) => {
@@ -258,6 +264,10 @@ export function IsoClusterMap({label, vertices, edges, kind = 'clusters'}: {labe
         : nodes ? 'Hover a node to see its links' : 'Hover a cluster to see its links'}</span>
       <span className="iso-map-legend" aria-hidden="true"><i className="iso-fast" />Under 1 ms<i className="iso-medium" />1–10 ms<i className="iso-slow" />Over 10 ms<i className="iso-none" />No route<b>Height: vCPU · width: memory</b></span>
     </figcaption>
+    {failures.length > 0 && <ul className="iso-map-failures" aria-label="Links without a route">
+      {failures.slice(0, shownFailures).map(edge => <li key={pair(edge.from, edge.to)}><b>{shortName(vertexOf.get(edge.from)?.label ?? edge.from, 24)} → {shortName(vertexOf.get(edge.to)?.label ?? edge.to, 24)}</b>{failureReason(edge.error!)}</li>)}
+      {failures.length > shownFailures && <li className="iso-map-more">{failures.length - shownFailures} more without a route{current ? '' : ': hover a cluster to see its own'}</li>}
+    </ul>}
     {/* A table keeps the height of its rows whatever its own height: hide it in a box that does not. */}
     <div className="visually-hidden"><table><caption>{label}</caption><thead><tr><th scope="col">From</th><th scope="col">To</th><th scope="col">Round trip</th><th scope="col">Throughput</th></tr></thead>
       <tbody>{links.map(edge => <tr key={pair(edge.from, edge.to)}><td>{vertexOf.get(edge.from)?.label}</td><td>{vertexOf.get(edge.to)?.label}</td><td>{edge.error ? 'No route' : latencyText(edge.latencyMicroseconds ?? 0)}</td><td>{edge.error ? '—' : `${whole(edge.throughputMbps ?? 0)} Mbit/s`}</td></tr>)}</tbody>

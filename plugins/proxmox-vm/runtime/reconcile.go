@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -238,6 +239,10 @@ func (plugin TopologyPlugin) executeReconcile(ctx context.Context, connection *c
 		}
 		return json.RawMessage(`{"resources":[]}`), nil
 	}
+	previous := map[int]plannedMachine{}
+	for _, m := range input.PreviousMachines {
+		previous[m.VMID] = m
+	}
 	for _, m := range input.Machines {
 		current, err := connection.vm(ctx, m.VMID)
 		if err != nil {
@@ -265,6 +270,12 @@ func (plugin TopologyPlugin) executeReconcile(ctx context.Context, connection *c
 			if err != nil || migrated.Node != m.Node {
 				return nil, fmt.Errorf("VM %d did not reach the destination", m.VMID)
 			}
+			current = migrated
+		}
+		if old, kept := previous[m.VMID]; kept && resized(plannedMachineCapacity(input, old), plannedMachineCapacity(input, m)) {
+			if err := resizeTopologyMachine(ctx, connection, plannedMachineCapacity(input, m), m, current.Status == "running", log); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if err := verifyTopologyGuestAddresses(ctx, connection, input, 3*time.Minute, log); err != nil {
@@ -286,6 +297,31 @@ func (plugin TopologyPlugin) executeReconcile(ctx context.Context, connection *c
 	}
 	result.MachineSet.Spec.Machines = result.MachineSet.Spec.Machines[:desiredCount]
 	return json.Marshal(result)
+}
+
+// resizeTopologyMachine gives a kept VM its planned CPU cores and memory. Proxmox applies
+// them when the VM starts again, so a running VM reboots; its disk, address and access stay.
+func resizeTopologyMachine(ctx context.Context, connection *client, capacity machineCapacity, m plannedMachine, running bool, log plugins.Logger) error {
+	if err := log("info", fmt.Sprintf("Setting %s to %d CPU cores and %d MiB of memory", m.Name, capacity.Cores, capacity.MemoryMiB)); err != nil {
+		return err
+	}
+	path := fmt.Sprintf("/api2/json/nodes/%s/qemu/%d", url.PathEscape(m.Node), m.VMID)
+	if err := connection.run(ctx, m.Node, http.MethodPost, path+"/config", url.Values{"cores": {strconv.Itoa(capacity.Cores)}, "memory": {strconv.Itoa(capacity.MemoryMiB)}}); err != nil {
+		return err
+	}
+	if !running {
+		return nil
+	}
+	if err := log("info", fmt.Sprintf("Restarting %s so that its new resources apply", m.Name)); err != nil {
+		return err
+	}
+	return connection.run(ctx, m.Node, http.MethodPost, path+"/status/reboot", nil)
+}
+
+// resized tells whether a kept VM changes its CPU cores or memory; its disk is never shrunk
+// or grown by a reconcile.
+func resized(previous, planned machineCapacity) bool {
+	return previous.Cores != planned.Cores || previous.MemoryMiB != planned.MemoryMiB
 }
 
 func cleanupReconcileInput(input topologyStepInput) topologyStepInput {

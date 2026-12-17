@@ -298,6 +298,9 @@ type topologyServerMachine struct {
 	ipConfig0   string
 	nameServer  string
 	disk        string
+	cores       string
+	memory      string
+	reboots     int
 }
 
 type fakeSSHAccess struct{}
@@ -428,12 +431,12 @@ func newTopologyServer(t *testing.T, failVMID int) (*httptest.Server, *topologyS
 				return
 			}
 			_ = request.ParseForm()
-			machine.tags = request.Form.Get("tags")
-			machine.description = request.Form.Get("description")
-			machine.ciUser = request.Form.Get("ciuser")
-			machine.sshKeys = request.Form.Get("sshkeys")
-			machine.ipConfig0 = request.Form.Get("ipconfig0")
-			machine.nameServer = request.Form.Get("nameserver")
+			// Like Proxmox, a configuration change sets only the options it names.
+			for option, field := range map[string]*string{"tags": &machine.tags, "description": &machine.description, "ciuser": &machine.ciUser, "sshkeys": &machine.sshKeys, "ipconfig0": &machine.ipConfig0, "nameserver": &machine.nameServer, "cores": &machine.cores, "memory": &machine.memory} {
+				if values, set := request.Form[option]; set {
+					*field = values[0]
+				}
+			}
 			_, _ = response.Write([]byte(`{"data":"UPID:pve:config"}`))
 		case request.Method == http.MethodPut && strings.HasSuffix(request.URL.Path, "/resize"):
 			id := topologyRequestVMID(request.URL.Path)
@@ -448,6 +451,9 @@ func newTopologyServer(t *testing.T, failVMID int) (*httptest.Server, *topologyS
 			id := topologyRequestVMID(request.URL.Path)
 			state.machines[id].status = "running"
 			_, _ = response.Write([]byte(`{"data":"UPID:pve:start"}`))
+		case request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/status/reboot"):
+			state.machines[topologyRequestVMID(request.URL.Path)].reboots++
+			_, _ = response.Write([]byte(`{"data":"UPID:pve:reboot"}`))
 		case request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/status/stop"):
 			id := topologyRequestVMID(request.URL.Path)
 			state.machines[id].status = "stopped"

@@ -1,7 +1,7 @@
 import {describe, expect, it, vi} from 'vitest'
 import {createElement, type ComponentProps} from 'react'
 import {fireEvent, render, screen, within} from '@testing-library/react'
-import {Views, buildRecentActivity, canDeleteKubernetesCluster} from './Views'
+import {Views, buildRecentActivity, canDeleteKubernetesCluster, canDeleteManagedResource} from './Views'
 import type {Application, Experiment, ExperimentConfiguration, ManagedResource} from '../types'
 
 describe('buildRecentActivity', () => {
@@ -35,12 +35,19 @@ describe('canDeleteKubernetesCluster', () => {
   })
 })
 
+describe('canDeleteManagedResource', () => {
+  it('lets failed and finished templates and services be deleted, but not running ones', () => {
+    for (const status of ['ready', 'failed', 'canceled', 'deletion-failed']) expect(canDeleteManagedResource(status)).toBe(true)
+    for (const status of ['provisioning', 'queued', 'deleting']) expect(canDeleteManagedResource(status)).toBe(false)
+  })
+})
+
 function viewProps(view: 'catalog' | 'kubernetes' | 'infrastructure'): ComponentProps<typeof Views> {
   const noop = () => {}
   const asyncNoop = async () => {}
   return {
     view, system: null, pluginRuntime: null, workspaces: [], pipelines: [], pipelineRuns: [], operations: [], artifacts: [], experiments: [], experimentConfigurations: [], plugins: [], pluginPackages: [], pluginImports: [], applications: [], strategies: [], credentials: [], connections: [], machineTemplates: [], infrastructureServices: [], kubernetesClusters: [], resources: [], audit: [], users: [], clusterAssignments: [], adminRequests: [], clusterActions: {}, session: {authenticated: true}, isAdmin: true,
-    changed: asyncNoop, navigate: noop, openOperation: noop, importApplication: noop, deleteApplication: async () => true, addConnection: noop, addMachineTemplate: noop, addInfrastructureService: noop, deleteConnection: asyncNoop, deleteMachineTemplate: asyncNoop, deleteInfrastructureService: asyncNoop, addKubernetesCluster: noop, deleteKubernetesCluster: asyncNoop, recreateKubernetesCluster: asyncNoop,
+    changed: asyncNoop, navigate: noop, openOperation: noop, importApplication: noop, deleteApplication: async () => true, addConnection: noop, addMachineTemplate: noop, addInfrastructureService: noop, deleteConnection: asyncNoop, deleteMachineTemplate: asyncNoop, retryMachineTemplate: asyncNoop, deleteInfrastructureService: asyncNoop, addKubernetesCluster: noop, deleteKubernetesCluster: asyncNoop, recreateKubernetesCluster: asyncNoop,
   }
 }
 

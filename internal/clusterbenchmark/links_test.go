@@ -124,6 +124,10 @@ func TestAnUnreachableClusterIsReportedWithoutFailingTheOthers(t *testing.T) {
 	if links[0].Error != "" || links[1].Error == "" || links[2].Error == "" || links[1].LatencyMicroseconds != 0 {
 		t.Fatalf("links %+v", links)
 	}
+	// The pair keeps what its client reported, not only that it failed.
+	if links[1].Error != "The clusters could not reach each other: could not reach 10.9.0.9:5201: i/o timeout" {
+		t.Fatalf("reason %q", links[1].Error)
+	}
 }
 
 func TestASingleClusterHasNoLinks(t *testing.T) {
