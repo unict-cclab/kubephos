@@ -1,4 +1,4 @@
-import {useId, useRef, useState, type PointerEvent} from 'react'
+import {useId, useRef, useState, type KeyboardEvent, type PointerEvent} from 'react'
 import {shortName, type MapEdge, type MapVertex} from './networkMap'
 import {latencyText, whole} from './performance'
 
@@ -20,6 +20,9 @@ const machineSpots: Point[][] = [[[0, 0]], [[-11, 9], [11, -9]], [[-1, -14], [-1
 const hues = 4
 // Machines of older benchmarks, which did not record memory, are drawn with this much.
 const unknownMemory = 8 * 2 ** 30
+// Dragging the background turns the floor this many degrees a pixel; an arrow key, a step.
+const degreesPerPixel = .4, rotationStep = 15
+const turn = (angle: number) => (angle % 360 + 360) % 360
 
 // The drawing looks down on the floor at an angle: x runs down to the right, y down to the left.
 const projection = (angle: number) => ([x, y]: Point, z = 0): Point => {
@@ -120,7 +123,8 @@ export function IsoClusterMap({label, vertices, edges, kind = 'clusters'}: {labe
   const [angle, setAngle] = useState(0)
   const [zoom, setZoom] = useState(1)
   const [pan, setPan] = useState<Point>([0,0])
-  const drag = useRef<{id: number; x: number; y: number; pan: Point; width: number; height: number} | undefined>(undefined)
+  // Dragging an area or a cluster pans the view; dragging the background turns the floor.
+  const drag = useRef<{id: number; x: number; y: number; mode: 'pan' | 'rotate'; pan: Point; angle: number; width: number; height: number} | undefined>(undefined)
   const {iso, rectangle, depth} = geometry(angle)
   const arrow = `iso-map-arrow-${useId().replace(/[^a-zA-Z0-9]/g, '')}`
   const nodes = kind === 'nodes'
@@ -168,6 +172,12 @@ export function IsoClusterMap({label, vertices, edges, kind = 'clusters'}: {labe
   const machines = current?.machines ?? []
   const viewWidth = (right-left)/zoom, viewHeight = (bottom-top)/zoom
   const reset = () => {setAngle(0);setZoom(1);setPan([0,0])}
+  const rotateByKey = (event: KeyboardEvent<SVGSVGElement>) => {
+    const step = event.key === 'ArrowLeft' ? -rotationStep : event.key === 'ArrowRight' ? rotationStep : 0
+    if (!step) return
+    event.preventDefault()
+    setAngle(value => turn(value + step))
+  }
   const stopDrag = (event: PointerEvent<SVGSVGElement>) => {
     if (drag.current?.id !== event.pointerId) return
     drag.current = undefined
@@ -175,27 +185,28 @@ export function IsoClusterMap({label, vertices, edges, kind = 'clusters'}: {labe
   }
   return <figure className="iso-map">
     <div className="iso-map-controls" role="group" aria-label="Map controls">
-      <button type="button" className="button secondary compact" onClick={()=>setAngle(value=>(value-15)%360)}>Rotate left</button>
-      <button type="button" className="button secondary compact" onClick={()=>setAngle(value=>(value+15)%360)}>Rotate right</button>
       <button type="button" className="button secondary compact" aria-label="Zoom out" disabled={zoom<=.5} onClick={()=>setZoom(value=>Math.max(.5,value/1.25))}>−</button>
       <button type="button" className="button secondary compact" aria-label="Zoom in" disabled={zoom>=3} onClick={()=>setZoom(value=>Math.min(3,value*1.25))}>+</button>
       <button type="button" className="button secondary compact" onClick={reset}>Reset view</button>
     </div>
     <svg viewBox={`${(left+right-viewWidth)/2+pan[0]} ${(top+bottom-viewHeight)/2+pan[1]} ${viewWidth} ${viewHeight}`} role="img" aria-label={label}
+      tabIndex={0} aria-keyshortcuts="ArrowLeft ArrowRight" onKeyDown={rotateByKey}
       onPointerDown={event=>{
         if(event.button!==0) return
         const bounds=event.currentTarget.getBoundingClientRect()
         const scale=Math.min(bounds.width/viewWidth,bounds.height/viewHeight)
         if(!scale) return
-        drag.current={id:event.pointerId,x:event.clientX,y:event.clientY,pan:[...pan],width:1/scale,height:1/scale}
+        const mode=event.target instanceof Element && event.target.closest('.iso-map-area, .iso-map-cluster') ? 'pan' : 'rotate'
+        drag.current={id:event.pointerId,x:event.clientX,y:event.clientY,mode,pan:[...pan],angle,width:1/scale,height:1/scale}
         event.currentTarget.setPointerCapture?.(event.pointerId)
       }}
       onPointerMove={event=>{
         const start=drag.current
         if(!start || start.id!==event.pointerId) return
-        setPan([start.pan[0]-(event.clientX-start.x)*start.width,start.pan[1]-(event.clientY-start.y)*start.height])
+        if(start.mode==='rotate') setAngle(turn(start.angle+(event.clientX-start.x)*degreesPerPixel))
+        else setPan([start.pan[0]-(event.clientX-start.x)*start.width,start.pan[1]-(event.clientY-start.y)*start.height])
       }} onPointerUp={stopDrag} onPointerCancel={stopDrag} onLostPointerCapture={()=>{drag.current=undefined}}>
-      <title>Drag to pan. Use the controls to rotate, zoom or reset the view.</title>
+      <title>Drag the background to rotate, or an area to pan; the arrow keys rotate too.</title>
       {nodes && <defs><marker id={arrow} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L8 4L0 8z" fill="context-stroke" /></marker></defs>}
       {areas.map((area, index) => {
         const within = links.filter(edge => areaOf.get(edge.from) === index && areaOf.get(edge.to) === index)
@@ -247,8 +258,9 @@ export function IsoClusterMap({label, vertices, edges, kind = 'clusters'}: {labe
         : nodes ? 'Hover a node to see its links' : 'Hover a cluster to see its links'}</span>
       <span className="iso-map-legend" aria-hidden="true"><i className="iso-fast" />Under 1 ms<i className="iso-medium" />1–10 ms<i className="iso-slow" />Over 10 ms<i className="iso-none" />No route<b>Height: vCPU · width: memory</b></span>
     </figcaption>
-    <table className="visually-hidden"><caption>{label}</caption><thead><tr><th scope="col">From</th><th scope="col">To</th><th scope="col">Round trip</th><th scope="col">Throughput</th></tr></thead>
+    {/* A table keeps the height of its rows whatever its own height: hide it in a box that does not. */}
+    <div className="visually-hidden"><table><caption>{label}</caption><thead><tr><th scope="col">From</th><th scope="col">To</th><th scope="col">Round trip</th><th scope="col">Throughput</th></tr></thead>
       <tbody>{links.map(edge => <tr key={pair(edge.from, edge.to)}><td>{vertexOf.get(edge.from)?.label}</td><td>{vertexOf.get(edge.to)?.label}</td><td>{edge.error ? 'No route' : latencyText(edge.latencyMicroseconds ?? 0)}</td><td>{edge.error ? '—' : `${whole(edge.throughputMbps ?? 0)} Mbit/s`}</td></tr>)}</tbody>
-    </table>
+    </table></div>
   </figure>
 }

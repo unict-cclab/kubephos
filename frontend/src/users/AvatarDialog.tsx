@@ -1,6 +1,6 @@
 import {useState, type FormEvent} from 'react'
 import {request} from '../api'
-import {randomAvatarSeed} from './avatar'
+import {randomAvatarSeed, similarAvatarSeeds} from './avatar'
 import {ActionIcon} from '../components/ActionIcon'
 import {Dialog} from '../components/Dialog'
 import {ErrorFeedback, useErrorState, useNotifications} from '../components/ToastRegion'
@@ -8,10 +8,9 @@ import {UserAvatar} from './UserAvatar'
 
 const choiceCount = 11
 
-// New avatars drawn at random, after the one picked so far, if any.
+// New avatars drawn at random or, after the one picked so far, avatars that look like it.
 function drawChoices(kept?: string): string[] {
-  const drawn = Array.from({length: choiceCount}, randomAvatarSeed)
-  return kept ? [kept, ...drawn.slice(1)] : drawn
+  return kept ? [kept, ...similarAvatarSeeds(kept, choiceCount - 1)] : Array.from({length: choiceCount}, randomAvatarSeed)
 }
 
 interface Props {

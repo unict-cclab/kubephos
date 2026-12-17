@@ -56,10 +56,56 @@ const frames = ['220 15% 20%', '25 45% 30%', '355 60% 42%', '215 55% 40%', '45 1
 const skins = ['28 70% 86%', '27 60% 76%', '25 50% 65%', '22 45% 53%', '20 42% 41%', '18 40% 30%']
 const hairs = ['25 20% 14%', '22 45% 24%', '26 50% 36%', '14 60% 38%', '42 70% 62%', '0 0% 72%']
 
-export function avatarDesign(seed: string): AvatarDesign {
+// What a seed draws, in the order its generator decides it: changing the order would
+// change every saved avatar.
+interface AvatarTraits {
+  collar: number
+  hairstyle: number
+  parting: boolean
+  brow: boolean
+  glasses: boolean
+  blush: boolean
+  beard: boolean
+  skin: string
+  hair: string
+  shirtHue: number
+  frame: string
+}
+
+function avatarTraits(seed: string): AvatarTraits {
   if (!avatarSeedPattern.test(seed)) throw new Error('Invalid avatar seed')
   const random = generator(seed)
   const pick = <T>(values: T[]) => values[Math.floor(random() * values.length)]
+  const collar = Math.floor(random() * 3)
+  const hairstyle = Math.floor(random() * hairstyles.length)
+  const parting = hairstyle < 3 && random() < .3
+  const brow = random() < .6
+  const glasses = random() < .2
+  const blush = random() < .35
+  const beard = random() < .2
+  const skin = pick(skins)
+  const hair = pick(hairs)
+  const shirtHue = Math.floor(random() * 360)
+  return {collar, hairstyle, parting, brow, glasses, blush, beard, skin, hair, shirtHue, frame: pick(frames)}
+}
+
+// Seeds drawn at random whose portrait looks like the one of seed: the same skin, hair
+// color and hairstyle, with other clothes and details. Random seeds fill in, should the
+// search run out of draws.
+export function similarAvatarSeeds(seed: string, count: number): string[] {
+  const {skin, hair, hairstyle} = avatarTraits(seed)
+  const found = new Set<string>()
+  for (let draw = 0; draw < 50_000 && found.size < count; draw++) {
+    const candidate = randomAvatarSeed()
+    const traits = avatarTraits(candidate)
+    if (candidate !== seed && traits.skin === skin && traits.hair === hair && traits.hairstyle === hairstyle) found.add(candidate)
+  }
+  while (found.size < count) found.add(randomAvatarSeed())
+  return [...found]
+}
+
+export function avatarDesign(seed: string): AvatarDesign {
+  const {collar, hairstyle, parting, brow, glasses, blush, beard, skin, hair, shirtHue, frame} = avatarTraits(seed)
   const parts = new Map<string, Part>()
   const put = (cells: Cells, part: Part, mirror = true) => {
     for (const [x, y] of cells) {
@@ -68,34 +114,28 @@ export function avatarDesign(seed: string): AvatarDesign {
     }
   }
   put(shoulders, 'shirt')
-  const collar = Math.floor(random() * 3)
   if (collar === 1) put([[6, 11]], 'skin')
   if (collar === 2) put([[5, 11], [6, 11]], 'collar')
   put(neck, 'shadow')
   put(ears, 'skin')
   put(face, 'skin')
-  const hairstyle = Math.floor(random() * hairstyles.length)
   put(hairstyles[hairstyle], 'hair')
-  if (hairstyle < 3 && random() < .3) put(sideParting, 'hair', false)
-  if (random() < .6) put([[5, 5]], 'brow')
+  if (parting) put(sideParting, 'hair', false)
+  if (brow) put([[5, 5]], 'brow')
   put([[5, 6]], 'eye')
-  if (random() < .2) {
+  if (glasses) {
     put(glassesFrame, 'frame')
     put(glassesLens, 'lens')
   }
-  if (random() < .35) put([[4, 7]], 'blush')
+  if (blush) put([[4, 7]], 'blush')
   put([[6, 8]], 'shadow')
-  if (random() < .2) put([[4, 8], [5, 9], [6, 9]], 'hair')
+  if (beard) put([[4, 8], [5, 9], [6, 9]], 'hair')
   for (let y = 0; y < avatarGrid; y++) for (let x = 0; x < avatarGrid; x++) {
     if (parts.has(`${x},${y}`)) continue
     const neighbours = [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]].map(([nx, ny]) => parts.get(`${nx},${ny}`))
     if (neighbours.some(part => part && part !== 'outline')) parts.set(`${x},${y}`, 'outline')
   }
-  const skin = pick(skins)
   const [skinHue, skinSaturation, skinLightness] = skin.split(' ').map(parseFloat)
-  const hair = pick(hairs)
-  const shirtHue = Math.floor(random() * 360)
-  const frame = pick(frames)
   const colors: Record<Part, string> = {
     skin: `hsl(${skin})`,
     shadow: `hsl(${skinHue} ${skinSaturation}% ${skinLightness - 14}%)`,

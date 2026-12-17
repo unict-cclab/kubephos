@@ -1,6 +1,7 @@
 import {fireEvent, render, screen, waitFor} from '@testing-library/react'
 import {afterEach, expect, it, vi} from 'vitest'
 import {request} from '../api'
+import {avatarDesign} from './avatar'
 import {AvatarDialog} from './AvatarDialog'
 import {UserAvatar} from './UserAvatar'
 vi.mock('../api', () => ({request: vi.fn()}))
@@ -29,6 +30,9 @@ it('saves an avatar drawn at random and shows others on request', async () => {
   expect((screen.getByRole('radio', {name: 'Avatar 1'}) as HTMLInputElement).value).toBe(seed)
   expect(screen.getByRole('radio', {name: 'Avatar 1'})).toBeChecked()
   expect((screen.getByRole('radio', {name: 'Avatar 2'}) as HTMLInputElement).value).not.toBe(seed)
+  // The others share the skin, the hair color and the hairstyle of the picked one.
+  const look = (value: string) => JSON.stringify(avatarDesign(value).pixels.filter(({x, y}) => y < 3 || (x === 6 && y === 7)).sort((a, b) => a.y - b.y || a.x - b.x))
+  for (const radio of screen.getAllByRole('radio').slice(2) as HTMLInputElement[]) expect(look(radio.value)).toBe(look(seed))
   fireEvent.click(screen.getByRole('button', {name: 'Save'}))
   await waitFor(() => expect(saved).toHaveBeenCalledWith(seed))
   expect(request).toHaveBeenCalledWith('/account/avatar', {method: 'PUT', body: JSON.stringify({avatar: seed})}, 'csrf')

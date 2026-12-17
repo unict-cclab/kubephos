@@ -126,8 +126,11 @@ it('rotates and zooms both maps and restores the initial view',()=>{
   const map=screen.getByRole('img')
   const initial=map.getAttribute('viewBox')
   const building=map.querySelector('.iso-map-building polygon')!.getAttribute('points')
-  fireEvent.click(screen.getByRole('button',{name:'Rotate right'}))
+  fireEvent.keyDown(map,{key:'ArrowRight'})
   expect(map.querySelector('.iso-map-building polygon')!.getAttribute('points')).not.toBe(building)
+  fireEvent.keyDown(map,{key:'ArrowLeft'})
+  expect(map.querySelector('.iso-map-building polygon')!.getAttribute('points')).toBe(building)
+  fireEvent.keyDown(map,{key:'ArrowRight'})
   fireEvent.click(screen.getByRole('button',{name:'Zoom in'}))
   expect(map.getAttribute('viewBox')).not.toBe(initial)
   fireEvent.click(screen.getByRole('button',{name:'Reset view'}))
@@ -147,15 +150,38 @@ it('places metric labels clear of nodes and each other even for coincident ancho
   expect(boxes.slice(0,index).some(other=>intersects(box,other))).toBe(false)
  }
 })
-it('pans by dragging and stops moving when the pointer is released',()=>{
+it('rotates by dragging the background, without panning',()=>{
  render(<NetworkPanel result={single}/>)
  const map=screen.getByRole('img')
  map.getBoundingClientRect=()=>({x:0,y:0,left:0,top:0,right:800,bottom:540,width:800,height:540,toJSON:()=>({})})
  const initial=map.getAttribute('viewBox')
- const pointer=(type:string,x:number,y:number)=>fireEvent(map,Object.assign(new MouseEvent(type,{bubbles:true,button:0,clientX:x,clientY:y}),{pointerId:1}))
+ const building=map.querySelector('.iso-map-building polygon')!.getAttribute('points')
+ const pointer=(type:string,x:number)=>fireEvent(map,Object.assign(new MouseEvent(type,{bubbles:true,button:0,clientX:x,clientY:100}),{pointerId:1}))
+ pointer('pointerdown',100)
+ pointer('pointermove',175)
+ pointer('pointerup',175)
+ const dragged=[map.getAttribute('viewBox'),map.querySelector('.iso-map-building polygon')!.getAttribute('points')]
+ expect(dragged[1]).not.toBe(building)
+ // 75 pixels turn the floor 30°, as two arrow keys do, and the view stays centered.
+ fireEvent.click(screen.getByRole('button',{name:'Reset view'}))
+ expect(map.getAttribute('viewBox')).toBe(initial)
+ fireEvent.keyDown(map,{key:'ArrowRight'})
+ fireEvent.keyDown(map,{key:'ArrowRight'})
+ expect([map.getAttribute('viewBox'),map.querySelector('.iso-map-building polygon')!.getAttribute('points')]).toEqual(dragged)
+})
+
+it('pans by dragging an area and stops moving when the pointer is released',()=>{
+ render(<NetworkPanel result={single}/>)
+ const map=screen.getByRole('img')
+ map.getBoundingClientRect=()=>({x:0,y:0,left:0,top:0,right:800,bottom:540,width:800,height:540,toJSON:()=>({})})
+ const initial=map.getAttribute('viewBox')
+ const building=map.querySelector('.iso-map-building polygon')!.getAttribute('points')
+ const area=map.querySelector('.iso-map-area polygon')!
+ const pointer=(type:string,x:number,y:number)=>fireEvent(type==='pointerdown' ? area : map,Object.assign(new MouseEvent(type,{bubbles:true,button:0,clientX:x,clientY:y}),{pointerId:1}))
  pointer('pointerdown',100,100)
  pointer('pointermove',140,130)
  expect(map.getAttribute('viewBox')).not.toBe(initial)
+ expect(map.querySelector('.iso-map-building polygon')!.getAttribute('points')).toBe(building)
  pointer('pointerup',140,130)
  const moved=map.getAttribute('viewBox')
  pointer('pointermove',200,200)
