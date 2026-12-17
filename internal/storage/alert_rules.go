@@ -277,3 +277,39 @@ func (s *Store) ReconcileAlertRules(ctx context.Context, evaluate func(AlertRule
 	}
 	return tx.Commit(ctx)
 }
+
+// QueueAlertRuleTest uses the delivery queue without advancing incident state.
+func (s *Store) QueueAlertRuleTest(ctx context.Context, rule string) (int64, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
+	var name string
+	err = tx.QueryRow(ctx, `SELECT name FROM alert_rules WHERE id=$1 FOR UPDATE`, rule).Scan(&name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	if err != nil {
+		return 0, err
+	}
+	var recent bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM telegram_outbox WHERE alert_rule_id=$1 AND event='test' AND created_at>now()-interval '30 seconds')`, rule).Scan(&recent); err != nil {
+		return 0, err
+	}
+	if recent {
+		return 0, ErrConflict
+	}
+	result, err := tx.Exec(ctx, `INSERT INTO telegram_outbox(id,user_id,event,alert_rule_id,alert_body)
+ SELECT $1||'_'||p.user_id,p.user_id,'test',$2,$3
+ FROM alert_rule_recipients a JOIN users u ON u.id=a.user_id AND u.enabled
+ JOIN telegram_preferences p ON p.user_id=u.id AND p.enabled AND p.chat_id IS NOT NULL
+ WHERE a.rule_id=$2 AND EXISTS(SELECT 1 FROM telegram_integration WHERE enabled)`, id.New("alerttest"), rule, fmt.Sprintf("KubePhos · Test\n%s\nThis is a test notification.", name))
+	if err != nil {
+		return 0, err
+	}
+	if result.RowsAffected() == 0 {
+		return 0, ErrConflict
+	}
+	return result.RowsAffected(), tx.Commit(ctx)
+}

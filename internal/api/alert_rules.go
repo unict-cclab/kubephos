@@ -116,3 +116,19 @@ func (s *Server) deleteAlertRule(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]bool{"deleted": true})
 }
+
+func (s *Server) testAlertRule(w http.ResponseWriter, r *http.Request) {
+	if !alertAdmin(w, r) {
+		return
+	}
+	count, err := s.store.QueueAlertRuleTest(r.Context(), r.PathValue("id"))
+	if errors.Is(err, storage.ErrNotFound) {
+		writeError(w, 404, "not_found", "Alert rule not found.")
+	} else if errors.Is(err, storage.ErrConflict) {
+		writeError(w, 409, "test_unavailable", "Enable Telegram for at least one recipient and wait 30 seconds between tests.")
+	} else if err != nil {
+		writeError(w, 500, "database_error", "Could not queue the test notification.")
+	} else {
+		writeJSON(w, 202, map[string]any{"queued": true, "recipients": count})
+	}
+}

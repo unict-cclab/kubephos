@@ -26,6 +26,7 @@ const emptyRule = (): Rule => ({id: '', name: '', enabled: true, notifyRecovery:
 export function AlertRulesView({session}: {session: Session}) {
  const [rules, setRules] = useState<Rule[]>()
  const [options, setOptions] = useState<Options>()
+ const [testing, setTesting] = useState<string>()
  const [editing, setEditing] = useState<Rule>()
  const [error, setError] = useErrorState()
  const notifications = useNotifications()
@@ -37,6 +38,15 @@ export function AlertRulesView({session}: {session: Session}) {
   } catch (cause) {if (!signal?.aborted) setError(cause instanceof Error ? cause.message : 'Could not load alert rules.')}
  }
  useEffect(() => {const controller = new AbortController(); void load(controller.signal); return () => controller.abort()}, [])
+ const test = async (rule: Rule) => {
+  if (testing) return
+  setTesting(rule.id)
+  try {
+   const result = await request<{recipients: number}>(path+'/'+rule.id+'/test', {method: 'POST'}, session.csrfToken)
+   notifications?.notify(`Test notification queued for ${result.recipients} ${result.recipients===1 ? 'recipient' : 'recipients'}.`, 'success')
+  } catch (cause) {setError(cause instanceof Error ? cause.message : 'Could not queue the test notification.')}
+  finally {setTesting(undefined)}
+ }
  const remove = async (rule: Rule) => {
   if (!await confirmAction(`Delete alert rule “${rule.name}”?`, {title: 'Delete alert rule', label: 'Delete'})) return
   try {await request(path+'/'+rule.id, {method: 'DELETE'}, session.csrfToken); await load(); notifications?.notify('Alert rule deleted.', 'success')}
@@ -51,7 +61,7 @@ export function AlertRulesView({session}: {session: Session}) {
    {label: 'Resources', render: r => r.selectors.map(s => `${kinds[s.kind]}${s.ids.length ? ` (${s.ids.length})` : ' · All'}`).join(', ')},
    {label: 'Condition', render: () => 'Availability'},
    {label: 'Recipients', render: r => r.recipientIds.map(id => options?.recipients.find(u => u.id===id)?.name ?? 'Unavailable recipient').join(', ')},
-  ]} actions={r => <><button className="button secondary compact" onClick={() => {void load(); setEditing(structuredClone(r))}}>Edit</button><button className="button danger compact" onClick={() => void remove(r)}>Delete</button></>}/>}
+  ]} actions={r => <><button className="button secondary compact" disabled={!!testing} onClick={() => void test(r)}>{testing===r.id ? 'Testing…' : 'Test'}</button><button className="button secondary compact" onClick={() => {void load(); setEditing(structuredClone(r))}}>Edit</button><button className="button danger compact" onClick={() => void remove(r)}>Delete</button></>}/>}
   {editing && options && <AlertRuleForm initial={editing} options={options} session={session} close={() => setEditing(undefined)} saved={async () => {setEditing(undefined); await load(); notifications?.notify('Alert rule saved.', 'success')}}/>}
  </>
 }

@@ -63,3 +63,18 @@ it('returns to the resource type with an incomplete selection',async()=>{
  expect(screen.getByText('Select at least one resource in Proxmox connections.')).toBeVisible()
  expect(vi.mocked(request).mock.calls.some(([,options])=>options?.method==='POST')).toBe(false)
 })
+it('tests a saved rule once while the request is pending, including disabled rules',async()=>{
+ let finish: (value: never) => void = () => {}
+ vi.mocked(request).mockImplementation(async (url,options) => {
+  if (url===path+'/options') return {targets:[],recipients:[{id:'alice',name:'Alice'}]} as never
+  if (options?.method==='POST') return await new Promise(resolve => {finish=resolve}) as never
+  return {items:[{id:'rule',name:'Availability',enabled:false,active:false,selectors:[],recipientIds:['alice']}]} as never
+ })
+ render(<AlertRulesView session={session}/>)
+ fireEvent.click(await screen.findByRole('button',{name:'Test'}))
+ expect(screen.getByRole('button',{name:'Testing…'})).toBeDisabled()
+ expect(request).toHaveBeenCalledWith(path+'/rule/test',{method:'POST'},'csrf')
+ finish({queued:true,recipients:1} as never)
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Test'})).toBeEnabled())
+ expect(vi.mocked(request).mock.calls.filter(([,options])=>options?.method==='POST')).toHaveLength(1)
+})

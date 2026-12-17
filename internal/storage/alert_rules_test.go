@@ -159,3 +159,51 @@ func TestAlertScopeAndRecipientValidation(t *testing.T) {
 		t.Fatal("duplicate recipient accepted")
 	}
 }
+
+func TestAlertRuleTestIsRateLimitedAndDoesNotChangeIncident(t *testing.T) {
+	s, r := alertStore(t)
+	ctx := context.Background()
+	r.Enabled = false // A disabled rule can be tested before it is activated.
+	if err := s.SaveAlertRule(ctx, r, "admin", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.QueueAlertRuleTest(ctx, "missing"); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
+	n, err := s.QueueAlertRuleTest(ctx, r.ID)
+	if err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	if _, err = s.QueueAlertRuleTest(ctx, r.ID); !errors.Is(err, ErrConflict) {
+		t.Fatal("test not rate limited", err)
+	}
+	var states int
+	if err = s.pool.QueryRow(ctx, `SELECT count(*) FROM alert_rule_states`).Scan(&states); err != nil || states != 0 {
+		t.Fatal("test changed incident state", states, err)
+	}
+	d, err := s.ClaimTelegramDelivery(ctx, "worker", 77)
+	if err != nil || d.Event != "test" || !strings.Contains(d.AlertBody, r.Name) || !strings.Contains(d.AlertBody, "Test") {
+		t.Fatal(d, err)
+	}
+	if err = s.FinishTelegramDelivery(ctx, d, "", 0, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.pool.Exec(ctx, `UPDATE telegram_outbox SET created_at=now()-interval '31 seconds'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.QueueAlertRuleTest(ctx, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.UpdateTelegramPreferences(ctx, "alice", false, true, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.ClaimTelegramDelivery(ctx, "worker", 77); !errors.Is(err, ErrNotFound) {
+		t.Fatal("disabled recipient received test", err)
+	}
+	if err = s.DeleteAlertRule(ctx, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.pool.QueryRow(ctx, `SELECT count(*) FROM telegram_outbox`).Scan(&states); err != nil || states != 0 {
+		t.Fatal("test queue not deleted with rule", states, err)
+	}
+}

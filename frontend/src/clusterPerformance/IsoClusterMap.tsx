@@ -1,5 +1,5 @@
-import {useState} from 'react'
-import {shortName, type MapEdge, type MapVertex} from './NetworkMap'
+import {useId, useRef, useState, type PointerEvent} from 'react'
+import {shortName, type MapEdge, type MapVertex} from './networkMap'
 import {latencyText, whole} from './performance'
 
 // A machine of a cluster: its vCPUs and the memory its pods may use, when known.
@@ -22,11 +22,20 @@ const hues = 4
 const unknownMemory = 8 * 2 ** 30
 
 // The drawing looks down on the floor at an angle: x runs down to the right, y down to the left.
-const iso = ([x, y]: Point, z = 0): Point => [(x - y) * .866, (x + y) * .5 - z]
+const projection = (angle: number) => ([x, y]: Point, z = 0): Point => {
+  const radians = angle * Math.PI / 180
+  const rx = x * Math.cos(radians) - y * Math.sin(radians)
+  const ry = x * Math.sin(radians) + y * Math.cos(radians)
+  return [(rx - ry) * .866, (rx + ry) * .5 - z]
+}
 const points = (corners: Point[]) => corners.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ')
-const rectangle = ([x0, y0]: Point, [x1, y1]: Point, z = 0) => [iso([x0, y0], z), iso([x1, y0], z), iso([x1, y1], z), iso([x0, y1], z)]
-const depth = ([x, y]: Point) => x + y
-const pair = (a: string, b: string) => a < b ? `${a}\n${b}` : `${b}\n${a}`
+function geometry(angle: number) {
+  const iso = projection(angle)
+  const rectangle = ([x0, y0]: Point, [x1, y1]: Point, z = 0) => [iso([x0, y0], z), iso([x1, y0], z), iso([x1, y1], z), iso([x0, y1], z)]
+  const depth = (at: Point) => iso(at)[1]
+  return {iso, rectangle, depth}
+}
+const pair = (a: string, b: string) => `${a}>${b}`
 const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]
 const speed = (latency?: number): Speed => latency === undefined ? 'none' : latency < 1000 ? 'fast' : latency < 10_000 ? 'medium' : 'slow'
 const roundTrip = (edge: MapEdge) => edge.error ? undefined : edge.latencyMicroseconds ?? 0
@@ -53,19 +62,20 @@ function layout(vertices: ClusterVertex[]) {
 
 // A machine as a building: taller with more vCPUs, wider with more memory, on a square
 // root scale so that a large machine does not crush the others.
-function Building({at: [x, y], machine, scale}: {at: Point; machine: ClusterMachine; scale: number}) {
+function Building({at: [x, y], machine, scale, angle}: {at: Point; machine: ClusterMachine; scale: number; angle: number}) {
+  const {iso, rectangle, depth} = geometry(angle)
   const height = (8 + 6.5 * Math.sqrt(Math.max(machine.threads, 1))) * scale
   const half = (3.5 + 1.3 * Math.sqrt((machine.memoryBytes || unknownMemory) / 2 ** 30)) * scale
   const floors: number[] = []
   for (let z = 6; z < height - 3; z += 6) floors.push(z)
+  const corners: Point[] = [[x-half,y-half],[x+half,y-half],[x+half,y+half],[x-half,y+half]]
+  const sides = corners.map((a,index) => ({a,b:corners[(index+1)%4],index})).sort((a,b)=>depth(a.a)+depth(a.b)-depth(b.a)-depth(b.b))
   return <g className="iso-map-building">
-    <polygon className="iso-map-left" points={points([iso([x - half, y + half]), iso([x + half, y + half]), iso([x + half, y + half], height), iso([x - half, y + half], height)])} />
-    <polygon className="iso-map-right" points={points([iso([x + half, y - half]), iso([x + half, y + half]), iso([x + half, y + half], height), iso([x + half, y - half], height)])} />
-    <polygon className="iso-map-top" points={points(rectangle([x - half, y - half], [x + half, y + half], height))} />
-    {floors.map(z => {
-      const [x1, y1] = iso([x - half + 2, y + half], z), [x2, y2] = iso([x + half - 2, y + half], z)
-      return <line key={z} x1={x1} y1={y1} x2={x2} y2={y2} />
-    })}
+    {sides.map(({a,b,index})=><g key={index}>
+      <polygon className={index%2 ? 'iso-map-right' : 'iso-map-left'} points={points([iso(a),iso(b),iso(b,height),iso(a,height)])}/>
+      {floors.map(z=>{const [x1,y1]=iso(a,z),[x2,y2]=iso(b,z);return <line key={z} x1={x1} y1={y1} x2={x2} y2={y2}/>})}
+    </g>)}
+    <polygon className="iso-map-top" points={points(rectangle([x-half,y-half],[x+half,y+half],height))}/>
   </g>
 }
 
@@ -75,18 +85,45 @@ function arc([x1, y1]: Point, [x2, y2]: Point, lift: number) {
   return {path: `M${x1} ${y1}Q${control[0]} ${control[1]} ${x2} ${y2}`, middle: [(x1 + 2 * control[0] + x2) / 4, (y1 + 2 * control[1] + y2) / 4] as Point}
 }
 
-function Pill({at: [x, y], latency, width = 68}: {at: Point; latency?: number; width?: number}) {
+function Pill({at: [x, y], latency, throughput, width = 68}: {at: Point; latency?: number; throughput?: number; width?: number}) {
   return <g className={`iso-map-pill iso-${speed(latency)}`} transform={`translate(${x} ${y})`}>
-    <rect x={-width / 2} y={-11} width={width} height={22} rx={11} />
+    <rect x={-width / 2} y={-11} width={width} height={throughput === undefined ? 22 : 36} rx={11} />
     <text y={4}>{latency === undefined ? '× No route' : latencyText(latency)}</text>
+    {throughput !== undefined && <text className="iso-map-throughput" y={18}>{whole(throughput)} Mbit/s</text>}
   </g>
+}
+
+type LabelBox = {x: number; y: number; width: number; height: number}
+const overlaps = (a: LabelBox, b: LabelBox) => a.x < b.x+b.width+6 && a.x+a.width+6 > b.x && a.y < b.y+b.height+6 && a.y+a.height+6 > b.y
+// Search near each route, reserving room for both buildings and earlier labels.
+export function placeMapLabels(anchors: Point[], width: number, height: number, obstacles: LabelBox[]): Point[] {
+  const occupied = [...obstacles]
+  return anchors.map(([x,y])=>{
+    for(let ring=0; ;ring++) {
+      for(let dx=-ring;dx<=ring;dx++) for(let dy=-ring;dy<=ring;dy++) {
+        if(Math.max(Math.abs(dx),Math.abs(dy))!==ring) continue
+        const at: Point=[x+dx*(width+12),y+dy*(height+12)]
+        const box={x:at[0]-width/2,y:at[1]-11,width,height}
+        if(occupied.some(other=>overlaps(box,other))) continue
+        occupied.push(box)
+        return at
+      }
+    }
+  })
 }
 
 // The network between the clusters of a multi cluster environment, seen from above at an
 // angle: each area is an island in its own hue holding its clusters, each machine a
 // building sized by its resources. Arcs between the areas carry their median round trip,
 // colored by speed; over a cluster, its own links replace them.
-export function IsoClusterMap({label, vertices, edges}: {label: string; vertices: ClusterVertex[]; edges: MapEdge[]}) {
+export function IsoClusterMap({label, vertices, edges, kind = 'clusters'}: {label: string; vertices: ClusterVertex[]; edges: MapEdge[]; kind?: 'clusters' | 'nodes'}) {
+  const [angle, setAngle] = useState(0)
+  const [zoom, setZoom] = useState(1)
+  const [pan, setPan] = useState<Point>([0,0])
+  const drag = useRef<{id: number; x: number; y: number; pan: Point; width: number; height: number} | undefined>(undefined)
+  const {iso, rectangle, depth} = geometry(angle)
+  const arrow = `iso-map-arrow-${useId().replace(/[^a-zA-Z0-9]/g, '')}`
+  const nodes = kind === 'nodes'
   const [selected, setSelected] = useState<string>()
   const {areas, spots} = layout(vertices)
   const links = edges.filter(edge => spots.has(edge.from) && spots.has(edge.to) && edge.from !== edge.to)
@@ -101,12 +138,65 @@ export function IsoClusterMap({label, vertices, edges}: {label: string; vertices
     const measured = between.flatMap(edge => edge.error ? [] : [roundTrip(edge)!])
     return {key: `${from.name}\n${to.name}`, pairs: between.length, latency: measured.length ? median(measured) : undefined, ...arc(middle(from), middle(to), 70 + 45 * step)}
   })).filter(route => route.pairs)
-  const corners = areas.flatMap(area => [...rectangle(area.from, area.to, 150), ...rectangle(area.from, area.to), iso([area.from[0], area.to[1] + 70])])
+  const detailedLinks = links.map(edge => {
+        const from = hub(edge.from), to = hub(edge.to)
+        const route = arc(from, to, 24 + Math.hypot(to[0] - from[0], to[1] - from[1]) * .15)
+        // Reciprocal node measurements stay separate, including their direction.
+        if (nodes && links.some(other => other.from === edge.to && other.to === edge.from)) {
+          const dx = to[0]-from[0], dy = to[1]-from[1], length = Math.hypot(dx,dy)
+          const control: Point = [(from[0]+to[0])/2-dy/length*65, (from[1]+to[1])/2+dx/length*65-35]
+          route.path = `M${from[0]} ${from[1]}Q${control[0]} ${control[1]} ${to[0]} ${to[1]}`
+          route.middle = [(from[0]+2*control[0]+to[0])/4,(from[1]+2*control[1]+to[1])/4]
+        }
+        return {edge,...route}
+  })
+  const obstacles = vertices.map(vertex=>{
+    const at=iso(spots.get(vertex.id)!)
+    const height=Math.max(0,...vertex.machines.map(machine=>8+6.5*Math.sqrt(Math.max(machine.threads,1))))+35
+    return {x:at[0]-62,y:at[1]-height,width:124,height:height+12}
+  })
+  const badgeWidth=nodes ? 86 : 68, badgeHeight=nodes ? 36 : 22
+  const shownLinks=detailedLinks.filter(({edge})=>current ? edge.from===current.id || edge.to===current.id : nodes)
+  const overviewBadges=nodes ? [] : placeMapLabels(routes.map(route=>route.middle),badgeWidth,badgeHeight,obstacles)
+  const focusedBadges=new Map(vertices.map(vertex=>[vertex.id,placeMapLabels(detailedLinks.filter(({edge})=>edge.from===vertex.id || edge.to===vertex.id).map(route=>route.middle),badgeWidth,badgeHeight,obstacles)]))
+  const badges=current ? focusedBadges.get(current.id)! : overviewBadges
+  // Reserve every focus layout up front: hovering must not move the figure beneath the pointer.
+  const reservedBadges=[...overviewBadges,...[...focusedBadges.values()].flat()]
+  const corners = [...areas.flatMap(area => [...rectangle(area.from, area.to, nodes ? 90 : 150), ...rectangle(area.from, area.to), iso([area.from[0], area.to[1] + 70])]), ...reservedBadges.flatMap(([x,y]): Point[]=>[[x-badgeWidth/2-8,y-18],[x+badgeWidth/2+8,y+badgeHeight+8]])]
   const [left, top] = [Math.min(...corners.map(([x]) => x)) - 30, Math.min(...corners.map(([, y]) => y)) - 10]
   const [right, bottom] = [Math.max(...corners.map(([x]) => x)) + 30, Math.max(...corners.map(([, y]) => y)) + 30]
   const machines = current?.machines ?? []
+  const viewWidth = (right-left)/zoom, viewHeight = (bottom-top)/zoom
+  const reset = () => {setAngle(0);setZoom(1);setPan([0,0])}
+  const stopDrag = (event: PointerEvent<SVGSVGElement>) => {
+    if (drag.current?.id !== event.pointerId) return
+    drag.current = undefined
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
+  }
   return <figure className="iso-map">
-    <svg viewBox={`${left} ${top} ${right - left} ${bottom - top}`} role="img" aria-label={label}>
+    <div className="iso-map-controls" role="group" aria-label="Map controls">
+      <button type="button" className="button secondary compact" onClick={()=>setAngle(value=>(value-15)%360)}>Rotate left</button>
+      <button type="button" className="button secondary compact" onClick={()=>setAngle(value=>(value+15)%360)}>Rotate right</button>
+      <button type="button" className="button secondary compact" aria-label="Zoom out" disabled={zoom<=.5} onClick={()=>setZoom(value=>Math.max(.5,value/1.25))}>−</button>
+      <button type="button" className="button secondary compact" aria-label="Zoom in" disabled={zoom>=3} onClick={()=>setZoom(value=>Math.min(3,value*1.25))}>+</button>
+      <button type="button" className="button secondary compact" onClick={reset}>Reset view</button>
+    </div>
+    <svg viewBox={`${(left+right-viewWidth)/2+pan[0]} ${(top+bottom-viewHeight)/2+pan[1]} ${viewWidth} ${viewHeight}`} role="img" aria-label={label}
+      onPointerDown={event=>{
+        if(event.button!==0) return
+        const bounds=event.currentTarget.getBoundingClientRect()
+        const scale=Math.min(bounds.width/viewWidth,bounds.height/viewHeight)
+        if(!scale) return
+        drag.current={id:event.pointerId,x:event.clientX,y:event.clientY,pan:[...pan],width:1/scale,height:1/scale}
+        event.currentTarget.setPointerCapture?.(event.pointerId)
+      }}
+      onPointerMove={event=>{
+        const start=drag.current
+        if(!start || start.id!==event.pointerId) return
+        setPan([start.pan[0]-(event.clientX-start.x)*start.width,start.pan[1]-(event.clientY-start.y)*start.height])
+      }} onPointerUp={stopDrag} onPointerCancel={stopDrag} onLostPointerCapture={()=>{drag.current=undefined}}>
+      <title>Drag to pan. Use the controls to rotate, zoom or reset the view.</title>
+      {nodes && <defs><marker id={arrow} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L8 4L0 8z" fill="context-stroke" /></marker></defs>}
       {areas.map((area, index) => {
         const within = links.filter(edge => areaOf.get(edge.from) === index && areaOf.get(edge.to) === index)
         const inside = within.flatMap(edge => edge.error ? [] : [roundTrip(edge)!])
@@ -114,11 +204,10 @@ export function IsoClusterMap({label, vertices, edges}: {label: string; vertices
         const [x0, y0] = area.from, [x1, y1] = area.to
         const [lx, ly] = iso([(x0 + x1) / 2, y1], -thickness)
         return <g key={area.name} className={`iso-map-area ${area.hue}`}>
-          <polygon className="iso-map-left" points={points([iso([x0, y1]), iso([x1, y1]), iso([x1, y1], -thickness), iso([x0, y1], -thickness)])} />
-          <polygon className="iso-map-right" points={points([iso([x1, y0]), iso([x1, y1]), iso([x1, y1], -thickness), iso([x1, y0], -thickness)])} />
+          {([[x0,y0],[x1,y0],[x1,y1],[x0,y1]] as Point[]).map((a,index,all)=>({a,b:all[(index+1)%4],index})).sort((a,b)=>depth(a.a)+depth(a.b)-depth(b.a)-depth(b.b)).map(({a,b,index})=><polygon key={index} className={index%2 ? 'iso-map-right' : 'iso-map-left'} points={points([iso(a),iso(b),iso(b,-thickness),iso(a,-thickness)])}/>)}
           <polygon className="iso-map-top" points={points(rectangle(area.from, area.to))} />
           {area.name && <text className="iso-map-area-name" x={lx - 16} y={ly + 24}>{shortName(area.name, 28)}</text>}
-          {within.length > 0 && <text className="iso-map-inside" x={lx - 16} y={ly + 40}>
+          {!nodes && within.length > 0 && <text className="iso-map-inside" x={lx - 16} y={ly + 40}>
             <tspan className={`iso-${speed(inside.length ? median(inside) : undefined)}`}>● </tspan>
             {inside.length ? `inside ${latencyText(median(inside))}` : 'inside'}{unreachable > 0 && ` · ${unreachable} no route`}
           </text>}
@@ -137,28 +226,25 @@ export function IsoClusterMap({label, vertices, edges}: {label: string; vertices
         return <g key={vertex.id} className={`iso-map-cluster ${hue}${vertex.id === current?.id ? ' iso-map-active' : ''}`} tabIndex={0} role="button" aria-pressed={vertex.id === current?.id} aria-label={`${vertex.label}${vertex.detail ? `, ${vertex.detail}` : ''}`} onMouseEnter={choose} onMouseLeave={leave} onFocus={choose} onBlur={leave}>
           <title>{vertex.area ? `${vertex.label} · ${vertex.area}` : vertex.label}</title>
           <polygon className="iso-map-pad" points={points(rectangle([spot[0] - pad, spot[1] - pad], [spot[0] + pad, spot[1] + pad]))} />
-          {placed.sort((a, b) => depth(a.at) - depth(b.at)).map(({at, machine}) => <Building key={at.join()} at={at} machine={machine} scale={scale} />)}
+          {placed.sort((a, b) => depth(a.at) - depth(b.at)).map(({at, machine}) => <Building key={at.join()} at={at} machine={machine} scale={scale} angle={angle} />)}
           <text className="iso-map-name" x={tx} y={ty}>{shortName(vertex.label, 18)}</text>
         </g>
       })}
       {/* Routes fly above the clusters, so that no building hides their round trip. */}
       <g className={current ? 'iso-map-routes iso-map-faded' : 'iso-map-routes'}>
         {routes.map(route => <path key={route.key} className={`iso-map-route iso-${speed(route.latency)}`} d={route.path} strokeWidth={1.5 + Math.sqrt(route.pairs) * 1.6} />)}
-        {!current && routes.map(route => <Pill key={route.key} at={route.middle} latency={route.latency} />)}
+        {!current && routes.map((route,index) => <Pill key={route.key} at={badges[index]} latency={route.latency} />)}
       </g>
-      {current && links.filter(edge => edge.from === current.id || edge.to === current.id).map(edge => {
-        const from = hub(current.id), to = hub(edge.from === current.id ? edge.to : edge.from)
-        const route = arc(from, to, 24 + Math.hypot(to[0] - from[0], to[1] - from[1]) * .15)
-        return <g key={pair(edge.from, edge.to)}>
-          <path className={`iso-map-link iso-${speed(roundTrip(edge))}`} d={route.path} />
-          <Pill at={route.middle} latency={roundTrip(edge)} width={62} />
-        </g>
-      })}
+      {shownLinks.map(({edge,path,middle},index) => <g key={pair(edge.from,edge.to)}>
+        <title>{`${vertexOf.get(edge.from)?.label} → ${vertexOf.get(edge.to)?.label}: ${edge.error || `${latencyText(edge.latencyMicroseconds ?? 0)}, ${whole(edge.throughputMbps ?? 0)} Mbit/s`}`}</title>
+        <path className={`iso-map-link iso-${speed(roundTrip(edge))}`} d={path} markerEnd={nodes ? `url(#${arrow})` : undefined}/>
+        {current && <><line className="iso-map-label-leader" x1={middle[0]} y1={middle[1]} x2={badges[index][0]} y2={badges[index][1]}/><Pill at={badges[index]} latency={roundTrip(edge)} throughput={nodes && !edge.error ? edge.throughputMbps : undefined} width={badgeWidth}/></>}
+      </g>)}
     </svg>
     <figcaption>
       <span className="iso-map-caption">{current
-        ? `${current.label}${current.area ? ` · ${current.area}` : ''} · ${machines.length} ${machines.length === 1 ? 'node' : 'nodes'} · ${machines.reduce((total, machine) => total + machine.threads, 0)} vCPU${machines.every(machine => machine.memoryBytes) ? ` · ${Math.round(machines.reduce((total, machine) => total + machine.memoryBytes!, 0) / 2 ** 30)} GiB` : ''}`
-        : 'Hover a cluster to see its links'}</span>
+        ? `${current.label}${current.area ? ` · ${current.area}` : ''}${nodes ? '' : ` · ${machines.length} ${machines.length === 1 ? 'node' : 'nodes'}`} · ${machines.reduce((total, machine) => total + machine.threads, 0)} vCPU${machines.every(machine => machine.memoryBytes) ? ` · ${Math.round(machines.reduce((total, machine) => total + machine.memoryBytes!, 0) / 2 ** 30)} GiB` : ''}`
+        : nodes ? 'Hover a node to see its links' : 'Hover a cluster to see its links'}</span>
       <span className="iso-map-legend" aria-hidden="true"><i className="iso-fast" />Under 1 ms<i className="iso-medium" />1–10 ms<i className="iso-slow" />Over 10 ms<i className="iso-none" />No route<b>Height: vCPU · width: memory</b></span>
     </figcaption>
     <table className="visually-hidden"><caption>{label}</caption><thead><tr><th scope="col">From</th><th scope="col">To</th><th scope="col">Round trip</th><th scope="col">Throughput</th></tr></thead>

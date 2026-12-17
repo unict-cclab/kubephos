@@ -340,8 +340,11 @@ other down; a benchmark may take 20 minutes per member, and 20 more. The
 namespace is removed afterwards. On shared Proxmox
 servers results vary with the load of other VMs: compare several runs.
 
-The **Network** schematic draws each node towards the next one with its median round
-trip and throughput. In a multi cluster environment it first draws the clusters from
+The **Network** view uses an isometric map for both single and multi cluster
+benchmarks. Hover or focus a node to see the median round trip and throughput of its
+measured links. Controls rotate, zoom and reset the view; dragging pans the map.
+Labels avoid buildings and each other, and selecting a node keeps the framing stable.
+In a multi cluster environment it first draws the clusters from
 above, at an angle: the clusters of one connection share an area, an island in its own
 color, and each node is a building, taller with more vCPUs and wider with more memory.
 Arcs between the areas carry the median round trip of their pairs, green under 1 ms,

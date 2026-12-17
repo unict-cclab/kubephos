@@ -1,9 +1,9 @@
 import {useId, useRef, useState, type KeyboardEvent} from 'react'
 import {IsoClusterMap, type ClusterVertex} from './IsoClusterMap'
-import {NetworkMap, maxMapVertices, type MapEdge, type MapVertex} from './NetworkMap'
+import {maxMapVertices, type MapEdge} from './networkMap'
 import type {BenchmarkResult} from './performance'
 
-type View = {id: string; title: string; label: string; edges: MapEdge[]} & ({kind: 'clusters'; vertices: ClusterVertex[]} | {kind: 'nodes'; vertices: MapVertex[]})
+type View = {id: string; title: string; label: string; edges: MapEdge[]; kind: 'clusters' | 'nodes'; vertices: ClusterVertex[]}
 
 const mean = (values: number[]) => Math.round(values.reduce((sum, value) => sum + value, 0) / values.length)
 
@@ -30,7 +30,7 @@ export function networkViews(result: BenchmarkResult): View[] {
     if (nodes.length < 2 || nodes.length > maxMapVertices || !nodes.some(node => node.network)) continue
     views.push({
       id: `nodes-${group.prefix || 'all'}`, title: `${group.name} nodes`, label: `Network between the nodes${members.length > 1 ? ` of ${group.name}` : ''}`, kind: 'nodes',
-      vertices: nodes.map(node => ({id: node.name, label: node.name.slice(group.prefix.length), detail: `score ${node.scores.overall}`})),
+      vertices: nodes.map(node => ({id: node.name, label: node.name.slice(group.prefix.length), detail: `score ${node.scores.overall}`, machines: [{threads: node.machine.threads, memoryBytes: node.memoryBytes}], area: ''})),
       edges: nodes.filter(node => node.network).map(node => ({from: node.name, to: group.prefix + node.network!.peer, latencyMicroseconds: node.network!.latencyMicroseconds, throughputMbps: node.network!.throughputMbps})),
     })
   }
@@ -60,9 +60,7 @@ export function NetworkPanel({result}: {result: BenchmarkResult}) {
     </div>
     {views.length > 1 && <div className="network-tabs" role="tablist" aria-label="Network views" ref={list}>{views.map((view, index) => <button key={view.id} type="button" role="tab" id={`${id}-${view.id}`} aria-controls={`${id}-panel`} aria-selected={view.id === current.id} tabIndex={view.id === current.id ? 0 : -1} onClick={() => setActive(view.id)} onKeyDown={event => keyDown(event, index)} title={view.title}>{view.title}</button>)}</div>}
     <div id={`${id}-panel`} role={views.length > 1 ? 'tabpanel' : undefined} aria-labelledby={views.length > 1 ? `${id}-${current.id}` : undefined}>
-      {current.kind === 'clusters'
-        ? <IsoClusterMap key={current.id} label={current.label} vertices={current.vertices} edges={current.edges} />
-        : <NetworkMap key={current.id} label={current.label} vertices={current.vertices} edges={current.edges} />}
+      <IsoClusterMap key={current.id} label={current.label} vertices={current.vertices} edges={current.edges} kind={current.kind} />
     </div>
   </section>
 }

@@ -38,6 +38,11 @@ func TestTelegramMessageLinksAndScope(t *testing.T) {
 	if link != "" || strings.Contains(text, "Research") {
 		t.Fatal("test included experiment details")
 	}
+	d.AlertBody = "KubePhos · Test\nAvailability\nThis is a test notification."
+	text, link = telegramMessage(d, "https://kubephos.example")
+	if text != d.AlertBody || link != "" {
+		t.Fatal("alert test payload lost", text, link)
+	}
 }
 
 func TestTelegramSenderDeliversQueuedNotificationAndPersistsOutcome(t *testing.T) {

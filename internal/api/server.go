@@ -106,6 +106,7 @@ func NewServer(store *storage.Store, registry *plugins.Registry, artifactStore *
 	router.HandleFunc("POST /api/v1/administration/alert-rules", server.saveAlertRule)
 	router.HandleFunc("PUT /api/v1/administration/alert-rules/{id}", server.saveAlertRule)
 	router.HandleFunc("DELETE /api/v1/administration/alert-rules/{id}", server.deleteAlertRule)
+	router.HandleFunc("POST /api/v1/administration/alert-rules/{id}/test", server.testAlertRule)
 	router.HandleFunc("PUT /api/v1/administration/telegram", server.saveTelegram)
 	router.HandleFunc("DELETE /api/v1/administration/telegram", server.deleteTelegram)
 	router.HandleFunc("PUT /api/v1/account/avatar", server.updateAvatar)

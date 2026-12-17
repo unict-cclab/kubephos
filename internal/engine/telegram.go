@@ -154,6 +154,9 @@ func telegramMessage(d storage.TelegramDelivery, applicationURL string) (string,
 		return d.AlertBody, ""
 	}
 	if d.Event == "test" {
+		if d.AlertBody != "" {
+			return d.AlertBody, ""
+		}
 		return "Your KubePhos Telegram notifications are working.", ""
 	}
 	state := "completed successfully"
