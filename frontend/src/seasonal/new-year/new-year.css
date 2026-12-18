@@ -1,0 +1,65 @@
+/* New Year easter egg (see index.ts): only while the page carries data-new-year.
+   In the shell layer, like the rest of the application chrome. */
+@layer shell {
+  /* A night sky beside the greeting: the countdown on 31 December, fireworks on 1 January. */
+  :root[data-new-year] .overview-main { container-type: inline-size; }
+  :root[data-new-year] .overview-greeting { position: relative; min-height: 108px; padding-right: 264px; }
+  :root[data-new-year] .overview-greeting::after {
+    position: absolute;
+    top: 50%;
+    right: 0;
+    display: grid;
+    box-sizing: border-box;
+    width: 240px;
+    height: 108px;
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sm);
+    color: white;
+    font-variant-numeric: tabular-nums;
+    place-items: center;
+    transform: translateY(-50%);
+  }
+  :root[data-new-year] .overview-greeting::before {
+    position: absolute;
+    z-index: 1;
+    top: calc(50% - 44px);
+    right: 0;
+    width: 240px;
+    color: white;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 18px;
+    text-align: center;
+  }
+
+  /* The digits fall on the three tiles drawn in countdown.svg, 72 px apart: a digit and a
+     space of the monospaced font are .6em wide. */
+  :root[data-new-year="eve"] .overview-greeting::before { content: var(--new-year) " begins in"; }
+  :root[data-new-year="eve"] .overview-greeting::after {
+    padding-bottom: 2px;
+    background: url("./countdown.svg") center / cover no-repeat;
+    content: var(--new-year-countdown);
+    font-family: var(--font-mono);
+    font-size: 28px;
+    font-weight: 600;
+    white-space: pre;
+    word-spacing: calc(72px - 1.8em);
+  }
+
+  :root[data-new-year="day"] .overview-greeting::before { content: "Happy New Year!"; font-size: 15px; }
+  :root[data-new-year="day"] .overview-greeting::after {
+    padding-top: 22px;
+    background: url("./fireworks.svg") center / cover no-repeat;
+    content: var(--new-year);
+    font-size: 48px;
+    font-weight: 700;
+    letter-spacing: -.02em;
+  }
+
+  /* Without room beside the greeting, as on a phone, the sky goes below it. */
+  @container (max-width: 560px) {
+    :root[data-new-year] .overview-greeting { padding-right: 0; padding-bottom: 128px; }
+    :root[data-new-year] .overview-greeting::after { top: auto; right: auto; bottom: 0; left: 0; transform: none; }
+    :root[data-new-year] .overview-greeting::before { top: auto; right: auto; bottom: 80px; left: 0; }
+  }
+}

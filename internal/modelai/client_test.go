@@ -116,3 +116,29 @@ func TestQwen4ThinksOnlyWhenAskedWithItsOwnSampling(t *testing.T) {
 		t.Fatalf("Qwen 3 without reasoning: %+v", qwen3)
 	}
 }
+
+// LM Studio switches Gemma 4's thinking by the reasoning effort alone; other models do not get one.
+func TestGemma4ThinksOnlyWhenAskedThroughTheReasoningEffort(t *testing.T) {
+	for _, test := range []struct {
+		model     string
+		reasoning bool
+		effort    any
+	}{
+		{"google/gemma-4-12b", false, "none"},
+		{"google/gemma-4-12b", true, "medium"},
+		{"gemma4:12b", false, "none"},
+		{"gemma-3-4b", false, nil},
+		{"qwen3-8b", false, nil},
+	} {
+		var request map[string]any
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewDecoder(r.Body).Decode(&request)
+			_, _ = w.Write([]byte("data: [DONE]\n\n"))
+		}))
+		_, err := Client{}.Chat(context.Background(), Endpoint{BaseURL: server.URL}, test.model, SamplingFor(test.model, test.reasoning), []Message{{Role: "user", Content: "Hi"}}, nil, func(string) error { return nil })
+		server.Close()
+		if err != nil || request["reasoning_effort"] != test.effort {
+			t.Fatalf("%s, reasoning %t: effort %v, %v", test.model, test.reasoning, request["reasoning_effort"], err)
+		}
+	}
+}
