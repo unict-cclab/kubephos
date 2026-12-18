@@ -7,6 +7,10 @@ licenses of dependencies, research artifacts, models or container images.
   [components/mentat/LICENSE](components/mentat/LICENSE).
 - Geist fonts retain their bundled notices in `frontend/public/fonts/` and their
   npm package. The frontend build includes the font assets it uses.
+- The container images carry the license and notice files of the Go modules and npm
+  packages they ship, and of kubectl, Helm and the Docker CLI, under
+  `/usr/share/doc/`. Alpine packages in them, such as Git (GPL-2.0), are unmodified;
+  their sources are available from [Alpine Linux](https://pkgs.alpinelinux.org/).
 - Go and npm dependencies are recorded in `go.mod`, `go.sum` and the component
   modules, and in `frontend/package.json` and `frontend/package-lock.json`.
 - Catalog applications refer to upstream manifests and images. These applications

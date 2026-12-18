@@ -6,14 +6,14 @@ const (
 	Project            = "kubephos"
 	LegacyProject      = "kubephos-dev"
 	ClusterLensName    = "cluster-lens"
-	ClusterLensVersion = "v1.3.4"
+	ClusterLensVersion = "v1.3.5"
 	MonAgentName       = "mon-agent"
-	MonAgentVersion    = "v0.0.12"
+	MonAgentVersion    = "v0.0.13"
 	MentatName         = "mentat"
-	MentatVersion      = "v0.3.10"
+	MentatVersion      = "v0.3.11"
 	// node-bench measures the nodes of a cluster for its benchmark.
 	NodeBenchName        = "node-bench"
-	NodeBenchVersion     = "v0.1.1"
+	NodeBenchVersion     = "v0.1.2"
 	NodeBenchSourceImage = "ghcr.io/unict-cclab/kubephos-node-bench:" + NodeBenchVersion
 )
 

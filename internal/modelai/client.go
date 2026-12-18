@@ -56,12 +56,23 @@ type Sampling struct {
 	TopK            int
 	PresencePenalty float64
 	Thinking        bool
+	// Effort is the OpenAI reasoning_effort to ask for, where the model needs it to switch
+	// its thinking; empty leaves it out, as some services refuse it for other models.
+	Effort string
 }
 
 // SamplingFor is the sampling the models of the AI server recommend with and without
 // reasoning. Left to a server's warmer defaults, the small Qwen 3 builds drift into other
 // languages in the middle of an answer, Chinese above all.
 func SamplingFor(model string, reasoning bool) Sampling {
+	if isGemma4(model) {
+		// LM Studio, which often serves Gemma, ignores the chat template switch and follows
+		// the effort alone.
+		if reasoning {
+			return Sampling{Temperature: 1.0, TopP: 0.95, TopK: 64, Thinking: true, Effort: "medium"}
+		}
+		return Sampling{Temperature: 1.0, TopP: 0.95, TopK: 64, Effort: "none"}
+	}
 	if strings.Contains(strings.ToLower(model), "qwen4") {
 		if reasoning {
 			return Sampling{Temperature: 1.0, TopP: 0.95, TopK: 20, Thinking: true}
@@ -72,6 +83,12 @@ func SamplingFor(model string, reasoning bool) Sampling {
 		return Sampling{Temperature: 0.6, TopP: 0.95, TopK: 20, Thinking: true}
 	}
 	return Sampling{Temperature: 0.7, TopP: 0.8, TopK: 20}
+}
+
+// isGemma4 recognizes Gemma 4 however its service names it, such as google/gemma-4-12b or
+// gemma4:12b. Earlier Gemma models cannot think.
+func isGemma4(model string) bool {
+	return strings.Contains(strings.NewReplacer("-", "", "_", "", " ", "").Replace(strings.ToLower(model)), "gemma4")
 }
 
 // Client calls the service. Callers bound each call with its context: a model list takes
@@ -117,6 +134,9 @@ func (c Client) Chat(ctx context.Context, endpoint Endpoint, model string, sampl
 		"chat_template_kwargs": map[string]any{"enable_thinking": sampling.Thinking}}
 	if sampling.PresencePenalty > 0 {
 		request["presence_penalty"] = sampling.PresencePenalty
+	}
+	if sampling.Effort != "" {
+		request["reasoning_effort"] = sampling.Effort
 	}
 	if len(tools) > 0 {
 		request["tools"] = tools
