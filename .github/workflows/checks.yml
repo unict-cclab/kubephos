@@ -28,7 +28,7 @@ jobs:
           - name: NodeBench
             module: components/node-bench
     steps:
-      - uses: actions/checkout@v6.0.3
+      - uses: actions/checkout@v7.0.1
       - name: Install runtime test dependencies
         if: matrix.module == '.'
         run: apt-get update && apt-get install -y --no-install-recommends python3 jq
@@ -58,7 +58,7 @@ jobs:
     env:
       KUBEPHOS_TEST_DATABASE_URL: postgres://postgres@postgres/postgres?sslmode=disable
     steps:
-      - uses: actions/checkout@v6.0.3
+      - uses: actions/checkout@v7.0.1
       - name: Check storage and migrations against PostgreSQL
         run: go test ./internal/storage ./internal/api ./internal/engine -v
 
@@ -67,7 +67,7 @@ jobs:
     runs-on: ubuntu-latest
     container: node:24.20.0
     steps:
-      - uses: actions/checkout@v6.0.3
+      - uses: actions/checkout@v7.0.1
       - name: Install frontend dependencies
         run: npm --prefix frontend ci
       - name: Test frontend and Cluster Lens
@@ -86,7 +86,7 @@ jobs:
     name: Installer
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6.0.3
+      - uses: actions/checkout@v7.0.1
       - name: Test installer and Compose separation
         run: |
           bash -n install.sh update.sh
