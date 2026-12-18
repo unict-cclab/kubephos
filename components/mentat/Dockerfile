@@ -1,11 +1,11 @@
-FROM golang:1.26.12-alpine3.24 AS build
+FROM golang:1.27.4-alpine3.24 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . ./
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /mentat .
 
-FROM alpine:3.23
+FROM alpine:3.24
 COPY --from=build /mentat /usr/local/bin/mentat
 COPY LICENSE /usr/share/doc/mentat/LICENSE
 EXPOSE 2112 2113
