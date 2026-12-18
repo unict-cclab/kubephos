@@ -22,5 +22,12 @@ Never include credentials, kubeconfigs, environment files, database dumps or
 experiment artifacts in a pull request. Use synthetic fixtures for tests.
 Published database changesets are immutable: add a new changeset for corrections.
 
+## Dependency updates
+
+Dependabot proposes Go, npm, Docker image and GitHub Actions updates from the
+official registries every Monday, one week after a version is published;
+security updates come at once. Every update is a pull request to review and
+merge by hand: patch and minor updates are grouped, each major update has its own.
+
 By submitting a contribution, you agree to license your original contribution
 under the project's MIT license. Preserve upstream copyright and license notices.

@@ -1,0 +1,85 @@
+# Dependabot reads updates from the official registries only: the Go module proxy, npm,
+# Docker Hub and GitHub. An update is proposed once its version has been public for a
+# week, so that a compromised release is usually withdrawn before it reaches KubePhos;
+# security updates are proposed at once. Every update is a pull request that a person
+# reviews and merges: patch and minor updates are grouped, each major update opens its own.
+version: 2
+
+updates:
+  - package-ecosystem: gomod
+    directories:
+      - /
+      - /components/cluster-lens/backend
+      - /components/mentat
+      - /components/mon-agent
+      - /components/node-bench
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Rome
+    cooldown:
+      default-days: 7
+    groups:
+      go-patch:
+        update-types: [patch]
+      go-minor:
+        update-types: [minor]
+    commit-message:
+      prefix: deps
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Rome
+    cooldown:
+      default-days: 7
+    groups:
+      frontend-patch:
+        update-types: [patch]
+      frontend-minor:
+        update-types: [minor]
+    commit-message:
+      prefix: deps
+
+  - package-ecosystem: docker
+    directories:
+      - /
+      - /components/cluster-lens
+      - /components/mentat
+      - /components/mon-agent
+      - /components/node-bench
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Rome
+    cooldown:
+      default-days: 7
+    groups:
+      images-patch:
+        update-types: [patch]
+      images-minor:
+        update-types: [minor]
+    commit-message:
+      prefix: deps
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Rome
+    cooldown:
+      default-days: 7
+    groups:
+      actions-patch:
+        update-types: [patch]
+      actions-minor:
+        update-types: [minor]
+    commit-message:
+      prefix: deps
