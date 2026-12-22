@@ -1,3 +1,4 @@
+import {ActionIcon} from './ActionIcon'
 import {ErrorFeedback} from './ToastRegion'
 import {ValidatedInput} from './ValidatedInput'
 import {ClusterGeneralReadout,ClusterPoolsReadout,PoolPropertiesReadout} from './ClusterReadout'
@@ -7,7 +8,7 @@ import {PoolPlacementFields} from './PlacementFields'
 import {ClusterPlacementFields, NewVMAllocationFields, PoolCapacityFields, RemovedNodesConfirmation, TopologyChangeCounts, topologyBody, topologyChange, type ClusterSpec, type NewAllocation, type Pool} from './ClusterTopologyFields'
 import {MeshLatencyDialog, RemoveClusterDialog, memberNames} from './MultiClusterDialogs'
 import {useErrorState} from './ToastRegion'
-import {useCallback, useEffect, useId, useState} from 'react'
+import {useCallback, useEffect, useId, useRef, useState} from 'react'
 import {request} from '../api'
 import type {Connection, ManagedResource, PipelineRun, Session} from '../types'
 import {Dialog} from './Dialog'
@@ -22,9 +23,17 @@ export function failedMemberAddition(resource: ManagedResource, runs: PipelineRu
   return resource.spec.mode === 'multi' && resource.status === 'maintenance-failed' && /^Maintain .+: add [^ ]+$/.test(run?.name ?? '')
 }
 
-export function ClusterMaintenance({resource, runs, session,references={},connections=[],resources=[]}: {references?:Record<string,string>;resource: ManagedResource; runs: PipelineRun[]; session: Session; connections?: Connection[]; resources?: ManagedResource[]}) {
+export function ClusterMaintenance({resource, runs, session,references={},connections=[],resources=[],recreate}: {recreate?: {label: string; disabled: boolean; run: () => void};references?:Record<string,string>;resource: ManagedResource; runs: PipelineRun[]; session: Session; connections?: Connection[]; resources?: ManagedResource[]}) {
   const [open, setOpen] = useState(false)
   const [addOpen, setAddOpen] = useState(false)
+  const menu = useRef<HTMLDetailsElement>(null)
+  useEffect(() => {
+    const close = (event: PointerEvent) => {
+      if (menu.current && event.target instanceof Node && !menu.current.contains(event.target)) menu.current.open = false
+    }
+    document.addEventListener('pointerdown', close)
+    return () => document.removeEventListener('pointerdown', close)
+  }, [])
   const [dialog, setDialog] = useState<'latency' | 'remove' | ''>('')
   const [discarding, setDiscarding] = useState(false)
   const [discardError, setDiscardError] = useErrorState()
@@ -48,7 +57,19 @@ export function ClusterMaintenance({resource, runs, session,references={},connec
       setQueued(true)
     } catch (cause) {setDiscardError(cause instanceof Error ? cause.message : 'Could not discard the added cluster.')} finally {setDiscarding(false)}
   }
-  return <>{multi && <button className="button secondary" disabled={blocked || !canAddClusterMember(current)} title={blocked ? 'The cluster is not ready to edit.' : !canAddClusterMember(current) ? 'The environment has the maximum number of clusters.' : undefined} onClick={() => setAddOpen(true)}>Add cluster</button>}{multi && <button className="button secondary" disabled={blocked} title={blocked ? 'The cluster is not ready to edit.' : undefined} onClick={() => setDialog('latency')}>Latency</button>}{multi && memberNames(current).length > 2 && <button className="button secondary" disabled={blocked || structuralDisabled} title={blocked || structuralDisabled ? 'The cluster is not ready to edit.' : undefined} onClick={() => setDialog('remove')}>Remove cluster</button>}{dialog === 'latency' && <MeshLatencyDialog resource={current} session={session} onClose={() => setDialog('')} onQueued={() => {setQueued(true); setDialog('')}} />}{dialog === 'remove' && <RemoveClusterDialog resource={current} session={session} onClose={() => setDialog('')} onQueued={() => {setQueued(true); setDialog('')}} />}{failedMemberAddition(resource, runs) && <button className="button danger" disabled={discarding || queued} onClick={() => void discard()}>{discarding ? 'Discarding…' : 'Discard added cluster'}</button>}{discardError && <ErrorFeedback message={discardError} />}{confirmationDialog}{addOpen && <AddClusterMemberDialog resource={current} session={session} connections={connections} resources={resources} onClose={() => setAddOpen(false)} onQueued={() => {setQueued(true); setAddOpen(false)}} />}<button className="button secondary" disabled={blocked} title={blocked?'The cluster is not ready to edit.':undefined} onClick={() => setOpen(true)}>Edit</button><button className="button secondary" disabled={blocked} title={blocked?'The cluster is not ready to edit.':undefined} onClick={() => setComponentsOpen(true)}>Components</button>{queued && <span role="status">Cluster maintenance queued</span>}{open && current.spec.mode==='multi' && <MultiClusterSettingsEditor references={references} structuralDisabled={structuralDisabled} resource={current} session={session} onClose={()=>setOpen(false)} onQueued={() => {setQueued(true); setOpen(false)}} onSaved={value=>{setSaved(value);setOpen(false)}}/>}{open && current.spec.mode!=='multi' && <MaintenanceEditor references={references} structuralDisabled={structuralDisabled} onSaved={value=>{setSaved(value);setOpen(false)}} spec={spec} resource={current} session={session} onClose={() => setOpen(false)} onQueued={() => {setQueued(true); setOpen(false)}} />}{componentsOpen && <ComponentsEditor resource={current} session={session} onClose={() => setComponentsOpen(false)} onQueued={() => {setQueued(true); setComponentsOpen(false)}} />}</>
+  return <>
+    {multi && <button className="button secondary" disabled={blocked} title={blocked ? 'The cluster is not ready to edit.' : undefined} onClick={() => setDialog('latency')}>Latency</button>}
+    {multi && <button className="button secondary" disabled={blocked || !canAddClusterMember(current)} title={blocked ? 'The cluster is not ready to edit.' : !canAddClusterMember(current) ? 'The environment has the maximum number of clusters.' : undefined} onClick={() => setAddOpen(true)}>Add cluster</button>}
+    <button className="button primary" disabled={blocked} title={blocked?'The cluster is not ready to edit.':undefined} onClick={() => setOpen(true)}>Edit</button>
+    <details ref={menu} className="table-columns actions-menu" onKeyDown={event => {if (event.key === 'Escape') {event.currentTarget.open = false; event.currentTarget.querySelector('summary')?.focus()}}}>
+      <summary aria-label="More actions">More<ActionIcon name="down" /></summary>
+      <div className="table-column-options" onClick={() => {if (menu.current) menu.current.open = false}}>
+        <button type="button" disabled={blocked} title={blocked ? 'The cluster is not ready to edit.' : undefined} onClick={() => setComponentsOpen(true)}>Components</button>
+        {multi && memberNames(current).length > 2 && <button type="button" disabled={blocked || structuralDisabled} title={blocked || structuralDisabled ? 'The cluster is not ready to edit.' : undefined} onClick={() => setDialog('remove')}>Remove cluster</button>}
+        {recreate && <button type="button" className="destructive" disabled={recreate.disabled} onClick={recreate.run}>{recreate.label}</button>}
+      </div>
+    </details>
+    {dialog === 'latency' && <MeshLatencyDialog resource={current} session={session} onClose={() => setDialog('')} onQueued={() => {setQueued(true); setDialog('')}} />}{dialog === 'remove' && <RemoveClusterDialog resource={current} session={session} onClose={() => setDialog('')} onQueued={() => {setQueued(true); setDialog('')}} />}{failedMemberAddition(resource, runs) && <button className="button danger" disabled={discarding || queued} onClick={() => void discard()}>{discarding ? 'Discarding…' : 'Discard added cluster'}</button>}{discardError && <ErrorFeedback message={discardError} />}{confirmationDialog}{addOpen && <AddClusterMemberDialog resource={current} session={session} connections={connections} resources={resources} onClose={() => setAddOpen(false)} onQueued={() => {setQueued(true); setAddOpen(false)}} />}{queued && <span role="status">Cluster maintenance queued</span>}{open && current.spec.mode==='multi' && <MultiClusterSettingsEditor references={references} structuralDisabled={structuralDisabled} resource={current} session={session} onClose={()=>setOpen(false)} onQueued={() => {setQueued(true); setOpen(false)}} onSaved={value=>{setSaved(value);setOpen(false)}}/>}{open && current.spec.mode!=='multi' && <MaintenanceEditor references={references} structuralDisabled={structuralDisabled} onSaved={value=>{setSaved(value);setOpen(false)}} spec={spec} resource={current} session={session} onClose={() => setOpen(false)} onQueued={() => {setQueued(true); setOpen(false)}} />}{componentsOpen && <ComponentsEditor resource={current} session={session} onClose={() => setComponentsOpen(false)} onQueued={() => {setQueued(true); setComponentsOpen(false)}} />}</>
 }
 
 function MaintenanceEditor({spec, resource, session, onClose, onQueued, onSaved, structuralDisabled,references}: {references:Record<string,string>;onSaved:(value:ManagedResource)=>void; structuralDisabled:boolean; spec: ClusterSpec; resource: ManagedResource; session: Session; onClose: () => void; onQueued: () => void}) {
