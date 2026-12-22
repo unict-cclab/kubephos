@@ -1,0 +1,196 @@
+// What the simulator is asked and answers (the simulator folder), and how its results are read:
+// each autoscaler against the HPA, on the same loads.
+
+export interface HPASettings {cpuUtilization: number; minReplicas: number; maxReplicas: number}
+// Period is in minutes, as spike, how long the high part of the spikes lasts.
+export interface Load {shape: string; low: number; high: number; period: number; spike: number}
+export interface Conditions {
+  load: Load
+  hours: number
+  trials: number
+  appChanges: boolean
+  sharedNodes: boolean
+  otherApps: boolean
+  hpa: HPASettings
+}
+export type SimulationRequest = Conditions & {clusterId: string; applicationId: string; autoscalerIds: string[]}
+export interface AutoscalerOption {id: string; name: string; type: string; unavailable?: string}
+// The runs of an application that needs Istio teach the simulator only with it.
+export interface Entry {id: string; name: string; commit?: string; needsIstio?: boolean}
+export interface Hardware {nodes: number; cores: number; memoryGiB: number; cpu?: string}
+export interface Cluster {id: string; name: string; ready: boolean; hardware: Hardware}
+// What the real runs showed, beyond which a simulation guesses.
+export interface Coverage {load: [number, number]}
+// check holds what the runs measured and what the simulator expects of them, without having
+// seen them; slowError is the mean difference of slow requests.
+export interface Calibration {runs: number; hours: number; check: {slow: [number, number]; slowError: number; nodeUse: [number, number]}}
+export interface ProfileSummary {hardware: Hardware; coverage: Coverage; calibration: Calibration}
+export interface Profile {
+  clusterId: string
+  applicationId: string
+  profile?: ProfileSummary
+  calibratedAt?: string
+  experimentId?: string
+  experimentStatus?: string
+  lastProblem?: string
+}
+export interface Reference {
+  description: string
+  hardware: Hardware
+  coverage: Coverage
+  validation: Array<{name: string; slow: [number, number]; slowRange: [number, number]; pods: [number, number]; born: [number, number]}>
+}
+export interface SimulatorState {
+  available: boolean
+  autoscalers: AutoscalerOption[]
+  applications: Entry[]
+  clusters: Cluster[]
+  profiles: Profile[]
+  // The application the simulator knows without any run.
+  referenceApplication: string
+  calibrationMinutes: number
+  calibrationRuns: number
+  reference?: Reference
+}
+
+export interface Trial {slow: number; cost: number; cores: number; memory: number; pods: number; born: number}
+export interface Series {middle: number[]; low: number[]; high: number[]}
+export type Measure = 'slow' | 'pods' | 'cores' | 'nodeWaiting'
+export interface Outcome {
+  name: string
+  trials: Trial[]
+  series: Record<Measure, Series>
+  services: Array<{name: string; pods: number; cpuRequest: number; utilization: number}>
+  // The share of the time beyond what the real runs showed.
+  unknown?: {load: number; nodes: number; newPods: number; services?: Record<string, number>}
+}
+// The first autoscaler is the HPA the others are compared with.
+export interface SimulationResult {load: number[]; autoscalers: Outcome[]}
+// The first simulations had fixed loads and no cluster.
+export type SavedSettings = Omit<Conditions, 'load'> & {load: Load | string; autoscalers: Entry[]; cluster?: Entry; application?: Entry; calibration?: ProfileSummary | null}
+export interface Simulation {
+  id: string
+  // Empty until somebody gives one. A kept simulation is never deleted by itself.
+  name: string
+  kept: boolean
+  requestedBy?: string
+  status: 'running' | 'succeeded' | 'failed' | 'stopped'
+  settings: SavedSettings
+  percent: number
+  // A list has the outcomes, a simulation read by itself its result.
+  outcomes?: Array<Pick<Outcome, 'name' | 'trials'>>
+  result?: SimulationResult
+  error?: string
+  startedAt: string
+  finishedAt?: string
+}
+
+export const maxAutoscalers = 3
+export const defaultHPA: HPASettings = {cpuUtilization: 70, minReplicas: 1, maxReplicas: 10}
+
+// describeHPA tells which HPA the autoscalers are compared with.
+export const describeHPA = ({cpuUtilization, minReplicas, maxReplicas}: HPASettings) => `HPA at ${cpuUtilization}% CPU, ${minReplicas} to ${maxReplicas} replicas per service`
+export const shortHPA = ({cpuUtilization, minReplicas, maxReplicas}: HPASettings) => `HPA ${cpuUtilization}%, ${minReplicas}–${maxReplicas} replicas`
+
+export const simulationTitle = ({name, settings}: Pick<Simulation, 'name' | 'settings'>) => name || `${settings.autoscalers.map(item => item.name).join(', ')} vs ${shortHPA(settings.hpa)}`
+
+export const describePlace = ({cluster, application}: SavedSettings) => cluster && `${application?.name} on ${cluster.name || 'the reference cluster'}`
+
+// requestOf asks for a saved simulation again, undefined when its load no longer exists.
+export function requestOf({load, hours, trials, appChanges, sharedNodes, otherApps, hpa, cluster, application, autoscalers}: SavedSettings): SimulationRequest | undefined {
+  if (typeof load === 'string' || !application) return undefined
+  return {load, hours, trials, appChanges, sharedNodes, otherApps, hpa, clusterId: cluster?.id ?? '', applicationId: application.id, autoscalerIds: autoscalers.map(item => item.id)}
+}
+
+export const shapes = [
+  {id: 'wave', name: 'Wave'},
+  {id: 'steps', name: 'Steps'},
+  {id: 'spikes', name: 'Spikes'},
+  {id: 'ramp', name: 'Ramp'},
+  {id: 'steady', name: 'Steady'},
+  {id: 'mixed', name: 'Mixed'},
+]
+
+export const maxRPS = 100_000
+
+export const validLoad = ({low, high, period, spike}: Load) => low >= 1 && high >= low && high <= maxRPS && period >= 2 && period <= 600 && spike >= 1 && spike <= period
+
+// rateAt is the load at a minute, as the simulator makes it (shape, in engine/cluster.py)
+// without its noise.
+export function rateAt({shape, low, high, period, spike}: Load, minute: number): number {
+  const part = minute % period / period
+  switch (shape) {
+    case 'wave': return (low + high) / 2 + (high - low) / 2 * Math.sin(2 * Math.PI * (minute / period - .175))
+    case 'steps': return part < .5 ? low : high
+    case 'spikes': return minute % period < spike ? high : low
+    case 'ramp': return low + (high - low) * part
+    case 'mixed': return rateAt({shape: shapes[Math.floor(minute / Math.max(50, period)) % 5].id, low, high, period, spike}, minute)
+    default: return high
+  }
+}
+
+export function describeLoad(load: Load | string) {
+  if (typeof load === 'string') return `Load: ${load}`
+  const {shape, low, high, period, spike} = load
+  if (shape === 'steady') return `Steady at ${high} requests per second`
+  const range = `${low} to ${high} requests per second`
+  switch (shape) {
+    case 'wave': return `Rises and falls every ${period} minutes, ${range}`
+    case 'steps': return `Jumps every ${period / 2} minutes, ${range}`
+    case 'spikes': return `A spike of ${spike} minutes every ${period}, ${range}`
+    case 'ramp': return `Grows for ${period} minutes, then drops, ${range}`
+    default: return `All the others in turn, in random order, ${range}`
+  }
+}
+
+export const describeHardware = ({nodes, cores, memoryGiB}: Hardware) => `${nodes} ${nodes === 1 ? 'node' : 'nodes'}, ${cores} cores, ${Math.round(memoryGiB)} GiB`
+
+export const calibrating = (profile?: Profile) => ['queued', 'initializing', 'initialized', 'running'].includes(profile?.experimentStatus ?? '')
+
+export const profileOf = (state: SimulatorState, clusterId: string, applicationId: string) => state.profiles.find(item => item.clusterId === clusterId && item.applicationId === applicationId)
+
+export function calibrationState(profile?: Profile): 'calibrated' | 'running' | 'waiting' | 'problem' | 'none' {
+  if (calibrating(profile)) return 'running'
+  if (profile?.profile) return 'calibrated'
+  if (profile?.lastProblem || profile?.experimentStatus === 'failed') return 'problem'
+  return ['succeeded', 'partial'].includes(profile?.experimentStatus ?? '') ? 'waiting' : 'none'
+}
+
+export interface Comparison {
+  autoscaler: Trial
+  hpa: Trial
+  trials: number
+  // Repetitions in which the autoscaler had fewer slow requests than the HPA.
+  faster: number
+  // Mean relative difference of cost: -0.3 is 30% cheaper.
+  cost: number
+}
+
+export function compare(autoscaler: Pick<Outcome, 'trials'>, hpa: Pick<Outcome, 'trials'>): Comparison {
+  const mean = (values: number[]) => values.reduce((total, value) => total + value, 0) / Math.max(1, values.length)
+  const means = (trials: Trial[]): Trial => ({slow: mean(trials.map(t => t.slow)), cost: mean(trials.map(t => t.cost)), cores: mean(trials.map(t => t.cores)), memory: mean(trials.map(t => t.memory)), pods: mean(trials.map(t => t.pods)), born: mean(trials.map(t => t.born))})
+  return {
+    autoscaler: means(autoscaler.trials),
+    hpa: means(hpa.trials),
+    trials: autoscaler.trials.length,
+    faster: autoscaler.trials.filter((trial, index) => trial.slow < hpa.trials[index].slow).length,
+    cost: mean(autoscaler.trials.map((trial, index) => trial.cost / hpa.trials[index].cost - 1)),
+  }
+}
+
+export interface Verdict {outcome: 'better' | 'even' | 'worse'; title: string; text: string}
+
+export const percent = (value: number, digits = 2) => `${(100 * value).toFixed(digits)}%`
+
+// Speed is decided by how many repetitions were faster, so that one lucky one does not count.
+export function verdict({autoscaler, hpa, trials, faster, cost}: Comparison): Verdict {
+  const share = faster / Math.max(1, trials)
+  const speed = share >= .7 ? 'better' : share <= .3 ? 'worse' : 'even'
+  const same = Math.abs(cost) < .02
+  const price = same ? 'costs the same as the HPA' : `costs ${percent(Math.abs(cost), 0)} ${cost < 0 ? 'less' : 'more'}`
+  const evidence = `${percent(autoscaler.slow)} slow requests against ${percent(hpa.slow)} of the HPA, fewer in ${faster} of ${trials} repetitions.`
+  const answer = (outcome: Verdict['outcome'], title: string, text: string): Verdict => ({outcome, title, text: `${text} ${evidence}`})
+  if (speed === 'better') return cost <= .02 ? answer('better', 'Beats the HPA', `It is faster and ${price}.`) : answer('even', 'Faster, but more expensive', `It has fewer slow requests but ${price}.`)
+  if (speed === 'even') return cost < -.02 ? answer('better', 'As fast as the HPA, for less', `Latency is even and it ${price}.`) : answer('even', cost > .02 ? 'As fast as the HPA, but more expensive' : 'Even with the HPA', `Latency is similar and it ${price}.`)
+  return cost < -.02 ? answer('worse', 'Cheaper, but slower', `It ${price} but slows the requests down.`) : answer('worse', 'Loses against the HPA', `It is slower and ${price}.`)
+}

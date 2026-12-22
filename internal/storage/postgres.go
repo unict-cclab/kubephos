@@ -37,6 +37,9 @@ func (s *Store) Close() {
 	s.pool.Close()
 }
 
+// Pool is for the parts of KubePhos that keep their own tables.
+func (s *Store) Pool() *pgxpool.Pool { return s.pool }
+
 func (s *Store) Ready(ctx context.Context) error {
 	var present bool
 	err := s.pool.QueryRow(ctx, `SELECT to_regclass('public.operations') IS NOT NULL`).Scan(&present)

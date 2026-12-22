@@ -1,5 +1,5 @@
 # Dependabot reads updates from the official registries only: the Go module proxy, npm,
-# Docker Hub and GitHub. An update is proposed once its version has been public for a
+# PyPI, Docker Hub and GitHub. An update is proposed once its version has been public for a
 # week, so that a compromised release is usually withdrawn before it reaches KubePhos;
 # security updates are proposed at once. Every update is a pull request that a person
 # reviews and merges: patch and minor updates are grouped, each major update opens its own.
@@ -45,6 +45,23 @@ updates:
     commit-message:
       prefix: deps
 
+  - package-ecosystem: pip
+    directory: /simulator/engine
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Rome
+    cooldown:
+      default-days: 7
+    groups:
+      simulator-patch:
+        update-types: [patch]
+      simulator-minor:
+        update-types: [minor]
+    commit-message:
+      prefix: deps
+
   - package-ecosystem: docker
     directories:
       - /
@@ -52,6 +69,7 @@ updates:
       - /components/mentat
       - /components/mon-agent
       - /components/node-bench
+      - /simulator/engine
     schedule:
       interval: weekly
       day: monday

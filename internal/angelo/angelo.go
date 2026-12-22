@@ -31,6 +31,7 @@ var sidebar = []page{
 	{name: "Configurations", description: "reusable experiment setups, a Single experiment or a Comparison of several; run them from here."},
 	{name: "Runs", description: "the experiments that ran or are running, with their Statistics, Plots and Export."},
 	{name: "Comparisons", description: "saved comparisons of results of experiments that already ran."},
+	{name: "Simulator", description: "in beta: try autoscalers of the Catalog on a simulated cluster, before a real experiment.", administrators: true},
 	{name: "Users", description: "accounts and cluster access.", administrators: true},
 	{name: "Requests", description: "messages from users to the administrators.", member: "Ask an admin: send a message to the administrators."},
 	{name: "Notifications", description: "Telegram bot settings.", administrators: true},

@@ -33,6 +33,7 @@ import (
 	"kubephos.dev/kubephos/internal/storage"
 	"kubephos.dev/kubephos/internal/telegram"
 	"kubephos.dev/kubephos/internal/webui"
+	"kubephos.dev/kubephos/simulator"
 )
 
 var strategyNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
@@ -75,7 +76,7 @@ type runtimeConfigurator interface {
 	DeactivateProfile(context.Context) error
 }
 
-func NewServer(store *storage.Store, registry *plugins.Registry, artifactStore *artifacts.Client, vault *secrets.Vault, runtime plugins.ContainerRunner, loadPlugin func([]byte) (plugins.Plugin, error), identity *keycloak.Client, applicationURL, version, webDirectory string) (http.Handler, error) {
+func NewServer(store *storage.Store, registry *plugins.Registry, artifactStore *artifacts.Client, vault *secrets.Vault, runtime plugins.ContainerRunner, loadPlugin func([]byte) (plugins.Plugin, error), identity *keycloak.Client, applicationURL, version, webDirectory string, engine simulator.Engine) (http.Handler, error) {
 	server := &Server{store: store, registry: registry, artifacts: artifactStore, vault: vault, runtime: runtime, loadPlugin: loadPlugin, identity: identity, applicationURL: applicationURL, version: version, previewFlights: map[string]*applicationPreviewFlight{}, terminals: map[string]terminalTicket{}, terminalActive: map[string]int{}, terminalSSH: pluginssh.New()}
 	webHandler, err := webui.Handler(webDirectory)
 	if err != nil {
@@ -301,6 +302,8 @@ func NewServer(store *storage.Store, registry *plugins.Registry, artifactStore *
 		}
 		router.Handle("/auth/", proxy)
 	}
+	simulation := simulatorHandler(simulator.Start(context.Background(), store.Pool(), engine, simulatorHost{server}).Handler())
+	router.Handle(simulatorPath, simulation)
 	router.Handle("/", webHandler)
 	go server.warmApplicationPreviews()
 	if err := store.FailInterruptedResourceBenchmarks(context.Background()); err != nil {
