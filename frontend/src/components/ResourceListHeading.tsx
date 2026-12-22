@@ -13,13 +13,13 @@ const ActionTarget = createContext<HTMLElement | null | undefined>(undefined)
 // Provided by the application shell so every section heading names its group and purpose.
 export const SectionContext = createContext<SectionHeadingContext | null>(null)
 
-export function ResourceListHeading({title, icon, action}: {title: string; icon?: SectionIconKind; action?: ReactNode}) {
+export function ResourceListHeading({title, icon, action, badge}: {title: string; icon?: SectionIconKind; action?: ReactNode; badge?: ReactNode}) {
   const section = useContext(SectionContext)
   return <><div className="section-heading resource-list-heading">
     <div>
       {icon && <SectionIcon kind={icon} />}
       {section?.group && <p className="page-eyebrow">{section.group}</p>}
-      <h2>{title}</h2>
+      <h2>{title}{badge && <> {badge}</>}</h2>
     </div>
     {action && <div className="resource-list-heading-actions">{action}</div>}
   </div>{section?.subnav}</>

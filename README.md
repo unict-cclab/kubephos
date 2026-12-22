@@ -129,6 +129,7 @@ Do not apply the development override to an installed instance.
 - [Architecture and configuration](docs/architecture.md)
 - [Experiments, applications and metrics](docs/experiments.md)
 - [Autoscaler controllers: running your own autoscaler](docs/autoscaler-controller.md)
+- [Simulator (beta): trying an autoscaler on a simulated cluster](docs/simulator.md)
 - [Repository review and verification](docs/review.md)
 - [Contributing](CONTRIBUTING.md)
 - [Security reporting](SECURITY.md)

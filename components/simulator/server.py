@@ -1,0 +1,206 @@
+"""The simulator, on a Unix socket: KubePhos sends the settings and the code of the autoscalers, and reads
+one line of progress at a time, then the result. The code runs here and nowhere near KubePhos: the container has no
+network, no credentials and nothing to write but /tmp."""
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from http.server import BaseHTTPRequestHandler
+from socketserver import ThreadingMixIn, UnixStreamServer
+
+import numpy as np
+
+import cluster
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SOCKET = os.environ.get('SIMULATOR_SOCKET', '/run/simulator/simulator.sock')
+WORKERS = max(1, min(8, (os.cpu_count() or 2) // 2))   # half of the machine, which runs KubePhos too
+TRIAL_TIMEOUT = 300                                    # seconds
+BODY_LIMIT = 32 << 20
+SHOWN = ('slow', 'cores', 'pods', 'nodeWaiting')       # the series people see
+
+
+class Failure(Exception):
+    """An autoscaler that stopped with an error; the message is for whoever runs the simulation."""
+
+
+class Trials:
+    """The processes of one simulation, which end together."""
+
+    def __init__(self):
+        self.lock, self.running, self.stopped = threading.Lock(), set(), False
+
+    def run(self, name, job, environment):
+        with self.lock:
+            if self.stopped:
+                return None
+            process = subprocess.Popen(
+                [sys.executable, '-B', '-W', 'ignore', os.path.join(HERE, 'cluster.py')], text=True, encoding='utf-8',
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+                env={'PATH': os.environ.get('PATH', ''), 'HOME': '/tmp', **environment, 'OPENBLAS_NUM_THREADS': '1'})
+            self.running.add(process)
+        try:
+            output, errors = process.communicate(json.dumps(job), timeout=TRIAL_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            raise Failure(f'{name} took more than {TRIAL_TIMEOUT // 60} minutes for one repetition.') from None
+        finally:
+            kill(process)
+            with self.lock:
+                self.running.discard(process)
+        if self.stopped:
+            return None
+        if process.returncode != 0:
+            lines = errors.strip().splitlines() or ['it stopped without a message']
+            raise Failure(f'{name} stopped with an error: {lines[-1][:300]}')
+        return json.loads(output)
+
+    def stop(self):
+        with self.lock:
+            self.stopped = True
+            for process in self.running:
+                kill(process)
+
+
+def kill(process):
+    """The process and all it started."""
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def write_files(folder, files):
+    for path, content in files.items():
+        target = os.path.realpath(os.path.join(folder, path))
+        if not target.startswith(os.path.realpath(folder) + os.sep):
+            raise Failure('The code of an autoscaler has an invalid path.')
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, 'w', encoding='utf-8') as file:
+            file.write(content)
+
+
+def simulate(request, progress):
+    """Runs every autoscaler on the same loads. progress(done, total) raises when nobody listens any more."""
+    trials = Trials()
+    with tempfile.TemporaryDirectory(prefix='simulation-') as folder, ThreadPoolExecutor(WORKERS) as pool:
+        jobs = {}
+        for index, autoscaler in enumerate(request['autoscalers']):
+            job = {'hpa': autoscaler.get('hpa') or request['hpa']}
+            environment = {}
+            if 'files' in autoscaler:
+                job.update(folder=os.path.join(folder, str(index)), interval=autoscaler['interval'])
+                write_files(job['folder'], autoscaler['files'])
+                environment = {**autoscaler.get('environment', {}), 'KUBEPHOS_TARGETS': ','.join(cluster.SERVICES),
+                               'KUBEPHOS_INTERVAL_SECONDS': str(autoscaler['interval'])}
+            for trial in range(request['trials']):
+                job = {**job, 'seed': 100 + trial, 'app': trial if request.get('otherApps') else None,
+                       'hours': request['hours'] + cluster.SETTLING / 3600,
+                       **{key: request.get(key) for key in ('load', 'appChanges', 'sharedNodes')}}
+                jobs[pool.submit(trials.run, autoscaler['name'], job, environment)] = (index, trial)
+        runs = [[None] * request['trials'] for _ in request['autoscalers']]
+        waiting = set(jobs)
+        try:
+            progress(0, len(jobs))
+            while waiting:
+                finished, waiting = wait(waiting, timeout=1, return_when=FIRST_COMPLETED)
+                for future in finished:
+                    index, trial = jobs[future]
+                    runs[index][trial] = future.result()
+                progress(len(jobs) - len(waiting), len(jobs))
+        finally:
+            trials.stop()
+            for future in waiting:
+                future.cancel()
+    return {
+        'load': np.round(np.median([run['series']['load'] for run in runs[0]], axis=0), 1).tolist(),
+        'autoscalers': [{'name': autoscaler['name'], **summary(runs[index])} for index, autoscaler in enumerate(request['autoscalers'])],
+    }
+
+
+def summary(runs):
+    """The means of every repetition, and what is typical minute by minute and service by service."""
+    services = [{'name': name, **{key: round(float(np.mean([run['services'][k][key] for run in runs])), 4)
+                                  for key in ('pods', 'cpuRequest', 'utilization')}} for k, name in enumerate(cluster.SERVICES)]
+    return {
+        'trials': [{key: run[key] for key in ('slow', 'cost', 'cores', 'memory', 'pods', 'born')} for run in runs],
+        'series': {name: typical(name, np.array([run['series'][name] for run in runs])) for name in SHOWN},
+        'services': services,
+    }
+
+
+def typical(name, values):
+    if name == 'slow':   # single minutes jump too much to be read
+        values = np.array([np.convolve(np.pad(row, 2, mode='edge'), np.ones(5) / 5, 'valid') for row in values])
+    middle = values.mean(axis=0) if name == 'slow' else np.median(values, axis=0)
+    low, high = np.percentile(values, [25, 75], axis=0)
+    return {key: np.round(row, 4).tolist() for key, row in (('middle', middle), ('low', low), ('high', high))}
+
+
+class Handler(BaseHTTPRequestHandler):
+    busy = threading.Lock()
+
+    def address_string(self):
+        return 'kubephos'
+
+    def log_request(self, *_):
+        pass
+
+    def do_GET(self):
+        if self.path == '/reference':
+            reference = cluster.REFERENCE
+            self.answer(200, {key: reference[key] for key in ('description', 'hardware', 'validation')})
+        else:
+            self.answer(404, {'error': 'not found'})
+
+    def do_POST(self):
+        size = int(self.headers.get('Content-Length') or 0)
+        if self.path != '/simulations' or not 0 < size <= BODY_LIMIT:
+            self.answer(400, {'error': 'invalid request'})
+            return
+        request = json.loads(self.rfile.read(size))
+        if not Handler.busy.acquire(blocking=False):
+            self.answer(409, {'error': 'A simulation is already running.'})
+            return
+        try:
+            self.start(200, 'application/x-ndjson')
+            try:
+                self.line({'result': simulate(request, lambda done, total: self.line({'done': done, 'total': total}))})
+            except Failure as error:
+                self.line({'error': str(error)})
+        except (BrokenPipeError, ConnectionResetError):
+            pass   # KubePhos stopped the simulation
+        finally:
+            Handler.busy.release()
+
+    def start(self, status, kind):
+        self.send_response(status)
+        self.send_header('Content-Type', kind)
+        self.end_headers()
+
+    def line(self, value):
+        self.wfile.write(json.dumps(value).encode() + b'\n')
+
+    def answer(self, status, value):
+        self.start(status, 'application/json')
+        self.line(value)
+
+
+class Server(ThreadingMixIn, UnixStreamServer):
+    daemon_threads = True
+
+
+def serve(path=SOCKET):
+    if os.path.exists(path):
+        os.unlink(path)
+    server = Server(path, Handler)
+    os.chmod(path, 0o666)   # KubePhos runs as another user; only its containers mount the folder
+    return server
+
+
+if __name__ == '__main__':
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    serve().serve_forever()

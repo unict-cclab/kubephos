@@ -5,6 +5,8 @@ services:
     image: kubephos:dev
   worker:
     image: kubephos:dev
+  simulator:
+    image: kubephos:dev-simulator
   migration-files:
     image: kubephos:dev
   auth-sync:

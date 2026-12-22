@@ -115,6 +115,17 @@ func auditTarget(request *http.Request) (string, string, string, bool) {
 	if path == "administration/state/import" || path == "administration/state/export" {
 		return "instance." + parts[2], "instance", "", true
 	}
+	if len(parts) >= 2 && parts[0] == "administration" && parts[1] == "simulations" {
+		target := ""
+		if len(parts) > 2 {
+			target = parts[2]
+		}
+		action := map[string]string{http.MethodPost: "simulation.start", http.MethodDelete: "simulation.delete"}[request.Method]
+		if len(parts) == 4 {
+			action = "simulation." + parts[3]
+		}
+		return action, "simulation", target, true
+	}
 	if len(parts) == 1 {
 		switch parts[0] {
 		case "workspaces":

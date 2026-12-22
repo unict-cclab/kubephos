@@ -15,6 +15,7 @@ type Config struct {
 	CatalogDirectory               string
 	WebDirectory                   string
 	CredentialKeyFile              string
+	SimulatorSocket                string
 	PublicURL                      string
 	WorkerConcurrency              int
 	WorkerPoll                     time.Duration
@@ -44,6 +45,7 @@ func Load() Config {
 		CatalogDirectory:               value("KUBEPHOS_CATALOG_DIRECTORY", "./catalog/applications"),
 		WebDirectory:                   value("KUBEPHOS_WEB_DIRECTORY", "./frontend/dist"),
 		CredentialKeyFile:              value("KUBEPHOS_CREDENTIAL_KEY_FILE", "./.kubephos/master.key"),
+		SimulatorSocket:                value("KUBEPHOS_SIMULATOR_SOCKET", "/run/simulator/simulator.sock"),
 		PublicURL:                      publicURL,
 		WorkerConcurrency:              integer("KUBEPHOS_WORKER_CONCURRENCY", 4),
 		WorkerPoll:                     duration("KUBEPHOS_WORKER_POLL_INTERVAL", time.Second),

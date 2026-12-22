@@ -428,6 +428,20 @@ type ResourceBenchmark struct {
 	FinishedAt *time.Time      `json:"finishedAt,omitempty"`
 }
 
+// Simulation is a try of autoscalers of the Catalog against a model of a cluster.
+type Simulation struct {
+	ID          string `json:"id"`
+	RequestedBy string `json:"requestedBy,omitempty"`
+	// Status is running, succeeded, failed or stopped.
+	Status     string          `json:"status"`
+	Settings   json.RawMessage `json:"settings"`
+	Percent    int             `json:"percent"`
+	Result     json.RawMessage `json:"result,omitempty"`
+	Error      string          `json:"error,omitempty"`
+	StartedAt  time.Time       `json:"startedAt"`
+	FinishedAt *time.Time      `json:"finishedAt,omitempty"`
+}
+
 type ClusterUserAssignment struct {
 	UserID            string    `json:"userId"`
 	ClusterResourceID string    `json:"clusterResourceId"`

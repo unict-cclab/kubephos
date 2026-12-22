@@ -30,6 +30,7 @@ import (
 	"kubephos.dev/kubephos/internal/modelai"
 	"kubephos.dev/kubephos/internal/resourceidentity"
 	"kubephos.dev/kubephos/internal/secrets"
+	"kubephos.dev/kubephos/internal/simulator"
 	"kubephos.dev/kubephos/internal/storage"
 	"kubephos.dev/kubephos/internal/telegram"
 	"kubephos.dev/kubephos/internal/webui"
@@ -45,6 +46,9 @@ var plotColorPattern = regexp.MustCompile(`^#[0-9a-f]{6}$`)
 type Server struct {
 	telegramClient telegram.Client
 	modelServer    modelai.Client
+	simulator      simulator.Client
+	// What stops each running simulation.
+	simulationStops sync.Map
 	// The users Angelo is answering now: one answer at a time each.
 	assistantAnswers sync.Map
 	store            *storage.Store
@@ -75,8 +79,8 @@ type runtimeConfigurator interface {
 	DeactivateProfile(context.Context) error
 }
 
-func NewServer(store *storage.Store, registry *plugins.Registry, artifactStore *artifacts.Client, vault *secrets.Vault, runtime plugins.ContainerRunner, loadPlugin func([]byte) (plugins.Plugin, error), identity *keycloak.Client, applicationURL, version, webDirectory string) (http.Handler, error) {
-	server := &Server{store: store, registry: registry, artifacts: artifactStore, vault: vault, runtime: runtime, loadPlugin: loadPlugin, identity: identity, applicationURL: applicationURL, version: version, previewFlights: map[string]*applicationPreviewFlight{}, terminals: map[string]terminalTicket{}, terminalActive: map[string]int{}, terminalSSH: pluginssh.New()}
+func NewServer(store *storage.Store, registry *plugins.Registry, artifactStore *artifacts.Client, vault *secrets.Vault, runtime plugins.ContainerRunner, loadPlugin func([]byte) (plugins.Plugin, error), identity *keycloak.Client, applicationURL, version, webDirectory string, simulation simulator.Client) (http.Handler, error) {
+	server := &Server{simulator: simulation, store: store, registry: registry, artifacts: artifactStore, vault: vault, runtime: runtime, loadPlugin: loadPlugin, identity: identity, applicationURL: applicationURL, version: version, previewFlights: map[string]*applicationPreviewFlight{}, terminals: map[string]terminalTicket{}, terminalActive: map[string]int{}, terminalSSH: pluginssh.New()}
 	webHandler, err := webui.Handler(webDirectory)
 	if err != nil {
 		return nil, err
@@ -107,6 +111,12 @@ func NewServer(store *storage.Store, registry *plugins.Registry, artifactStore *
 	router.HandleFunc("PUT /api/v1/administration/alert-rules/{id}", server.saveAlertRule)
 	router.HandleFunc("DELETE /api/v1/administration/alert-rules/{id}", server.deleteAlertRule)
 	router.HandleFunc("POST /api/v1/administration/alert-rules/{id}/test", server.testAlertRule)
+	router.HandleFunc("GET /api/v1/administration/simulator", server.simulatorStatus)
+	router.HandleFunc("GET /api/v1/administration/simulations", server.listSimulations)
+	router.HandleFunc("POST /api/v1/administration/simulations", server.startSimulation)
+	router.HandleFunc("GET /api/v1/administration/simulations/{id}", server.getSimulation)
+	router.HandleFunc("POST /api/v1/administration/simulations/{id}/stop", server.stopSimulation)
+	router.HandleFunc("DELETE /api/v1/administration/simulations/{id}", server.deleteSimulation)
 	router.HandleFunc("PUT /api/v1/administration/telegram", server.saveTelegram)
 	router.HandleFunc("DELETE /api/v1/administration/telegram", server.deleteTelegram)
 	router.HandleFunc("PUT /api/v1/account/avatar", server.updateAvatar)
@@ -303,6 +313,9 @@ func NewServer(store *storage.Store, registry *plugins.Registry, artifactStore *
 	go server.warmApplicationPreviews()
 	if err := store.FailInterruptedResourceBenchmarks(context.Background()); err != nil {
 		slog.Warn("mark interrupted resource benchmarks failed", "error", err)
+	}
+	if err := store.FailInterruptedSimulations(context.Background()); err != nil {
+		slog.Warn("mark interrupted simulations failed", "error", err)
 	}
 	return securityHeaders(requestLog(server.authenticate(auditMutations(store, attributeResources(store, recoverer(router)))))), nil
 }

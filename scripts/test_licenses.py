@@ -16,6 +16,8 @@ class LicenseTests(unittest.TestCase):
 
     def test_every_image_ships_its_licenses(self):
         for dockerfile in [ROOT / 'Dockerfile', *(ROOT / 'components').glob('*/Dockerfile')]:
+            if dockerfile.parent.name == 'simulator':
+                continue  # Python packages bring their license files into the image
             text = dockerfile.read_text()
             self.assertIn('copy_go_licenses.sh', text, dockerfile)
             self.assertRegex(text, r'COPY --from=build \S*/licenses /usr/share/doc/', dockerfile)

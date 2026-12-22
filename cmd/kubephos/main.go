@@ -24,6 +24,7 @@ import (
 	"kubephos.dev/kubephos/internal/pluginruntime"
 	"kubephos.dev/kubephos/internal/plugins"
 	"kubephos.dev/kubephos/internal/secrets"
+	"kubephos.dev/kubephos/internal/simulator"
 	"kubephos.dev/kubephos/internal/storage"
 )
 
@@ -139,7 +140,7 @@ func serve(configValue config.Config) error {
 	}
 	go watchInstalledPlugins(ctx, store, registry, loader)
 	identity := configuredIdentity(configValue)
-	handler, err := api.NewServer(store, registry, artifactStore, vault, runtime, loader, identity, configValue.PublicURL, version, configValue.WebDirectory)
+	handler, err := api.NewServer(store, registry, artifactStore, vault, runtime, loader, identity, configValue.PublicURL, version, configValue.WebDirectory, simulator.New(configValue.SimulatorSocket))
 	if err != nil {
 		return err
 	}
