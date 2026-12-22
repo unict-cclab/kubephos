@@ -123,6 +123,9 @@ environment one cluster changes at a time, then the mesh is connected and verifi
 
 An environment also offers:
 
+- **Add cluster**; **Copy settings from** takes the connection, template, resources and
+  placement of another cluster. The name of a cluster is part of its VMs, nodes and Cilium
+  identity and cannot change: to correct it, remove the cluster and add it again;
 - **Remove cluster**, with at least three clusters: the mesh is disconnected, the VMs of
   that cluster are deleted and the mesh is connected again without it;
 - **Latency**, the round trip time pods of different clusters see. Each side delays half

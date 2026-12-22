@@ -11,14 +11,14 @@ import {WizardForm, WizardReview, WizardStep} from './WizardForm'
 import {FormTabs} from './FormTabs'
 import {MemberPool, maxMultiClusterMembers, poolLabels, type MemberPoolValue} from './MultiClusterForm'
 
-type SavedMember = {name: string; clusterId: number; podCIDR: string; serviceCIDR: string}
+type SavedMember = {name: string; clusterId: number; podCIDR: string; serviceCIDR: string; connectionId?: string; templateId?: string; controlPlanes: number; controlPlaneCapacity: MemberPoolValue['capacity']; managementPool: MemberPoolValue; applicationPools: MemberPoolValue[]; machineNodes?: Record<string, string>; machineStorages?: Record<string, string>}
 type Pools = {master: MemberPoolValue; management: MemberPoolValue; applications: MemberPoolValue[]}
 
 const pool = (name: string, count: number, cores: number, memoryMiB: number, diskGiB: number): MemberPoolValue => ({name, count, labels: '', capacity: {cores, memoryMiB, diskGiB}})
 
 // memberDefaults proposes the next free Cilium ID and the networks of the fleet
 // convention: pods in 10.(63+id).0.0/16, services in 10.(127+id).0.0/16.
-export function memberDefaults(environment: string, members: SavedMember[]) {
+export function memberDefaults(environment: string, members: Pick<SavedMember, 'name' | 'clusterId'>[]) {
   const used = new Set(members.map(member => member.clusterId))
   let clusterId = 1
   while (used.has(clusterId)) clusterId++
@@ -45,6 +45,27 @@ export function AddClusterMemberDialog({resource, session, connections, resource
   const [pools, setPools] = useState<Pools>({master: pool('control-plane', 1, 2, 4096, 20), management: pool('management', 1, 2, 6144, 40), applications: [pool('app', 1, 8, 12288, 40)]})
   const [machineNodes, setMachineNodes] = useState<Record<string, string>>({})
   const [machineStorages, setMachineStorages] = useState<Record<string, string>>({})
+  const [source, setSource] = useState('')
+  // The name, Cilium ID, networks, VM IDs and addresses stay those of the new cluster.
+  const copyFrom = (memberName: string) => {
+    setSource(memberName)
+    const saved = members.find(item => item.name === memberName)
+    if (!saved) return
+    const copy = ({name, count, capacity, labels}: MemberPoolValue): MemberPoolValue => ({name, count, capacity: {...capacity}, labels: labels ?? {}})
+    setConnectionID(saved.connectionId ?? connectionID)
+    setTemplateID(saved.templateId ?? '')
+    setPools({master: copy({name: 'control-plane', count: saved.controlPlanes, capacity: saved.controlPlaneCapacity, labels: ''}), management: copy(saved.managementPool), applications: saved.applicationPools.map(item => ({...item, ...copy(item)}))})
+    const renamed = (values?: Record<string, string>) => Object.fromEntries(Object.entries(values ?? {}).map(([node, value]) => [node.replace(saved.name, name), value]))
+    setMachineNodes(renamed(saved.machineNodes))
+    setMachineStorages(renamed(saved.machineStorages))
+  }
+  // The VMs are named after the cluster: their placement follows a new name.
+  const rename = (value: string) => {
+    const renamed = (values: Record<string, string>) => Object.fromEntries(Object.entries(values).map(([node, item]) => [node.startsWith(`${name}-`) ? value + node.slice(name.length) : node, item]))
+    setMachineNodes(renamed)
+    setMachineStorages(renamed)
+    setName(value)
+  }
   const [pending, setPending] = useState(false)
   const [error, setError] = useErrorState()
   const compatible = (item: ManagedResource) => item.status === 'ready' && item.connectionId === connectionID && item.workspaceId === resource.workspaceId
@@ -76,7 +97,8 @@ export function AddClusterMemberDialog({resource, session, connections, resource
   return <Dialog open presentation="page" title={`Add cluster to ${resource.name}`} onClose={pending ? undefined : onClose} className="template-modal cluster-modal">
     <WizardForm id={formId} onSubmit={event => void submit(event)} onCancel={onClose} pending={pending} error={error} submitLabel="Add cluster" submitDisabled={!template || !harbor.length || !nfs.length || count > 12}>
       <WizardStep title="Cluster">
-        <label>Name<ValidatedInput value={name} onChange={event => setName(event.target.value)} pattern="[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?" maxLength={32} required /></label>
+        <label className="field-short">Copy settings from<select value={source} onChange={event => copyFrom(event.target.value)}><option value="">None</option>{members.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}</select></label>
+        <label>Name<ValidatedInput value={name} onChange={event => rename(event.target.value)} pattern="[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?" maxLength={32} required /></label>
         <div className="field-row"><label>Proxmox connection<select value={connectionID} onChange={event => {setConnectionID(event.target.value); setTemplateID('')}} required>{connections.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
           <label>VM template<select value={template?.id ?? ''} onChange={event => setTemplateID(event.target.value)} required>{templates.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label></div>
         <div className="field-row"><label>Harbor registry<select name="harborId" required>{harbor.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label>NFS storage<select name="nfsId" required>{nfs.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label></div>
