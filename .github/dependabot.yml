@@ -46,7 +46,7 @@ updates:
       prefix: deps
 
   - package-ecosystem: pip
-    directory: /components/simulator
+    directory: /simulator/engine
     schedule:
       interval: weekly
       day: monday
@@ -69,7 +69,7 @@ updates:
       - /components/mentat
       - /components/mon-agent
       - /components/node-bench
-      - /components/simulator
+      - /simulator/engine
     schedule:
       interval: weekly
       day: monday

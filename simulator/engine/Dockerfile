@@ -4,7 +4,7 @@ WORKDIR /app
 COPY requirements.txt ./
 # The packages keep their license files beside their code, in site-packages.
 RUN pip install --no-cache-dir -r requirements.txt
-COPY cluster.py server.py reference.json ./
+COPY calibrate.py cluster.py server.py reference.json ./
 # The volume shared with KubePhos takes the owner of this folder.
 RUN mkdir /run/simulator && chown 65532:65532 /run/simulator
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1

@@ -213,6 +213,7 @@ type datasetSpec struct {
 	TaskMix               json.RawMessage      `json:"taskMix,omitempty"`
 	CallModel             *callModel           `json:"callModel,omitempty"`
 	RunContext            *runContext          `json:"runContext,omitempty"`
+	Calibration           *calibrationRun      `json:"calibration,omitempty"`
 	Source                datasetSource        `json:"source"`
 	Series                []metricSeries       `json:"series"`
 	Summary               datasetSummary       `json:"summary"`
@@ -534,6 +535,12 @@ func (plugin Plugin) executeSingle(ctx context.Context, step domain.PlanStep, lo
 		_ = log("warning", warning)
 	}
 	labelWorkloads(allSeries, background.pods)
+	var calibration *calibrationRun
+	if !spec.PeerOnly && len(spec.Peers) == 0 && !deployment.Spec.External && !nativeTCPDeployment(deployment) {
+		if calibration, err = plugin.collectCalibration(ctx, cluster, deployment, capability, endpoint, start, end, background.pods, calibrationShares(allSeries)); err != nil {
+			_ = log("info", "This run cannot calibrate the simulator: "+err.Error())
+		}
+	}
 	sort.Slice(allSeries, func(i, j int) bool {
 		if allSeries[i].Metric != allSeries[j].Metric {
 			return allSeries[i].Metric < allSeries[j].Metric
@@ -547,7 +554,7 @@ func (plugin Plugin) executeSingle(ctx context.Context, step domain.PlanStep, lo
 			Placement: placement, EndToEndSource: "locust", ApplicationRef: deployment.Spec.ApplicationRef, ClusterServer: cluster.Spec.Server, Namespace: deployment.Spec.Namespace,
 			Start: controlStart, WorkloadStartedAt: &start, ControlMetrics: controlSummaries, End: end, StepSeconds: int(resolution.Seconds()), SLOMilliseconds: spec.SLOMilliseconds,
 			RateWindowSeconds: int(math.Ceil(rateWindow.Seconds())), ScrapeIntervalSeconds: int(math.Ceil(scrapeInterval.Seconds())),
-			Metrics: buildCatalog(catalog, allSeries), RunContext: background.context,
+			Metrics: buildCatalog(catalog, allSeries), RunContext: background.context, Calibration: calibration,
 			Source: datasetSource{Kind: capability.Spec.MetricsAPI, Version: capability.Metadata.Version, Profile: "kubephos-experiment-evidence/v2"},
 			Series: allSeries, Summary: summarizeSeries(allSeries),
 		},

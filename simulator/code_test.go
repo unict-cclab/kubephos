@@ -1,4 +1,4 @@
-package autoscalersource
+package simulator
 
 import (
 	"os"
@@ -19,15 +19,14 @@ func TestTheSimulatorGetsThePythonCodeOfTheBuildContextOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write(DescriptorPath, descriptor)
 	write("manifests/bozza/evaluate.py", "X = 1")
 	write("manifests/bozza/Dockerfile", "FROM scratch")
 	write("manifests/bozza/lib/model.py", "Y = 2")
 	write("secret.py", "outside the build context")
-	if _, err := readCode(directory); err == nil || !strings.Contains(err.Error(), SimulationModule) {
+	if _, err := ReadCode(directory, "manifests/bozza"); err == nil || !strings.Contains(err.Error(), codeModule) {
 		t.Fatalf("an autoscaler that cannot be simulated was accepted: %v", err)
 	}
-	write("manifests/bozza/"+SimulationModule, "def decide(): pass")
+	write("manifests/bozza/"+codeModule, "def decide(): pass")
 	outside := filepath.Join(t.TempDir(), "host.py")
 	if err := os.WriteFile(outside, []byte("a file of the KubePhos server"), 0o644); err != nil {
 		t.Fatal(err)
@@ -35,15 +34,12 @@ func TestTheSimulatorGetsThePythonCodeOfTheBuildContextOnly(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(directory, "manifests/bozza/link.py")); err != nil {
 		t.Fatal(err)
 	}
-	code, err := readCode(directory)
+	files, err := ReadCode(directory, "manifests/bozza")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(code.Files) != 3 || code.Files["evaluate.py"] != "X = 1" || code.Files["lib/model.py"] != "Y = 2" || code.Files[SimulationModule] == "" {
-		t.Fatalf("files %v", code.Files)
-	}
-	if code.Descriptor.Spec.Defaults.IntervalSeconds != 30 {
-		t.Fatalf("descriptor %+v", code.Descriptor)
+	if len(files) != 3 || files["evaluate.py"] != "X = 1" || files["lib/model.py"] != "Y = 2" || files[codeModule] == "" {
+		t.Fatalf("files %v", files)
 	}
 	// A build context that is itself a link out of the repository gives nothing.
 	if err := os.RemoveAll(filepath.Join(directory, "manifests/bozza")); err != nil {
@@ -52,7 +48,7 @@ func TestTheSimulatorGetsThePythonCodeOfTheBuildContextOnly(t *testing.T) {
 	if err := os.Symlink(filepath.Dir(outside), filepath.Join(directory, "manifests/bozza")); err != nil {
 		t.Fatal(err)
 	}
-	if code, err := readCode(directory); err == nil {
-		t.Fatalf("read outside the repository: %v", code.Files)
+	if files, err := ReadCode(directory, "manifests/bozza"); err == nil {
+		t.Fatalf("read outside the repository: %v", files)
 	}
 }

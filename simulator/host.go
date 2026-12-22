@@ -1,0 +1,72 @@
+package simulator
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+)
+
+// Host is all the simulator needs from KubePhos.
+type Host interface {
+	// User is the ID of the user who sent the request, an administrator.
+	User(r *http.Request) string
+	// Autoscalers are those of the Catalog that are ready.
+	Autoscalers(ctx context.Context) ([]Option, error)
+	// Prepare returns an autoscaler of the Catalog as a run would use it, and the commit of
+	// its code.
+	Prepare(ctx context.Context, id string) (Autoscaler, string, error)
+	Applications(ctx context.Context) ([]Entry, error)
+	Clusters(ctx context.Context) ([]Cluster, error)
+	// RunData returns the application of a result and what it holds to calibrate the
+	// simulator, nil when it holds nothing.
+	RunData(ctx context.Context, artifactID string) (string, json.RawMessage, error)
+	// StartCalibration queues a real experiment and returns its ID. Its errors may be Problems.
+	StartCalibration(r *http.Request, run CalibrationRun) (string, error)
+}
+
+// Entry names a Catalog entry or a cluster. Commit is the code of the autoscaler that ran.
+type Entry struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Commit string `json:"commit,omitempty"`
+}
+
+// Option is an autoscaler of the Catalog and, when it cannot be simulated, why.
+type Option struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Type        string `json:"type"`
+	Unavailable string `json:"unavailable,omitempty"`
+}
+
+// Cluster is a cluster the simulator can imitate.
+type Cluster struct {
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Ready    bool     `json:"ready"`
+	Hardware Hardware `json:"hardware"`
+}
+
+// CalibrationRun is an experiment that teaches a cluster to the simulator: the HPA scales
+// the application while the load goes through the phases.
+type CalibrationRun struct {
+	Cluster       Cluster
+	ApplicationID string
+	HPA           HPA
+	Phases        []Phase
+}
+
+// Phase is a load that goes from a rate to another, in requests per second.
+type Phase struct {
+	From, To float64
+	Minutes  int
+}
+
+// Problem is an error to show, with its HTTP status.
+type Problem struct {
+	Status  int
+	Code    string
+	Message string
+}
+
+func (p Problem) Error() string { return p.Message }

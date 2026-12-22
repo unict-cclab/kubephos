@@ -2,14 +2,14 @@
 
 The simulator tries an autoscaler of the Catalog on a simulated cluster, in seconds, before an
 experiment takes a real one. Open **Experiments → Simulator**, choose up to three
-autoscalers and a load, and choose **Run simulation**: every autoscaler faces the same
+autoscalers, a cluster and a load, and choose **Run simulation**: every autoscaler faces the same
 loads as a Kubernetes HPA, several times, and the page tells whether it beats it. That
 HPA keeps CPU at 70% with 1 to 10 replicas per service, unless you change it under
 **Compare with**. Only
 administrators see it. It simulates autoscalers only: schedulers are not supported yet.
 
 It is a beta version: use it to choose between autoscalers and to discard those that do
-badly, and confirm with a real run. **How far to trust it** compares it with real runs.
+badly, and confirm with a real run. Every result says how far to trust it, and why.
 
 ## Which autoscalers it can try
 
@@ -51,13 +51,36 @@ Every repetition starts a new process, so it may keep its state in module variab
 runs on Python 3.13 with NumPy and Vowpal Wabbit; other packages are not available. Only
 the `.py` files of the build context are read: up to 500, and 4 MiB in all.
 
-## The simulated cluster
+## Clusters and calibration
 
-The simulator simulates Online Boutique, or invented applications, on two nodes calibrated on
-real runs (`components/simulator/reference.json`): how much CPU each service uses at every
-load, how long pods take to start, and how waiting for a CPU grows as nodes fill up. The
-first hour is left out of the averages. **Cost** is the CPU and memory pods reserve, with
-one core worth 8 GiB, as in cloud prices.
+Every cluster performs in its own way, so the simulator keeps a **profile** for each cluster
+and application: how much CPU each service uses at every load, what a new pod costs, how
+work waits as nodes fill up, and how many requests that slows down.
+
+- **It learns by itself.** The metrics collector keeps, in the result of every run, what a
+  calibration needs. When a run ends, the simulator renews the profile from the latest five.
+  Runs from before this feature, multi-cluster runs and runs on nodes that have changed since are
+  left out.
+- **A cluster without runs** can be simulated with Online Boutique only: the simulator
+  adapts the reference cluster (`engine/reference.json`) to the size of its nodes.
+
+**It knows what it does not know.** Each result has a confidence, with its reasons: the
+cluster was never calibrated, the profile predicts its own runs badly, or the simulation met
+loads, crowded nodes, new pods or CPU use that no real run showed.
+
+When data is missing, **Calibrate** proposes a real experiment. It says where it runs and how
+long its load lasts (40 minutes), and starts only if you agree. The experiment deploys the
+application as its latest configuration does, so that configuration must exist, and scales
+it with the HPA of the comparison. When it ends the profile is renewed.
+
+## Loads
+
+Choose a shape (wave, steps, spikes, ramp, steady or all in turn), its lowest and highest
+rate, how often it repeats and, for spikes, how long they last. The page starts from the loads
+seen in the real runs of the cluster.
+
+**Cost** is the CPU and memory pods reserve, with one core worth 8 GiB, as in cloud prices.
+The first hour is left out of the averages.
 
 ## Isolation
 
@@ -66,3 +89,26 @@ network, no credentials and no access to the data of KubePhos, a read-only file 
 with 256 MiB in `/tmp`, no Linux capabilities, at most 2 GiB of memory and 256 processes,
 and a low CPU priority. KubePhos talks to it through a Unix socket on a volume the two
 containers share. An access token stays in KubePhos, which reads the repository itself.
+
+## The code
+
+All of the simulator is in this folder. Its code imports nothing of KubePhos, apart from a
+helper of the tests:
+
+| Path | What it is |
+| --- | --- |
+| `engine/` | The container: the model of a cluster (`cluster.py`), its calibration (`calibrate.py`) and the server on the socket (`server.py`). |
+| `engine.go` | The client of the container. |
+| `service.go`, `simulations.go`, `calibration.go` | The API and the automatic calibration. |
+| `store.go` | Its database tables. Of those of KubePhos, it reads which runs ended. |
+| `host.go` | `Host`: all it needs from KubePhos. |
+
+KubePhos connects to it in a few places:
+
+| Place | Why it is there |
+| --- | --- |
+| `internal/api/simulator.go` | Implements `Host` and lets administrators only reach the API. |
+| `frontend/src/simulator/` | The page, built with the rest of the site. |
+| `migrations/changes/069-simulations.sql`, `070-simulator-profiles.sql` | The tables, created in order with the others. |
+| `plugins/metrics-collector/runtime/calibration.go` | Keeps the calibration data while a run is measured. |
+| `compose.yaml` | Runs the container. |

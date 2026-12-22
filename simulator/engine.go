@@ -1,7 +1,6 @@
-// Package simulator talks to the KubePhos simulator (components/simulator), which tries
-// autoscalers against a model of a cluster. It runs in a container of its own, without
-// network or credentials, because it runs the code of the autoscalers; KubePhos reaches it
-// through a Unix socket on a volume they share.
+// Package simulator tries autoscalers against a model of a cluster, before a run takes a
+// real one. It is a beta, for administrators only. This folder holds all of it but the page
+// and the seams README.md lists.
 package simulator
 
 import (
@@ -22,14 +21,50 @@ var ErrUnavailable = errors.New("The simulator is not available. Check that its 
 // resultLimit bounds what is read from the simulator, whose autoscalers are not trusted.
 const resultLimit = 16 << 20
 
-// Loads are the traffic shapes of the simulator.
-var Loads = []string{"wave", "slow-wave", "steps", "spikes", "ramp", "day", "low", "mixed"}
+// ErrNotEnough means that the runs cannot calibrate a cluster.
+var ErrNotEnough = errors.New("not enough data")
+
+// shapes are the traffic shapes of the simulator.
+var shapes = []string{"wave", "steps", "spikes", "ramp", "steady", "mixed"}
+
+// maxRPS is the highest rate a simulation can have.
+const maxRPS = 100000
+
+// Load is a traffic shape between two rates, in requests per second. Period is how long,
+// in minutes, it takes to repeat; Spike how long the high part of spikes lasts.
+type Load struct {
+	Shape  string  `json:"shape"`
+	Low    float64 `json:"low"`
+	High   float64 `json:"high"`
+	Period float64 `json:"period"`
+	Spike  float64 `json:"spike"`
+}
+
+// Hardware is the size of the application nodes of a cluster, all together.
+type Hardware struct {
+	Nodes     int     `json:"nodes"`
+	Cores     float64 `json:"cores"`
+	MemoryGiB float64 `json:"memoryGiB"`
+	CPU       string  `json:"cpu,omitempty"`
+}
+
+// World is what a simulation imitates: the profile of a cluster, or its hardware when it
+// has none; empty for the reference cluster.
+type World struct {
+	Profile  json.RawMessage `json:"profile,omitempty"`
+	Hardware *Hardware       `json:"hardware,omitempty"`
+}
 
 // HPA is a Kubernetes Horizontal Pod Autoscaler on CPU utilization.
 type HPA struct {
 	CPUUtilization int `json:"cpuUtilization"`
 	MinReplicas    int `json:"minReplicas"`
 	MaxReplicas    int `json:"maxReplicas"`
+}
+
+// Valid tells whether Kubernetes would take the settings, within sensible bounds.
+func (h HPA) Valid() bool {
+	return h.CPUUtilization >= 1 && h.CPUUtilization <= 500 && h.MinReplicas >= 1 && h.MaxReplicas >= h.MinReplicas && h.MaxReplicas <= 1000
 }
 
 // Autoscaler is an HPA, or the Python code of a repository with what a run passes to it.
@@ -43,9 +78,9 @@ type Autoscaler struct {
 
 // Conditions are what every autoscaler of a simulation faces.
 type Conditions struct {
-	Load   string `json:"load"`
-	Hours  int    `json:"hours"`
-	Trials int    `json:"trials"`
+	Load   Load `json:"load"`
+	Hours  int  `json:"hours"`
+	Trials int  `json:"trials"`
 	// AppChanges makes four services heavier halfway; SharedNodes adds other workloads
 	// on the nodes; OtherApps invents another application at every repetition.
 	AppChanges  bool `json:"appChanges"`
@@ -57,6 +92,7 @@ type Conditions struct {
 
 type Request struct {
 	Conditions
+	World
 	Autoscalers []Autoscaler `json:"autoscalers"`
 }
 
@@ -71,7 +107,18 @@ type Outcome struct {
 	Name     string            `json:"name"`
 	Trials   []Trial           `json:"trials"`
 	Series   map[string]Series `json:"series"`
-	Services []Service         `json:"services"`
+	Services []ServiceUse      `json:"services"`
+	Unknown  Unknown           `json:"unknown"`
+}
+
+// Unknown is the share of the time an autoscaler spent beyond what the profile has seen:
+// its load, how full the nodes were, how many pods started together, and the CPU of the
+// pods of each service. There the simulator guesses.
+type Unknown struct {
+	Load     float64            `json:"load"`
+	Nodes    float64            `json:"nodes"`
+	NewPods  float64            `json:"newPods"`
+	Services map[string]float64 `json:"services,omitempty"`
 }
 
 // Trial holds the means of one repetition after its first hour.
@@ -91,7 +138,7 @@ type Series struct {
 	High   []float64 `json:"high"`
 }
 
-type Service struct {
+type ServiceUse struct {
 	Name        string  `json:"name"`
 	Pods        float64 `json:"pods"`
 	CPURequest  float64 `json:"cpuRequest"`
@@ -100,14 +147,10 @@ type Service struct {
 
 // Reference is the cluster the model is calibrated on, and how close it gets to it.
 type Reference struct {
-	Description string `json:"description"`
-	Hardware    struct {
-		Nodes     int     `json:"nodes"`
-		Cores     float64 `json:"cores"`
-		MemoryGiB float64 `json:"memoryGiB"`
-		CPU       string  `json:"cpu"`
-	} `json:"hardware"`
-	Validation []struct {
+	Description string          `json:"description"`
+	Hardware    Hardware        `json:"hardware"`
+	Coverage    json.RawMessage `json:"coverage"`
+	Validation  []struct {
 		Name      string     `json:"name"`
 		Slow      [2]float64 `json:"slow"`
 		SlowRange [2]float64 `json:"slowRange"`
@@ -116,11 +159,14 @@ type Reference struct {
 	} `json:"validation"`
 }
 
-type Client struct{ http *http.Client }
+// Engine is the container that simulates (the engine folder). It has no network and no
+// credentials, because it runs the code of the autoscalers: KubePhos reaches it through a
+// Unix socket on a volume they share.
+type Engine struct{ http *http.Client }
 
-// New returns a client of the simulator that listens on the socket.
-func New(socket string) Client {
-	return Client{http: &http.Client{Transport: &http.Transport{
+// NewEngine returns the engine that listens on the socket.
+func NewEngine(socket string) Engine {
+	return Engine{http: &http.Client{Transport: &http.Transport{
 		DisableKeepAlives: true,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
@@ -128,9 +174,9 @@ func New(socket string) Client {
 	}}}
 }
 
-func (c Client) Reference(ctx context.Context) (Reference, error) {
+func (e Engine) Reference(ctx context.Context) (Reference, error) {
 	var reference Reference
-	response, err := c.send(ctx, http.MethodGet, "/reference", nil)
+	response, err := e.send(ctx, http.MethodGet, "/reference", nil)
 	if err != nil {
 		return reference, err
 	}
@@ -138,14 +184,32 @@ func (c Client) Reference(ctx context.Context) (Reference, error) {
 	return reference, json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&reference)
 }
 
+// Calibrate returns the profile that the latest runs of a cluster give, newest first.
+func (e Engine) Calibrate(ctx context.Context, runs []json.RawMessage) (json.RawMessage, error) {
+	body, err := json.Marshal(map[string]any{"runs": runs})
+	if err != nil {
+		return nil, err
+	}
+	response, err := e.send(ctx, http.MethodPost, "/calibrations", body)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	profile, err := io.ReadAll(io.LimitReader(response.Body, resultLimit))
+	if err != nil || !json.Valid(profile) {
+		return nil, errors.New("The simulator sent a profile that could not be read.")
+	}
+	return profile, nil
+}
+
 // Simulate runs the autoscalers and reports how many repetitions are done. Canceling the
 // context stops the simulator too.
-func (c Client) Simulate(ctx context.Context, request Request, progress func(done, total int)) (Result, error) {
+func (e Engine) Simulate(ctx context.Context, request Request, progress func(done, total int)) (Result, error) {
 	body, err := json.Marshal(request)
 	if err != nil {
 		return Result{}, err
 	}
-	response, err := c.send(ctx, http.MethodPost, "/simulations", body)
+	response, err := e.send(ctx, http.MethodPost, "/simulations", body)
 	if err != nil {
 		return Result{}, err
 	}
@@ -177,12 +241,12 @@ func (c Client) Simulate(ctx context.Context, request Request, progress func(don
 	return Result{}, errors.New("The simulator stopped before the end.")
 }
 
-func (c Client) send(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
+func (e Engine) send(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
 	request, err := http.NewRequestWithContext(ctx, method, "http://simulator"+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
-	response, err := c.http.Do(request)
+	response, err := e.http.Do(request)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -193,8 +257,19 @@ func (c Client) send(ctx context.Context, method, path string, body []byte) (*ht
 		return response, nil
 	}
 	defer response.Body.Close()
+	if response.StatusCode == http.StatusUnprocessableEntity {
+		var problem struct{ Error string }
+		_ = json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&problem)
+		return nil, notEnough(problem.Error)
+	}
 	if response.StatusCode == http.StatusConflict {
 		return nil, errors.New("The simulator is still finishing another simulation. Try again in a moment.")
 	}
 	return nil, fmt.Errorf("The simulator answered with status %d.", response.StatusCode)
 }
+
+// notEnough is why the runs cannot calibrate a cluster; it is ErrNotEnough.
+type notEnough string
+
+func (reason notEnough) Error() string        { return string(reason) }
+func (reason notEnough) Is(target error) bool { return target == ErrNotEnough }

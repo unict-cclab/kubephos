@@ -14,9 +14,13 @@
 .simulator-form .checkbox-field:has(input:disabled) { opacity: .6; }
 .simulator-form .field-hint { margin: 0; padding: 0; font-size: 12px; }
 .simulator-autoscalers { display: grid; gap: 10px; max-height: 260px; overflow-y: auto; }
-.simulator-length { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.simulator-form div.simulator-length { display: grid; gap: 10px; align-items: end; }
-.simulator-form .simulator-length label { margin: 0; }
+.simulator-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-items: end; }
+.simulator-fields label { min-width: 0; margin: 0; }
+.simulator-knowledge { display: grid; gap: 8px; justify-items: start; }
+.simulator-knowledge p { margin: 0; color: var(--muted-foreground); font-size: 12px; line-height: 1.5; }
+.simulator-knowledge strong { color: var(--foreground); font-weight: 550; }
+.simulator-calibration { display: grid; gap: 16px; }
+.simulator-calibration p { margin: 0; line-height: 1.5; }
 .simulator-form .advanced-fields { margin: 0; }
 .simulator-form .advanced-fields > fieldset { margin-top: 14px; }
 .simulator-loads { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
@@ -39,6 +43,13 @@
 .simulator-verdict strong { color: var(--foreground); font-weight: 550; }
 .simulator-verdict p { margin: 0; color: var(--muted-foreground); font-size: 14px; line-height: 1.5; }
 .simulator-verdict p + p { margin-top: 6px; }
+.simulator-trust { --level: var(--success-foreground); grid-template-columns: minmax(0, 1fr) auto; align-items: center; border-left: 3px solid var(--level); }
+.simulator-trust.is-medium { --level: var(--amber); }
+.simulator-trust.is-low { --level: var(--error-foreground); }
+.simulator-trust h3 { margin: 0 0 4px; color: var(--level); font-size: 14px; font-weight: var(--font-weight-heading); }
+.simulator-trust :is(p, ul) { margin: 0; color: var(--muted-foreground); font-size: 13px; line-height: 1.5; }
+.simulator-trust ul { padding-left: 18px; }
+@container (max-width: 560px) { .simulator-trust { grid-template-columns: minmax(0, 1fr); } }
 .simulator-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 0; }
 .simulator-figures > div { display: grid; gap: 4px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); }
 .simulator-figures dt { color: var(--muted-foreground); font-size: 13px; }

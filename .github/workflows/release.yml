@@ -103,7 +103,7 @@ jobs:
       - name: Build and push the simulator
         uses: docker/build-push-action@v7.4.0
         with:
-          context: components/simulator
+          context: simulator/engine
           push: true
           tags: ${{ steps.simulator.outputs.tags }}
           labels: ${{ steps.simulator.outputs.labels }}

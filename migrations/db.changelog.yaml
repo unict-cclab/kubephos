@@ -496,3 +496,10 @@ databaseChangeLog:
         - sqlFile:
             path: changes/069-simulations.sql
             relativeToChangelogFile: true
+  - changeSet:
+      id: 070-simulator-profiles
+      author: kubephos
+      changes:
+        - sqlFile:
+            path: changes/070-simulator-profiles.sql
+            relativeToChangelogFile: true

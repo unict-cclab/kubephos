@@ -14,6 +14,7 @@ from socketserver import ThreadingMixIn, UnixStreamServer
 
 import numpy as np
 
+import calibrate
 import cluster
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -85,16 +86,20 @@ def write_files(folder, files):
 
 def simulate(request, progress):
     """Runs every autoscaler on the same loads. progress(done, total) raises when nobody listens any more."""
+    profile = request.get('profile') or cluster.REFERENCE
+    if request.get('hardware'):
+        profile = calibrate.for_hardware(cluster.REFERENCE, request['hardware'])
+    services = list(profile['services'])
     trials = Trials()
     with tempfile.TemporaryDirectory(prefix='simulation-') as folder, ThreadPoolExecutor(WORKERS) as pool:
         jobs = {}
         for index, autoscaler in enumerate(request['autoscalers']):
-            job = {'hpa': autoscaler.get('hpa') or request['hpa']}
+            job = {'profile': profile, 'hpa': autoscaler.get('hpa') or request['hpa']}
             environment = {}
             if 'files' in autoscaler:
                 job.update(folder=os.path.join(folder, str(index)), interval=autoscaler['interval'])
                 write_files(job['folder'], autoscaler['files'])
-                environment = {**autoscaler.get('environment', {}), 'KUBEPHOS_TARGETS': ','.join(cluster.SERVICES),
+                environment = {**autoscaler.get('environment', {}), 'KUBEPHOS_TARGETS': ','.join(services),
                                'KUBEPHOS_INTERVAL_SECONDS': str(autoscaler['interval'])}
             for trial in range(request['trials']):
                 job = {**job, 'seed': 100 + trial, 'app': trial if request.get('otherApps') else None,
@@ -117,18 +122,22 @@ def simulate(request, progress):
                 future.cancel()
     return {
         'load': np.round(np.median([run['series']['load'] for run in runs[0]], axis=0), 1).tolist(),
-        'autoscalers': [{'name': autoscaler['name'], **summary(runs[index])} for index, autoscaler in enumerate(request['autoscalers'])],
+        'autoscalers': [{'name': autoscaler['name'], **summary(runs[index], services)} for index, autoscaler in enumerate(request['autoscalers'])],
     }
 
 
-def summary(runs):
+def summary(runs, services):
     """The means of every repetition, and what is typical minute by minute and service by service."""
-    services = [{'name': name, **{key: round(float(np.mean([run['services'][k][key] for run in runs])), 4)
-                                  for key in ('pods', 'cpuRequest', 'utilization')}} for k, name in enumerate(cluster.SERVICES)]
+    rows = [{'name': name, **{key: round(float(np.mean([run['services'][k][key] for run in runs])), 4)
+                              for key in ('pods', 'cpuRequest', 'utilization')}} for k, name in enumerate(services)]
+    share = lambda pick: round(float(np.mean([pick(run['unknown']) for run in runs])), 4)
     return {
         'trials': [{key: run[key] for key in ('slow', 'cost', 'cores', 'memory', 'pods', 'born')} for run in runs],
         'series': {name: typical(name, np.array([run['series'][name] for run in runs])) for name in SHOWN},
-        'services': services,
+        'services': rows,
+        # the share of the time spent beyond what the profile has seen
+        'unknown': {**{key: share(lambda unknown: unknown[key]) for key in ('load', 'nodes', 'newPods')},
+                    'services': {name: value for name in services if (value := share(lambda unknown: unknown['services'].get(name, 0))) > 0.01}},
     }
 
 
@@ -152,16 +161,22 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == '/reference':
             reference = cluster.REFERENCE
-            self.answer(200, {key: reference[key] for key in ('description', 'hardware', 'validation')})
+            self.answer(200, {key: reference[key] for key in ('description', 'hardware', 'coverage', 'validation')})
         else:
             self.answer(404, {'error': 'not found'})
 
     def do_POST(self):
         size = int(self.headers.get('Content-Length') or 0)
-        if self.path != '/simulations' or not 0 < size <= BODY_LIMIT:
+        if self.path not in ('/simulations', '/calibrations') or not 0 < size <= BODY_LIMIT:
             self.answer(400, {'error': 'invalid request'})
             return
         request = json.loads(self.rfile.read(size))
+        if self.path == '/calibrations':
+            try:
+                self.answer(200, calibrate.calibrate(cluster.REFERENCE, request['runs']))
+            except calibrate.NotEnough as error:
+                self.answer(422, {'error': str(error)})
+            return
         if not Handler.busy.acquire(blocking=False):
             self.answer(409, {'error': 'A simulation is already running.'})
             return

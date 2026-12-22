@@ -1,5 +1,5 @@
 import {expect, it} from 'vitest'
-import {compare, loads, verdict, type Outcome, type Trial} from './model'
+import {compare, describeLoad, shapes, verdict, type Outcome, type Trial} from './model'
 
 const trial = (slow: number, cost: number): Trial => ({slow, cost, cores: cost, memory: 8, pods: 40, born: 10})
 const outcome = (...trials: Trial[]) => ({name: 'x', trials, series: {}, services: []}) as unknown as Outcome
@@ -28,8 +28,15 @@ it('judges speed and cost together', () => {
 })
 
 it('draws every load within its box', () => {
-  for (const load of loads) for (let x = 0; x <= 1; x += .01) {
-    expect(load.shape(x)).toBeGreaterThanOrEqual(0)
-    expect(load.shape(x)).toBeLessThanOrEqual(1)
+  for (const {draw} of shapes) for (let x = 0; x <= 1; x += .01) {
+    expect(draw(x)).toBeGreaterThanOrEqual(0)
+    expect(draw(x)).toBeLessThanOrEqual(1)
   }
+})
+
+it('describes a load, and those saved by name', () => {
+  const load = {shape: 'spikes', low: 50, high: 400, period: 30, spike: 5}
+  expect(describeLoad(load)).toBe('A spike of 5 minutes every 30, 50 to 400 requests per second')
+  expect(describeLoad({...load, shape: 'steady'})).toBe('Steady at 400 requests per second')
+  expect(describeLoad('slow-wave')).toBe('Load: slow-wave')
 })

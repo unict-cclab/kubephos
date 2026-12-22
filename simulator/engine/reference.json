@@ -9,8 +9,7 @@
   "nodes": {
     "cores": 16,
     "reservableCores": 18.5,
-    "reservableMemoryGiB": 45,
-    "load": 1
+    "reservableMemoryGiB": 45
   },
   "services": {
     "frontend": {
@@ -142,5 +141,6 @@
     "share": [0.001196, 0.001196, 0.003119, 0.003119, 0.02473, 0.074974, 0.154544, 0.411539, 0.86671],
     "perNewPod": [0.002471, 0.000418]
   },
-  "validation": [{"name": "Morning", "slow": [0.0182, 0.0256], "slowRange": [0.0108, 0.0436], "pods": [49, 46], "born": [169, 148]}, {"name": "Afternoon", "slow": [0.0177, 0.0244], "slowRange": [0.00974, 0.04035], "pods": [49, 46], "born": [166, 147]}, {"name": "Evening", "slow": [0.1489, 0.0806], "slowRange": [0.04131, 0.11777], "pods": [109, 88], "born": [342, 254]}]
+  "validation": [{"name": "Morning", "slow": [0.0182, 0.0256], "slowRange": [0.0108, 0.0436], "pods": [49, 46], "born": [169, 148]}, {"name": "Afternoon", "slow": [0.0177, 0.0244], "slowRange": [0.00974, 0.04035], "pods": [49, 46], "born": [166, 147]}, {"name": "Evening", "slow": [0.1489, 0.0806], "slowRange": [0.04131, 0.11777], "pods": [109, 88], "born": [342, 254]}],
+  "coverage": {"load": [100, 270], "nodeWaiting": 0.75, "newPods": 25, "podCpu": {}}
 }

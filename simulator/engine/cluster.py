@@ -1,12 +1,13 @@
 """One simulation: an autoscaler against a model of a Kubernetes cluster running Online Boutique.
 
-The model is calibrated on real runs (reference.json). What it reproduces, because it decided those runs:
+The numbers of the model are a profile: that of a cluster and an application, calibrated on their real runs
+(calibrate.py), or reference.json. What the model reproduces, because it decided those runs:
 - nodes that fill up: beyond a point slow requests explode;
 - pods that start: they use extra CPU and slow the requests down;
 - the time services wait for a CPU, which follows how full the nodes are.
 
 The autoscaler is an HPA, or the code of a Git repository: its module kubephos_simulation is described in
-docs/simulator.md. server.py runs one process per simulation, with the job on standard input."""
+simulator/README.md. server.py runs one process per simulation, with the job on standard input."""
 import importlib
 import json
 import math
@@ -23,28 +24,37 @@ MODULE = 'kubephos_simulation'
 
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'reference.json'), encoding='utf-8') as file:
     REFERENCE = json.load(file)
-NODES = REFERENCE['nodes']
-SERVICES = list(REFERENCE['services'])
-N = len(SERVICES)
 SERIES = ('slow', 'cores', 'memory', 'pods', 'load', 'nodeWaiting')
 
 
+def use(profile):
+    """The profile this process simulates."""
+    global PROFILE, NODES, SERVICES, N, COVERAGE
+    PROFILE, NODES, COVERAGE = profile, profile['nodes'], profile['coverage']
+    SERVICES = list(profile['services'])
+    N = len(SERVICES)
+
+
+use(REFERENCE)
+
+
 def column(name):
-    return np.array([REFERENCE['services'][service][name] for service in SERVICES], float)
+    return np.array([PROFILE['services'][service][name] for service in SERVICES], float)
 
 
-def online_boutique():
+def application():
+    """The application of the profile."""
     return {
         'cpu_load': column('cpuLoad'), 'cpu_pod': column('cpuPod'), 'cpu_start': column('cpuStart'),
         'waiting': column('waiting'), 'request': column('request'), 'memory': column('memory'),
         'memory_request': column('memoryRequest'), 'max_cores': column('maxCores'), 'boot': np.ones(N),
-        'outside': np.array(REFERENCE['outsideCpu']),
+        'outside': np.array(PROFILE['outsideCpu']),
     }
 
 
 def random_app(seed):
     """Another application on the same nodes, with services of other CPU, memory, requests and start times."""
-    app = online_boutique()
+    app = application()
     rng = np.random.default_rng(90_000 + seed)
     size = rng.uniform(0.5, 1.25) * np.clip(rng.lognormal(0, 0.5, N), 0.35, 2.5)
     total = app['cpu_load'].sum()
@@ -62,34 +72,41 @@ def random_app(seed):
     return app
 
 
-# Requests per second, minute by minute, without noise.
-LOADS = {
-    'wave': lambda minutes: 185 + 85 * np.sin(2 * np.pi * (minutes - 3.5) / 20),
-    'slow-wave': lambda minutes: 180 + 80 * np.sin(2 * np.pi * minutes / 45),
-    'steps': lambda minutes: np.where((minutes // 10) % 2 == 0, 130.0, 240.0),
-    'spikes': lambda minutes: 110 + 150 * ((minutes % 40) < 8),
-    'ramp': lambda minutes: 100 + 160 * ((minutes % 25) / 25),
-    'day': lambda minutes: 170 + 90 * np.sin(2 * np.pi * minutes / 240),
-    'low': lambda minutes: 80 + 20 * np.sin(2 * np.pi * minutes / 30),
-}
+def shape(kind, minutes, low, high, period, spike):
+    """Requests per second, minute by minute, without noise."""
+    if kind == 'wave':   # it starts below its middle, as an experiment does
+        return (low + high) / 2 + (high - low) / 2 * np.sin(2 * np.pi * (minutes / period - 0.175))
+    if kind == 'steps':
+        return np.where((minutes // (period / 2)) % 2 == 0, float(low), float(high))
+    if kind == 'spikes':
+        return low + (high - low) * ((minutes % period) < spike)
+    if kind == 'ramp':
+        return low + (high - low) * ((minutes % period) / period)
+    if kind == 'steady':
+        return np.full(len(minutes), float(high))
+    raise ValueError(f'unknown load: {kind}')
 
 
-def make_load(kind, hours, rng):
+SHAPES = ('wave', 'steps', 'spikes', 'ramp', 'steady')
+
+
+def make_load(load, hours, rng):
     steps = int(hours * 3600 / STEP)
     minutes = np.arange(steps) * STEP / 60
-    if kind == 'mixed':   # all the others, 50 minutes each, in random order
-        order = rng.permutation(list(LOADS))
+    settings = [load[key] for key in ('low', 'high', 'period', 'spike')]
+    if load['shape'] == 'mixed':   # all the others in random order, each for one period at least
+        order = rng.permutation(SHAPES)
         rps = np.zeros(steps)
-        piece = int(50 * 60 / STEP)
+        piece = int(max(50, load['period']) * 60 / STEP)
         for i in range(0, steps, piece):
-            rps[i:i + piece] = LOADS[order[(i // piece) % len(order)]](minutes[i:i + piece])
+            rps[i:i + piece] = shape(order[(i // piece) % len(order)], minutes[i:i + piece], *settings)
     else:
-        rps = LOADS[kind](minutes)
+        rps = shape(load['shape'], minutes, *settings)
     noise, value = np.zeros(steps), 0.0
     for i in range(steps):
         value = 0.995 * value + rng.normal(0, 0.003)
         noise[i] = value
-    return np.clip(rps * (1 + noise), 30, 300) * NODES['load']
+    return np.maximum(rps * (1 + noise), 1)
 
 
 class Cluster:
@@ -105,6 +122,8 @@ class Cluster:
         self.noise_cpu, self.noise_wait, self.noise_node = np.zeros(N), np.zeros(N), 0.0
         self.seen, self.log = [], []
         self.services = []                 # pods, CPU request and utilization of each service, step by step
+        self.unknown = []                  # whether the load, the nodes, the new pods and each service went beyond the profile
+        self.known_cpu = np.array([1.25 * COVERAGE['podCpu'].get(name, np.inf) + 0.02 for name in SERVICES])
 
     def count(self):
         return np.array([len(pods) for pods in self.pods])
@@ -120,7 +139,7 @@ class Cluster:
         cpu = NODES['reservableCores'] - float((count * self.request).sum())
         memory = NODES['reservableMemoryGiB'] * 1024 - float((count * self.memory_request).sum())
         new = min(new, max(0, int(min(cpu / self.request[k], memory / self.memory_request[k]) + 1e-6)))
-        times = REFERENCE['services'][SERVICES[k]]['startSeconds']
+        times = PROFILE['services'][SERVICES[k]]['startSeconds']
         for _ in range(new):   # many pods together start more slowly
             wait = self.app['boot'][k] * float(self.rng.choice(times)) * (1 + 0.01 * max(0, new - 5))
             pods.append((self.t, self.t + max(4.0, wait)))
@@ -155,17 +174,17 @@ class Cluster:
         base, per_rps, per_pod, per_newborn = app['outside']
         outside = max(0.3, base + per_rps * 100 * x + per_pod * count.sum() + per_newborn * newborn)
         busy = min(0.95, (float((used * ready).sum()) + starting + outside + self.neighbours) / NODES['cores'])
-        a, b, c, d = REFERENCE['nodeWaiting']
+        a, b, c, d = PROFILE['nodeWaiting']
         some = min(newborn, 25)
         node_waiting = min(0.9, math.exp(a + b * busy + c * some + d * busy * some + self.noise_node))
-        by_use, by_busy, by_request = REFERENCE['serviceWaiting']
+        by_use, by_busy, by_request = PROFILE['serviceWaiting']
         waiting = np.exp(app['waiting'] + by_use * np.log(used) + by_busy * busy + by_request * np.log(used / self.request)
                          + 5 * np.maximum(0, np.minimum(wanted / self.limit, 1.2) - 0.5) + self.noise_wait)
         waiting = np.minimum(0.95, waiting)
 
         # requests over half a second: full nodes, pods just born, too few pods
-        slow = float(np.interp(node_waiting, REFERENCE['slow']['waiting'], REFERENCE['slow']['share']))
-        first, others = REFERENCE['slow']['perNewPod']
+        slow = float(np.interp(node_waiting, PROFILE['slow']['waiting'], PROFILE['slow']['share']))
+        first, others = PROFILE['slow']['perNewPod']
         slow += first * min(newborn, 4) + others * min(max(0, newborn - 4), 20)
         full = np.clip((np.minimum(wanted / top, 1.2) - 0.6) / 0.4, 0, 1) ** 2
         saturated = 1 - np.prod(1 - column('requestShare') * 0.8 * full)
@@ -176,6 +195,9 @@ class Cluster:
         self.log.append((slow, float((count * self.request).sum()), float((count * self.memory_request).sum() / 1024),
                          int(count.sum()), x * 100, node_waiting, born_now))
         self.services.append((count, self.request.copy(), used / self.request))
+        low, high = COVERAGE['load']
+        self.unknown.append([x * 100 > 1.1 * high or x * 100 < 0.5 * low, node_waiting > 1.1 * COVERAGE['nodeWaiting'] + 0.03,
+                             newborn > 1.25 * COVERAGE['newPods'] + 2, *(used > self.known_cpu)])
         self.t += STEP
 
     def read(self, oldest, newest):
@@ -267,10 +289,12 @@ def positive(value, key, service):
 
 
 def simulate(job):
+    if job.get('profile'):
+        use(job['profile'])
     seed = job['seed']
     rng = np.random.default_rng(seed)
     np.random.seed(seed + 7)   # the choices of an autoscaler that explores
-    app = online_boutique() if job.get('app') is None else random_app(job['app'])
+    app = application() if job.get('app') is None else random_app(job['app'])
     end = int(job['hours'] * 3600)
     cluster = Cluster(app, make_load(job['load'], job['hours'], rng), rng)
     if 'folder' in job:
@@ -299,6 +323,10 @@ def simulate(job):
     pods, request, utilization = np.mean(cluster.services[-3600 // STEP:], axis=0)
     result['services'] = [{'pods': round(float(pods[k]), 2), 'cpuRequest': round(float(request[k]), 4),
                            'utilization': round(float(utilization[k]), 3)} for k in range(N)]
+    # the share of time spent where no run has been: there the model guesses
+    unknown = np.mean(cluster.unknown[SETTLING // STEP:], axis=0)
+    result['unknown'] = {'load': float(unknown[0]), 'nodes': float(unknown[1]), 'newPods': float(unknown[2]),
+                         'services': {name: float(share) for name, share in zip(SERVICES, unknown[3:]) if share > 0}}
     return result
 
 

@@ -30,7 +30,7 @@ test: simulator-image
 	cd components/mon-agent && go test ./...
 	cd components/mentat && go test ./...
 	cd components/node-bench && go test ./...
-	docker run --rm --network none --read-only --tmpfs /tmp -v "$(CURDIR)/components/simulator/test_simulator.py:/app/test_simulator.py:ro" --entrypoint python kubephos:dev-simulator -m unittest test_simulator
+	docker run --rm --network none --read-only --tmpfs /tmp -v "$(CURDIR)/simulator/engine/tests:/app/tests:ro" --entrypoint python kubephos:dev-simulator -m unittest tests.test_simulator
 	npm --prefix frontend test
 
 managed-component-images: cluster-lens-image mon-agent-image mentat-image node-bench-image
@@ -48,7 +48,7 @@ node-bench-image:
 	docker build -t kubephos/node-bench:$(NODE_BENCH_VERSION) components/node-bench
 
 simulator-image:
-	docker build -t kubephos:dev-simulator components/simulator
+	docker build -t kubephos:dev-simulator simulator/engine
 
 doctor:
 	$(DEV_COMPOSE) exec app kubephos doctor

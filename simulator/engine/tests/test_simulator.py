@@ -8,9 +8,14 @@ import threading
 import time
 import unittest
 
+import numpy as np
+
+import calibrate
 import cluster
 import server
+from tests import recorder
 
+WAVE = {'shape': 'wave', 'low': 100, 'high': 270, 'period': 20, 'spike': 8}
 HPA = {'cpuUtilization': 70, 'minReplicas': 1, 'maxReplicas': 10}
 FIXED = '''
 import os
@@ -30,29 +35,85 @@ def code(source, **environment):
 
 
 def request(*autoscalers, **conditions):
-    return {'load': 'wave', 'hours': 1, 'trials': 2, 'hpa': HPA, **conditions,
+    return {'load': WAVE, 'hours': 1, 'trials': 2, 'hpa': HPA, **conditions,
             'autoscalers': [{'name': 'HPA', 'hpa': HPA}, *autoscalers]}
 
 
 class ClusterTests(unittest.TestCase):
     def test_every_load_and_condition_gives_a_repeatable_result(self):
-        for load in [*cluster.LOADS, 'mixed']:
+        for load in [{**WAVE, 'shape': shape} for shape in (*cluster.SHAPES, 'mixed')]:
             job = {'seed': 1, 'hours': 1.5, 'load': load, 'hpa': HPA, 'app': 2, 'appChanges': True, 'sharedNodes': True}
             first = cluster.simulate(job)
             self.assertEqual(first, cluster.simulate(job), load)
             self.assertTrue(0 < first['slow'] < 1 and first['pods'] >= cluster.N and len(first['series']['slow']) == 90, load)
 
     def test_an_hpa_keeps_its_bounds_and_follows_its_target(self):
-        few, many = (cluster.simulate({'seed': 1, 'hours': 2, 'load': 'wave', 'hpa': {**HPA, 'cpuUtilization': target}})
+        few, many = (cluster.simulate({'seed': 1, 'hours': 2, 'load': WAVE, 'hpa': {**HPA, 'cpuUtilization': target}})
                      for target in (90, 40))
         self.assertLess(few['pods'], many['pods'])
-        fixed = cluster.simulate({'seed': 1, 'hours': 2, 'load': 'wave', 'hpa': {**HPA, 'minReplicas': 2, 'maxReplicas': 2}})
+        fixed = cluster.simulate({'seed': 1, 'hours': 2, 'load': WAVE, 'hpa': {**HPA, 'minReplicas': 2, 'maxReplicas': 2}})
         self.assertEqual({service['pods'] for service in fixed['services']}, {2})
 
     def test_an_invalid_decision_is_refused(self):
         for key, value in (('replicas', -1), ('cpu_request', float('nan')), ('cpu_limit', '1'), ('speed', 1)):
             with self.assertRaises(ValueError):
                 cluster.positive(value, key, 'frontend')
+
+
+    def test_a_load_keeps_its_range_and_its_period(self):
+        minutes = np.arange(0, 120, .5)
+        for shape in ('wave', 'steps', 'spikes', 'ramp'):
+            rps = cluster.shape(shape, minutes, 40, 400, 30, 5)
+            self.assertAlmostEqual(rps.min(), 40, delta=6, msg=shape)
+            self.assertAlmostEqual(rps.max(), 400, delta=7, msg=shape)
+            np.testing.assert_allclose(rps[:60], rps[60:120], atol=1e-6)
+        self.assertEqual(np.sum(cluster.shape('spikes', minutes, 40, 400, 30, 5) == 400), 4 * 10)
+
+    def test_a_simulation_tells_when_it_goes_beyond_its_data(self):
+        job = {'seed': 1, 'hours': 2, 'hpa': HPA}
+        self.assertEqual(cluster.simulate({**job, 'load': WAVE})['unknown'], {'load': 0, 'nodes': 0, 'newPods': 0, 'services': {}})
+        self.assertGreater(cluster.simulate({**job, 'load': {**WAVE, 'high': 500}})['unknown']['load'], .3)
+
+
+class CalibrationTests(unittest.TestCase):
+    """A made-up cluster, whose truth is known, is learned from runs on it."""
+
+    def means(self, profile, load):
+        runs = [cluster.simulate({'profile': profile, 'seed': 50 + seed, 'hours': 2.5, 'load': load, 'hpa': HPA}) for seed in range(3)]
+        cluster.use(cluster.REFERENCE)
+        return [float(np.mean([run[key] for run in runs])) for key in ('slow', 'pods')]
+
+    def test_a_profile_predicts_a_cluster_far_better_than_the_reference(self):
+        truth = recorder.world(cores=12, memory=24, speed=1.6, crowding=.9)
+        run = recorder.record(truth, recorder.plan_load(100, 300))
+        profile = json.loads(json.dumps(calibrate.calibrate(cluster.REFERENCE, [run])))
+        load = {**WAVE, 'high': 300}
+        (slow, pods), (known_slow, known_pods), (blind_slow, _) = (self.means(p, load) for p in (
+            truth, profile, calibrate.for_hardware(cluster.REFERENCE, {'cores': 12, 'memoryGiB': 24})))
+        self.assertLess(abs(known_slow - slow), .03)
+        self.assertGreater(abs(blind_slow - slow), .2)
+        self.assertLess(abs(known_pods / pods - 1), .1)
+        self.assertEqual((profile['hardware']['cores'], profile['calibration']['runs']), (12, 1))
+        np.testing.assert_allclose(profile['coverage']['load'], [100, 300], atol=6)
+
+    def test_another_application_is_learned_from_nothing_but_its_runs(self):
+        truth = recorder.world(cores=16, memory=32, speed=1, crowding=1)
+        truth['services'] = {f'shop-{index}': service for index, service in enumerate(list(truth['services'].values())[:4])}
+        profile = calibrate.calibrate(cluster.REFERENCE, [recorder.record(truth, recorder.plan_load(80, 260), seed) for seed in (1, 2)])
+        self.assertEqual(list(profile['services']), ['shop-0', 'shop-1', 'shop-2', 'shop-3'])
+        self.assertLess(abs(self.means(profile, WAVE)[1] / self.means(truth, WAVE)[1] - 1), .15)
+
+    def test_runs_that_teach_nothing_are_refused(self):
+        truth = recorder.world()
+        run = recorder.record(truth, recorder.plan_load(100, 200)[:180])
+        with self.assertRaisesRegex(calibrate.NotEnough, 'too short'):
+            calibrate.calibrate(cluster.REFERENCE, [run])
+        with self.assertRaises(calibrate.NotEnough):
+            calibrate.calibrate(cluster.REFERENCE, [{**run, 'pods': []}])
+        # Runs from before the cluster changed its nodes are left out.
+        long = recorder.record(truth, recorder.plan_load(100, 200))
+        other = {**long, 'nodes': [{'cores': 99, 'memoryGiB': 1}]}
+        self.assertEqual(calibrate.calibrate(cluster.REFERENCE, [long, other])['calibration']['runs'], 1)
 
 
 class SimulationTests(unittest.TestCase):
@@ -103,6 +164,13 @@ class SocketTests(unittest.TestCase):
         lines = [json.loads(line) for line in self.call('POST', '/simulations', request())]
         self.assertEqual(lines[0], {'done': 0, 'total': 2})
         self.assertIn('result', lines[-1])
+        runs = [recorder.record(recorder.world(), recorder.plan_load(100, 200))]
+        profile = json.load(self.call('POST', '/calibrations', {'runs': runs}))
+        self.assertEqual(profile['hardware']['cores'], 24)
+        self.assertEqual(self.call('POST', '/calibrations', {'runs': [{**runs[0], 'nodes': []}]}).status, 422)
+        for world in ({'profile': profile}, {'hardware': {'nodes': 2, 'cores': 8, 'memoryGiB': 16}}):
+            lines = [json.loads(line) for line in self.call('POST', '/simulations', {**request(), **world})]
+            self.assertEqual(set(lines[-1]['result']['autoscalers'][0]['unknown']), {'load', 'nodes', 'newPods', 'services'})
         lines = [json.loads(line) for line in self.call('POST', '/simulations', request(code('boom')))]
         self.assertIn("name 'boom' is not defined", lines[-1]['error'])
 

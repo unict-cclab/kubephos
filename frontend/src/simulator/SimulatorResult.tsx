@@ -2,7 +2,8 @@ import {useState, type ReactNode} from 'react'
 import {FormTabs} from '../components/FormTabs'
 import {TimeChart, type ChartPanel} from '../components/results/TimeChart'
 import '../components/results/results.css'
-import {compare, describeHPA, loadName, percent, verdict, type Comparison, type Measure, type Outcome, type Reference, type Simulation, type SimulationResult} from './model'
+import {confidence, describeCalibration, type Confidence} from './confidence'
+import {compare, describeHPA, describeLoad, percent, verdict, type Comparison, type Measure, type Outcome, type ProfileSummary, type Reference, type SavedSettings, type Simulation, type SimulationResult} from './model'
 
 const measures: Array<{id: Measure; name: string; unit: string; factor: number; description: string}> = [
   {id: 'slow', name: 'Slow requests', unit: 'percent', factor: 100, description: 'Requests that take over half a second. Lower is better.'},
@@ -20,15 +21,18 @@ function Empty({title, children}: {title: string; children: ReactNode}) {
   return <div className="performance-empty"><strong>{title}</strong><p>{children}</p></div>
 }
 
-export function SimulatorResult({simulation, reference, remove}: {simulation?: Simulation; reference?: Reference; remove: (simulation: Simulation) => void}) {
+const trust = {high: 'High confidence', medium: 'Medium confidence', low: 'Low confidence'}
+
+// calibrate is given when a calibration run on the cluster of the simulation can start.
+export function SimulatorResult({simulation, reference, remove, calibrate}: {simulation?: Simulation; reference?: Reference; remove: (simulation: Simulation) => void; calibrate?: () => void}) {
   if (!simulation) return <section aria-label="Result"><Empty title="Does your autoscaler beat the HPA?">Choose it, choose a load and run the simulation: the answer appears here.</Empty></section>
   const {settings, status} = simulation
-  const facts = [loadName(settings.load), `${settings.hours} hours after the first`, `${settings.trials} repetitions`, settings.appChanges && 'application changes halfway', settings.sharedNodes && 'shared nodes', settings.otherApps && 'other applications'].filter(Boolean)
+  const facts = [settings.cluster && `${settings.application?.name} on ${settings.cluster.name || 'the reference cluster'}`, describeLoad(settings.load), `${settings.hours} hours after the first`, `${settings.trials} repetitions`, settings.appChanges && 'application changes halfway', settings.sharedNodes && 'shared nodes', settings.otherApps && 'other applications'].filter(Boolean)
   return <section className="simulator-result" aria-label="Result">
     {status === 'running' && <Empty title="Simulating…">{settings.autoscalers.map(item => item.name).join(', ')}</Empty>}
     {status === 'stopped' && <Empty title="Simulation stopped">It has no result.</Empty>}
     {status === 'failed' && <p className="performance-error" role="alert">{simulation.error}</p>}
-    {simulation.result && <Answer key={simulation.id} result={simulation.result} comparedWith={describeHPA(settings.hpa)} reference={reference} />}
+    {simulation.result && <Answer key={simulation.id} result={simulation.result} settings={settings} reference={reference} calibrate={calibrate} />}
     <footer className="simulator-facts">
       <p>{facts.join(' · ')}{settings.autoscalers.filter(item => item.commit).map(item => <span key={item.id}> · {item.name} at <code>{item.commit!.slice(0, 7)}</code></span>)}</p>
       {status !== 'running' && <button type="button" className="button secondary compact" onClick={() => remove(simulation)}>Delete</button>}
@@ -36,13 +40,15 @@ export function SimulatorResult({simulation, reference, remove}: {simulation?: S
   </section>
 }
 
-function Answer({result, comparedWith, reference}: {result: SimulationResult; comparedWith: string; reference?: Reference}) {
+function Answer({result, settings, reference, calibrate}: {result: SimulationResult; settings: SavedSettings; reference?: Reference; calibrate?: () => void}) {
+  const comparedWith = describeHPA(settings.hpa)
   const [hpa, ...tried] = result.autoscalers
   const [focus, setFocus] = useState(0)
   const [measure, setMeasure] = useState<Measure>('slow')
   const autoscaler = tried[focus]
   const comparison = compare(autoscaler, hpa)
   const {outcome, title, text} = verdict(comparison)
+  const trusted = confidence(settings, [hpa, autoscaler])
   const shown = measures.find(item => item.id === measure)!
   const panels: ChartPanel[] = [
     {id: 'load', title: 'Load (requests per second)', unit: 'requests_per_second', series: [{id: 'load', label: 'Load', color: 'var(--muted-foreground)', points: result.load.map((v, index) => ({t: index * minute, v}))}]},
@@ -54,6 +60,7 @@ function Answer({result, comparedWith, reference}: {result: SimulationResult; co
   return <>
     {tried.length > 1 && <div className="resource-tabs" role="group" aria-label="Autoscaler">{tried.map((item, index) => <button type="button" key={item.name} className={index === focus ? 'active' : ''} aria-pressed={index === focus} onClick={() => setFocus(index)}>{item.name}</button>)}</div>}
     <div className={`performance-card simulator-verdict is-${outcome}`}><span aria-hidden="true">{marks[outcome]}</span><div><h3>{title}</h3><p>{text}</p><p><strong>Compared with:</strong> {comparedWith}.</p></div></div>
+    {trusted && <Trusted confidence={trusted} calibrate={calibrate} />}
     <Figures comparison={comparison} />
     <div className="performance-card results-page">
       <div className="performance-card-header"><h3>Over time</h3>
@@ -65,9 +72,16 @@ function Answer({result, comparedWith, reference}: {result: SimulationResult; co
     <div className="performance-card"><FormTabs label="Details" items={[
       {id: 'numbers', title: 'All numbers', content: <Numbers hpa={hpa} tried={tried} comparedWith={comparedWith} />},
       {id: 'services', title: 'Services', content: <Services autoscaler={autoscaler} hpa={hpa} />},
-      ...(reference ? [{id: 'trust', title: 'How far to trust it', content: <Trust reference={reference} />}] : []),
+      ...(settings.calibration ? [{id: 'trust', title: 'How far to trust it', content: <ClusterCheck name={settings.cluster!.name} summary={settings.calibration} />}] : reference ? [{id: 'trust', title: 'How far to trust it', content: <Trust reference={reference} />}] : []),
     ]} /></div>
   </>
+}
+
+function Trusted({confidence: {level, reasons}, calibrate}: {confidence: Confidence; calibrate?: () => void}) {
+  return <div className={`performance-card simulator-trust is-${level}`}>
+    <div><h3>{trust[level]}</h3>{reasons.length > 1 ? <ul>{reasons.map(reason => <li key={reason}>{reason}</li>)}</ul> : <p>{reasons[0]}</p>}</div>
+    {level !== 'high' && calibrate && <button type="button" className="button secondary" onClick={calibrate}>Run a calibration</button>}
+  </div>
 }
 
 function Figures({comparison: {autoscaler, hpa, cost}}: {comparison: Comparison}) {
@@ -105,6 +119,17 @@ function Services({autoscaler, hpa}: {autoscaler: Outcome; hpa: Outcome}) {
       return <tr key={service.name}><th scope="row">{service.name}</th><td>{service.pods.toFixed(1)}</td><td>{other.pods.toFixed(1)}</td><td>{(1000 * service.cpuRequest).toFixed(0)} <small>m</small></td><td>{(1000 * other.cpuRequest).toFixed(0)} <small>m</small></td><td>{percent(service.utilization, 0)}</td><td>{percent(other.utilization, 0)}</td></tr>
     })}</tbody></table></div>
     <p className="field-hint">Averages of the last hour. CPU used is relative to the request of a pod.</p></>
+}
+
+function ClusterCheck({name, summary: {hardware, coverage, calibration}}: {name: string; summary: ProfileSummary}) {
+  const {slow, slowError, nodeUse} = calibration.check
+  return <><div className="performance-table-wrap"><table className="performance-table" aria-label="Real and simulated runs">
+    <thead><tr><th scope="col">{name}</th><th scope="col">Real</th><th scope="col">Simulated</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Slow requests</th><td>{percent(slow[0], 1)}</td><td>{percent(slow[1], 1)}</td></tr>
+      <tr><th scope="row">CPU used on the nodes</th><td>{percent(nodeUse[0], 0)}</td><td>{percent(nodeUse[1], 0)}</td></tr>
+    </tbody></table></div>
+    <p className="field-hint">From {describeCalibration(calibration)} on {hardware.nodes} nodes with {hardware.cores} cores and {Math.round(hardware.memoryGiB)} GiB in all, at {Math.round(coverage.load[0])} to {Math.round(coverage.load[1])} requests per second. Each part of the runs is predicted without having seen it. Over five minutes, slow requests are off by {percent(slowError, 1)} on average.</p></>
 }
 
 function Trust({reference: {description, hardware, validation}}: {reference: Reference}) {

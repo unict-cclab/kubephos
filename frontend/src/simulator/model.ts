@@ -1,9 +1,11 @@
-// What the simulator is asked and answers (internal/simulator), and how its results are read:
+// What the simulator is asked and answers (the simulator folder), and how its results are read:
 // each autoscaler against the HPA, on the same loads.
 
 export interface HPASettings {cpuUtilization: number; minReplicas: number; maxReplicas: number}
+// Period is in minutes, as spike, how long the high part of the spikes lasts.
+export interface Load {shape: string; low: number; high: number; period: number; spike: number}
 export interface Conditions {
-  load: string
+  load: Load
   hours: number
   trials: number
   appChanges: boolean
@@ -12,12 +14,41 @@ export interface Conditions {
   hpa: HPASettings
 }
 export interface AutoscalerOption {id: string; name: string; type: string; unavailable?: string}
+export interface Entry {id: string; name: string; commit?: string}
+export interface Hardware {nodes: number; cores: number; memoryGiB: number; cpu?: string}
+export interface Cluster {id: string; name: string; ready: boolean; hardware: Hardware}
+// What the real runs showed, beyond which a simulation guesses.
+export interface Coverage {load: [number, number]}
+// check holds what the runs measured and what the simulator expects of them, without having
+// seen them; slowError is the mean difference of slow requests.
+export interface Calibration {runs: number; hours: number; check: {slow: [number, number]; slowError: number; nodeUse: [number, number]}}
+export interface ProfileSummary {hardware: Hardware; coverage: Coverage; calibration: Calibration}
+export interface Profile {
+  clusterId: string
+  applicationId: string
+  profile?: ProfileSummary
+  calibratedAt?: string
+  experimentId?: string
+  experimentStatus?: string
+  lastProblem?: string
+}
 export interface Reference {
   description: string
-  hardware: {nodes: number; cores: number; memoryGiB: number; cpu: string}
+  hardware: Hardware
+  coverage: Coverage
   validation: Array<{name: string; slow: [number, number]; slowRange: [number, number]; pods: [number, number]; born: [number, number]}>
 }
-export interface SimulatorState {available: boolean; autoscalers: AutoscalerOption[]; reference?: Reference}
+export interface SimulatorState {
+  available: boolean
+  autoscalers: AutoscalerOption[]
+  applications: Entry[]
+  clusters: Cluster[]
+  profiles: Profile[]
+  // The application the simulator knows without any run.
+  referenceApplication: string
+  calibrationMinutes: number
+  reference?: Reference
+}
 
 export interface Trial {slow: number; cost: number; cores: number; memory: number; pods: number; born: number}
 export interface Series {middle: number[]; low: number[]; high: number[]}
@@ -27,14 +58,18 @@ export interface Outcome {
   trials: Trial[]
   series: Record<Measure, Series>
   services: Array<{name: string; pods: number; cpuRequest: number; utilization: number}>
+  // The share of the time beyond what the real runs showed.
+  unknown?: {load: number; nodes: number; newPods: number; services?: Record<string, number>}
 }
 // The first autoscaler is the HPA the others are compared with.
 export interface SimulationResult {load: number[]; autoscalers: Outcome[]}
+// The first simulations had fixed loads and no cluster.
+export type SavedSettings = Omit<Conditions, 'load'> & {load: Load | string; autoscalers: Entry[]; cluster?: Entry; application?: Entry; calibration?: ProfileSummary | null}
 export interface Simulation {
   id: string
   requestedBy?: string
   status: 'running' | 'succeeded' | 'failed' | 'stopped'
-  settings: Conditions & {autoscalers: Array<{id: string; name: string; commit?: string}>}
+  settings: SavedSettings
   percent: number
   result?: SimulationResult
   error?: string
@@ -47,19 +82,39 @@ export const maxAutoscalers = 3
 // describeHPA tells which HPA the autoscalers are compared with.
 export const describeHPA = ({cpuUtilization, minReplicas, maxReplicas}: HPASettings) => `HPA at ${cpuUtilization}% CPU, ${minReplicas} to ${maxReplicas} replicas per service`
 
-// Traffic shapes: shape gives a value from 0 to 1 at a point from 0 to 1 of the drawing.
-export const loads: Array<{id: string; name: string; description: string; shape: (x: number) => number}> = [
-  {id: 'wave', name: 'Wave', description: 'Rises and falls every 20 minutes.', shape: x => .5 + .42 * Math.sin(8 * Math.PI * x)},
-  {id: 'slow-wave', name: 'Slow wave', description: 'Rises and falls every 45 minutes.', shape: x => .5 + .42 * Math.sin(4 * Math.PI * x)},
-  {id: 'steps', name: 'Steps', description: 'Jumps between low and high every 10 minutes.', shape: x => Math.floor(x * 6) % 2 ? .88 : .25},
-  {id: 'spikes', name: 'Spikes', description: 'Mostly low, with an 8-minute spike every 40 minutes.', shape: x => x * 3 % 1 < .2 ? .92 : .18},
-  {id: 'ramp', name: 'Ramp', description: 'Grows for 25 minutes, then drops.', shape: x => .12 + .8 * (x * 3 % 1)},
-  {id: 'day', name: 'Day', description: 'A day compressed into 4 hours.', shape: x => .5 + .42 * Math.sin(2 * Math.PI * x)},
-  {id: 'low', name: 'Low', description: 'Few requests, almost steady.', shape: x => .15 + .06 * Math.sin(6 * Math.PI * x)},
-  {id: 'mixed', name: 'Mixed', description: 'All the others in turn, in random order.', shape: x => x < .33 ? .5 + .4 * Math.sin(12 * Math.PI * x) : x < .66 ? Math.floor(x * 12) % 2 ? .85 : .25 : .15 + .75 * ((x - .66) * 6 % 1)},
+// Traffic shapes: draw gives a value from 0 to 1 at a point from 0 to 1 of the drawing. Those
+// with a period repeat.
+export const shapes: Array<{id: string; name: string; period: boolean; draw: (x: number) => number}> = [
+  {id: 'wave', name: 'Wave', period: true, draw: x => .5 + .42 * Math.sin(6 * Math.PI * x)},
+  {id: 'steps', name: 'Steps', period: true, draw: x => Math.floor(x * 6) % 2 ? .88 : .25},
+  {id: 'spikes', name: 'Spikes', period: true, draw: x => x * 3 % 1 < .2 ? .92 : .18},
+  {id: 'ramp', name: 'Ramp', period: true, draw: x => .12 + .8 * (x * 3 % 1)},
+  {id: 'steady', name: 'Steady', period: false, draw: () => .5},
+  {id: 'mixed', name: 'Mixed', period: true, draw: x => x < .33 ? .5 + .4 * Math.sin(12 * Math.PI * x) : x < .66 ? Math.floor(x * 12) % 2 ? .85 : .25 : .15 + .75 * ((x - .66) * 6 % 1)},
 ]
 
-export const loadName = (id: string) => loads.find(load => load.id === id)?.name ?? id
+export const maxRPS = 100_000
+
+// The first simulations had fixed loads, saved by name.
+export const loadName = (load: Load | string) => typeof load === 'string' ? load : shapes.find(shape => shape.id === load.shape)?.name ?? load.shape
+
+export function describeLoad(load: Load | string) {
+  if (typeof load === 'string') return `Load: ${load}`
+  const {shape, low, high, period, spike} = load
+  if (shape === 'steady') return `Steady at ${high} requests per second`
+  const range = `${low} to ${high} requests per second`
+  switch (shape) {
+    case 'wave': return `Rises and falls every ${period} minutes, ${range}`
+    case 'steps': return `Jumps every ${period / 2} minutes, ${range}`
+    case 'spikes': return `A spike of ${spike} minutes every ${period}, ${range}`
+    case 'ramp': return `Grows for ${period} minutes, then drops, ${range}`
+    default: return `All the others in turn, in random order, ${range}`
+  }
+}
+
+export const calibrating = (profile?: Profile) => ['queued', 'initializing', 'initialized', 'running'].includes(profile?.experimentStatus ?? '')
+
+export const profileOf = (state: SimulatorState, clusterId: string, applicationId: string) => state.profiles.find(item => item.clusterId === clusterId && item.applicationId === applicationId)
 
 export interface Comparison {
   autoscaler: Trial
