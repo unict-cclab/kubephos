@@ -105,6 +105,14 @@ CPU affinity can be set only by `root@pam`, not by an API token. A VM inherits i
 its template: set it once with `qm set <template> --affinity <cores>` and choose that
 template for the clusters that must run on those cores.
 
+### Package updates of the cluster nodes
+
+Cluster nodes do not update their packages by themselves: the daily updates of Ubuntu are
+turned off before Kubernetes is installed, because at the first boot they would slow every
+disk, and later they would change the measures of a running experiment. To update the
+nodes, build a new VM template and create the cluster from it. Harbor, NFS and standalone
+VMs keep their automatic updates.
+
 ### Clusters that already exist
 
 **Edit** on a ready cluster changes the CPU, memory, disk, server and disk storage of its
