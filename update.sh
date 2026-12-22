@@ -39,7 +39,7 @@ compose() (
 # Only this installation's application repository; never prune volumes, build
 # caches, unrelated images, or anything referenced by any Docker container.
 cleanup_release_images() {
-  local image repository listing protected simulator image_id reference _created previous_id= previous_simulator=
+  local image repository listing protected simulator image_id reference _created previous_id='' previous_simulator=''
   repository=$(sed -n 's/^KUBEPHOS_IMAGE=//p' "$install_dir/.env") || return 0
   repository=${repository#\"}; repository=${repository%\"}
   repository=${repository#\'}; repository=${repository%\'}
