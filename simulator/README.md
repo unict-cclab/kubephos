@@ -108,6 +108,20 @@ with 256 MiB in `/tmp`, no Linux capabilities, at most 2 GiB of memory and 256 p
 and a low CPU priority. KubePhos talks to it through a Unix socket on a volume the two
 containers share. An access token stays in KubePhos, which reads the repository itself.
 
+## When it is not running
+
+A release publishes the image of the simulator with that of KubePhos. For a version that was
+not released, build it on the server, from this repository:
+
+```sh
+image=$(cd ~/.local/share/kubephos && docker compose config --images | grep -- '-simulator$')
+docker build -t "$image" simulator/engine
+(cd ~/.local/share/kubephos && docker compose up -d simulator)
+```
+
+Then update with `./update.sh --no-pull`, as there is nothing to download. If the container
+stops, `docker compose logs simulator` says why.
+
 ## The code
 
 All of the simulator is in this folder. Its code imports nothing of KubePhos, apart from a

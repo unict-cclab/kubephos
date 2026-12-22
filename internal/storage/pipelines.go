@@ -82,7 +82,9 @@ func (s *Store) CreatePipelineExperiment(ctx context.Context, experiment domain.
 	for variantIndex := range experiment.Variants {
 		variant := &experiment.Variants[variantIndex]
 		if variant.Alias == "" {
-			variant.Alias = variant.Name
+			// An alias is shorter than a name can be.
+			name := []rune(variant.Name)
+			variant.Alias = string(name[:min(80, len(name))])
 		}
 		if len(variant.Configuration) == 0 {
 			variant.Configuration = json.RawMessage(`{}`)

@@ -11,6 +11,7 @@ import (
 
 	"kubephos.dev/kubephos/internal/catalog"
 	"kubephos.dev/kubephos/internal/domain"
+	"kubephos.dev/kubephos/internal/plugins"
 	hpa "kubephos.dev/kubephos/plugins/autoscalers/hpa/runtime"
 	loadsession "kubephos.dev/kubephos/plugins/load-session/runtime"
 	metricscollector "kubephos.dev/kubephos/plugins/metrics-collector/runtime"
@@ -151,5 +152,42 @@ func TestACalibrationDeploysTheApplicationAsItWasLastConfigured(t *testing.T) {
 	}
 	if definition := latestDefinition(nil, domain.ManagedResource{ID: "lab"}, "shop"); len(definition.Components) != 0 {
 		t.Fatalf("%+v", definition)
+	}
+}
+
+func TestACalibrationIsQueuedWithoutASavedConfiguration(t *testing.T) {
+	s, pool := transferServer(t, "")
+	s.registry = plugins.NewRegistry(manifestOnlyPlugin{hpa.Plugin{}.Manifest()}, manifestOnlyPlugin{loadsession.Plugin{}.Manifest()}, manifestOnlyPlugin{metricscollector.Plugin{}.Manifest()})
+	ctx := context.Background()
+	applications, err := catalog.LoadDirectory("../../catalog/applications")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.SyncCatalogApplications(ctx, applications); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `BEGIN; SET LOCAL session_replication_role = replica;
+		INSERT INTO users(id,username,role) VALUES('admin','admin','admin');
+		INSERT INTO managed_resources(id,workspace_id,name,kind,provider,plugin_id,plugin_version,spec,pipeline_id,pipeline_run_id)
+			VALUES('lab','ws_default',repeat('long ',20),'kubernetes-cluster','x','x','1','{"components":["istio-sidecar"]}','p','ready');
+		INSERT INTO pipelines(id,workspace_id,name,definition,resolution,validation,pipeline_hash) VALUES('p','ws_default','p','{}','{"result":{"type":"T","version":"1"}}','{}',repeat('a',64));
+		INSERT INTO pipeline_runs(id,pipeline_id,workspace_id,name,status,pipeline_hash,result_type,result_version) VALUES('ready','p','ws_default','ready','succeeded',repeat('a',64),'T','1');
+		COMMIT`); err != nil {
+		t.Fatal(err)
+	}
+	configuration, failure := simulatorHost{s}.calibrationConfiguration(ctx, simulator.CalibrationRun{
+		Cluster: simulator.Cluster{ID: "lab"}, ApplicationID: simulator.ReferenceApplication, Runs: 1,
+		HPA: simulator.HPA{CPUUtilization: 70, MinReplicas: 1, MaxReplicas: 15}, Phases: []simulator.Phase{{From: 1, To: 9, Minutes: 1}},
+	})
+	if failure != nil {
+		t.Fatalf("%+v", failure)
+	}
+	hash := strings.Repeat("a", 64)
+	_, err = s.store.CreatePipelineExperiment(ctx, domain.Experiment{
+		ID: "e", WorkspaceID: "ws_default", OwnerUserID: "admin", Kind: "instance", Name: configuration.Name, ConfigurationID: configuration.ID, ResultType: "T", ResultVersion: "1",
+		Variants: []domain.ExperimentVariant{{ID: "v", Position: 1, Name: configuration.Name, ConfigurationID: configuration.ID, Configuration: configuration.Definition, PipelineID: "p", PipelineHash: hash, Trials: []domain.ExperimentTrial{{ID: "t", Position: 1}}}},
+	}, map[string]domain.PipelineRun{"t": {ID: "run", PipelineID: "p", WorkspaceID: "ws_default", ClusterResourceID: "lab", OwnerUserID: "admin", Name: configuration.Name + " · Run 1", PipelineHash: hash, ResultType: "T", ResultVersion: "1"}})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

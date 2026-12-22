@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"net/http"
 	"slices"
@@ -170,6 +171,7 @@ func (s *Server) queueExperiment(ctx context.Context, user domain.User, configur
 	}
 	created, err := s.store.CreatePipelineExperiment(ctx, experiment, runs)
 	if err != nil {
+		slog.Error("queue experiment", "error", err)
 		return domain.Experiment{}, &managedOperationFailure{status: http.StatusInternalServerError, code: "database_error", message: "Could not queue the experiment."}
 	}
 	return created, nil
@@ -404,6 +406,7 @@ func (s *Server) executeExperimentSuite(response http.ResponseWriter, request *h
 	}
 	created, err := s.store.CreatePipelineExperiment(request.Context(), experiment, runs)
 	if err != nil {
+		slog.Error("queue experiment suite", "error", err)
 		writeError(response, http.StatusInternalServerError, "database_error", "Could not queue the validated experiment suite.")
 		return
 	}

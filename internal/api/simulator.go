@@ -245,11 +245,14 @@ func (s simulatorHost) calibrationConfiguration(ctx context.Context, run simulat
 		return none, &managedOperationFailure{status: http.StatusConflict, code: "invalid_application", message: application.Name + " cannot calibrate the simulator: " + err.Error() + "."}
 	}
 	name := []rune("Simulator calibration · " + cluster.Name + " · " + application.Name)
-	return s.validatedExperimentConfiguration(ctx, experimentConfigurationInput{
+	configuration, failure := s.validatedExperimentConfiguration(ctx, experimentConfigurationInput{
 		WorkspaceID: cluster.WorkspaceID, ClusterResourceID: cluster.ID, ApplicationRef: application.Reference, Definition: definition,
 		Name:        string(name[:min(120, len(name))]),
 		Description: "Started from the Simulator page, only to calibrate the simulator for this cluster.",
 	})
+	// The configuration is never saved, so its experiment must not refer to it.
+	configuration.ID = ""
+	return configuration, failure
 }
 
 // latestDefinition is how the application was last configured, on the cluster if it was ever
