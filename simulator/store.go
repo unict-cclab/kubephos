@@ -209,6 +209,12 @@ func (s store) recordRun(ctx context.Context, run run, applicationID, reason str
 	return err
 }
 
+// forgetRun makes a result unread again.
+func (s store) forgetRun(ctx context.Context, run run) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM simulator_runs WHERE artifact_id = $1`, run.ArtifactID)
+	return err
+}
+
 // usableRuns returns the latest results that teach a cluster and an application, newest
 // first: up to a number of calibrations and one of the other experiments, so that many
 // experiments never push the calibration out. There are none before the first calibration.
@@ -244,9 +250,10 @@ func (s store) recordCalibration(ctx context.Context, clusterID, applicationID, 
 }
 
 // selectProfile gives a row to every cluster and application with a profile or a calibration.
+// A result that could not be read has no application: any of the cluster may be its own.
 const selectProfile = `
 	SELECT k.cluster_resource_id, k.application_id, p.profile, p.calibrated_at, COALESCE(e.id, ''), COALESCE(e.status, ''),
-	       COALESCE((SELECT seen.reason FROM simulator_runs seen WHERE seen.cluster_resource_id = k.cluster_resource_id AND seen.application_id = k.application_id
+	       COALESCE((SELECT seen.reason FROM simulator_runs seen WHERE seen.cluster_resource_id = k.cluster_resource_id AND seen.application_id IN (k.application_id, '')
 	                 ORDER BY seen.finished_at DESC LIMIT 1), '')
 	FROM (SELECT cluster_resource_id, application_id FROM simulator_profiles UNION SELECT cluster_resource_id, application_id FROM simulator_calibrations) k
 	LEFT JOIN simulator_profiles p USING (cluster_resource_id, application_id)

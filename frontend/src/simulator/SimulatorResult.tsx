@@ -42,7 +42,7 @@ export function SimulatorResult({simulation, reference, actions}: {simulation: S
   const facts = [describePlace(settings), describeLoad(settings.load), `${settings.hours} hours after the first`, `${settings.trials} repetitions`, settings.appChanges && 'application changes halfway', settings.sharedNodes && 'shared nodes', settings.otherApps && 'other applications'].filter(Boolean)
   return <section className="simulator-result" aria-label="Result">
     <header className="simulator-heading">
-      <div><h3>{simulationTitle(simulation)}</h3><p>{formatDate(simulation.startedAt)} · {facts.join(' · ')}{settings.autoscalers.filter(item => item.commit).map(item => <span key={item.id}> · {item.name} at <code>{item.commit!.slice(0, 7)}</code></span>)}</p></div>
+      <div><h2>{simulationTitle(simulation)}</h2><p>{formatDate(simulation.startedAt)} · {facts.join(' · ')}{settings.autoscalers.filter(item => item.commit).map(item => <span key={item.id}> · {item.name} at <code>{item.commit!.slice(0, 7)}</code></span>)}</p></div>
       <div className="simulator-actions">
         {actions.reuse && status !== 'running' && <button type="button" className="button secondary compact" onClick={actions.reuse}>Edit and run again</button>}
         <button type="button" className="icon-button simulator-keep" aria-pressed={kept} aria-label="Keep" title={kept ? 'Kept' : 'Keep'} onClick={actions.keep}><ActionIcon name="star" /></button>
@@ -84,18 +84,19 @@ function Answer({result, settings, reference, actions: {calibrate, changeHPA}}: 
   ]
   return <>
     {tried.length > 1 && <div className="resource-tabs" role="group" aria-label="Autoscaler">{tried.map((item, index) => <button type="button" key={item.name} className={index === focus ? 'active' : ''} aria-pressed={index === focus} onClick={() => setFocus(index)}>{item.name}</button>)}</div>}
-    <div className={`performance-card simulator-verdict is-${outcome}`}><span aria-hidden="true">{marks[outcome]}</span><div><h3>{title}</h3><p>{text}</p><p><strong>Compared with:</strong> {comparedWith}.</p></div>
-      {changeHPA && <button type="button" className="button secondary" onClick={changeHPA}>Change the HPA</button>}</div>
-    {trusted && <Trusted confidence={trusted} calibrate={calibrate} />}
-    <Figures comparison={comparison} />
-    <div className="performance-card results-page">
-      <div className="performance-card-header"><h3>Over time</h3>
-        <label className="simulator-measure"><span className="visually-hidden">Measure</span><select value={measure} onChange={event => setMeasure(event.target.value as Measure)}>{measures.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-      </div>
-      <TimeChart panels={panels} ariaLabel={`${shown.name} and load over time`} axisLabel="Time from the start; the averages leave out the first hour" />
-      <p className="field-hint">{shown.description} The line is the typical repetition; half of them fall within the band.</p>
+    <div className={`performance-card simulator-answer is-${outcome}`}>
+      <div className="simulator-verdict"><span aria-hidden="true">{marks[outcome]}</span><div><h3>{title}</h3><p>{text}</p></div></div>
+      <Figures comparison={comparison} />
+      <div className="simulator-note"><p><strong>Compared with:</strong> {comparedWith}.</p>
+        {changeHPA && <button type="button" className="button secondary compact" onClick={changeHPA}>Change the HPA</button>}</div>
+      {trusted && <Trusted confidence={trusted} calibrate={calibrate} />}
     </div>
-    <div className="performance-card"><FormTabs label="Details" items={[
+    <div className="performance-card results-page"><FormTabs label="Details" items={[
+      {id: 'time', title: 'Over time', content: <div className="simulator-time">
+        <label className="simulator-measure"><span className="visually-hidden">Measure</span><select value={measure} onChange={event => setMeasure(event.target.value as Measure)}>{measures.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <TimeChart panels={panels} ariaLabel={`${shown.name} and load over time`} axisLabel="Time from the start; the averages leave out the first hour" />
+        <p className="field-hint">{shown.description} The line is the typical repetition; half of them fall within the band.</p>
+      </div>},
       {id: 'numbers', title: 'All numbers', content: <Numbers hpa={hpa} tried={tried} comparedWith={comparedWith} />},
       {id: 'services', title: 'Services', content: <Services autoscaler={autoscaler} hpa={hpa} />},
       ...(settings.calibration ? [{id: 'trust', title: 'How far to trust it', content: <ClusterCheck name={settings.cluster!.name} summary={settings.calibration} />}] : reference ? [{id: 'trust', title: 'How far to trust it', content: <Trust reference={reference} />}] : []),
@@ -104,9 +105,9 @@ function Answer({result, settings, reference, actions: {calibrate, changeHPA}}: 
 }
 
 function Trusted({confidence: {level, reasons}, calibrate}: {confidence: Confidence; calibrate?: () => void}) {
-  return <div className={`performance-card simulator-trust is-${level}`}>
+  return <div className={`simulator-note simulator-trust is-${level}`}>
     <div><h3>{trust[level]}</h3>{reasons.length > 1 ? <ul>{reasons.map(reason => <li key={reason}>{reason}</li>)}</ul> : <p>{reasons[0]}</p>}</div>
-    {level !== 'high' && calibrate && <button type="button" className="button secondary" onClick={calibrate}>Run a calibration</button>}
+    {level !== 'high' && calibrate && <button type="button" className="button secondary compact" onClick={calibrate}>Run a calibration</button>}
   </div>
 }
 

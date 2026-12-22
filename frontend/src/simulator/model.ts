@@ -143,9 +143,18 @@ export function describeLoad(load: Load | string) {
   }
 }
 
+export const describeHardware = ({nodes, cores, memoryGiB}: Hardware) => `${nodes} ${nodes === 1 ? 'node' : 'nodes'}, ${cores} cores, ${Math.round(memoryGiB)} GiB`
+
 export const calibrating = (profile?: Profile) => ['queued', 'initializing', 'initialized', 'running'].includes(profile?.experimentStatus ?? '')
 
 export const profileOf = (state: SimulatorState, clusterId: string, applicationId: string) => state.profiles.find(item => item.clusterId === clusterId && item.applicationId === applicationId)
+
+export function calibrationState(profile?: Profile): 'calibrated' | 'running' | 'waiting' | 'problem' | 'none' {
+  if (calibrating(profile)) return 'running'
+  if (profile?.profile) return 'calibrated'
+  if (profile?.lastProblem || profile?.experimentStatus === 'failed') return 'problem'
+  return ['succeeded', 'partial'].includes(profile?.experimentStatus ?? '') ? 'waiting' : 'none'
+}
 
 export interface Comparison {
   autoscaler: Trial

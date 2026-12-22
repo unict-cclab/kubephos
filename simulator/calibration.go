@@ -81,7 +81,7 @@ func (s *Service) calibrate(ctx context.Context) error {
 			reason = "The result could not be read."
 			slog.Warn("read a result for the simulator", "artifact", run.ArtifactID, "error", err)
 		case data == nil:
-			reason = "The run has no calibration data."
+			reason = "The metrics collector kept nothing for the simulator. The logs of the run say why."
 		}
 		if err := s.store.recordRun(ctx, run, applicationID, reason); err != nil {
 			return err
@@ -91,7 +91,12 @@ func (s *Service) calibrate(ctx context.Context) error {
 		}
 	}
 	for target, newest := range renew {
-		if err := s.renewProfile(ctx, target.cluster, target.application); err != nil {
+		if err := s.renewProfile(ctx, target.cluster, target.application); errors.Is(err, ErrUnavailable) || errors.Is(err, context.DeadlineExceeded) {
+			// The run is fine: it is read again when the simulator is back.
+			if err := s.store.forgetRun(ctx, newest); err != nil {
+				return err
+			}
+		} else if err != nil {
 			if err := s.store.recordRun(ctx, newest, target.application, err.Error()); err != nil {
 				return err
 			}

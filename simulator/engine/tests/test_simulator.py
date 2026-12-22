@@ -168,6 +168,7 @@ class SocketTests(unittest.TestCase):
         profile = json.load(self.call('POST', '/calibrations', {'runs': runs}))
         self.assertEqual(profile['hardware']['cores'], 24)
         self.assertEqual(self.call('POST', '/calibrations', {'runs': [{**runs[0], 'nodes': []}]}).status, 422)
+        self.assertEqual(self.call('POST', '/calibrations', {'runs': [{**runs[0], 'rps': None}]}).status, 500)
         for world in ({'profile': profile}, {'hardware': {'nodes': 2, 'cores': 8, 'memoryGiB': 16}}):
             lines = [json.loads(line) for line in self.call('POST', '/simulations', {**request(), **world})]
             self.assertEqual(set(lines[-1]['result']['autoscalers'][0]['unknown']), {'load', 'nodes', 'newPods', 'services'})

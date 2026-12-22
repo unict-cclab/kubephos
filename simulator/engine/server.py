@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import traceback
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from http.server import BaseHTTPRequestHandler
 from socketserver import ThreadingMixIn, UnixStreamServer
@@ -176,6 +177,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.answer(200, calibrate.calibrate(cluster.REFERENCE, request['runs']))
             except calibrate.NotEnough as error:
                 self.answer(422, {'error': str(error)})
+            except Exception:   # the runs, not the simulator, are at fault: KubePhos must not try them for ever
+                traceback.print_exc()
+                self.answer(500, {'error': 'The runs could not be used.'})
             return
         if not Handler.busy.acquire(blocking=False):
             self.answer(409, {'error': 'A simulation is already running.'})

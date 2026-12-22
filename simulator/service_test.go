@@ -234,12 +234,15 @@ func TestOldSimulationsMakeRoomUnlessKept(t *testing.T) {
 }
 
 func TestExperimentsRefineTheFirstCalibration(t *testing.T) {
-	calibrated := 0
+	calibrated, away := 0, false
 	host := &kubephos{data: map[string]string{"good": `{"rps":[1]}`, "old": "", "short": `{"rps":[]}`}}
 	s, pool := newService(t, host, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/reference" {
 			_, _ = w.Write([]byte(`{}`))
 			return
+		}
+		if away {
+			panic(http.ErrAbortHandler)
 		}
 		var request struct {
 			Runs []struct{ RPS []float64 }
@@ -316,6 +319,22 @@ func TestExperimentsRefineTheFirstCalibration(t *testing.T) {
 	ended("study", "misleading", "succeeded", "2026-12-05")
 	if profile := learn(); profile.LastProblem != "It ran without Istio." || calibrated != 4 {
 		t.Fatalf("%+v %d", profile, calibrated)
+	}
+	// A run waits while the simulator is away, and one that cannot be read says so.
+	away = true
+	host.data["study-3"] = `{"rps":[1]}`
+	ended("study", "study-3", "succeeded", "2026-12-01 12:00")
+	learn()
+	if calibrated != 4 {
+		t.Fatalf("the simulator was away: %d", calibrated)
+	}
+	calibrated, away = 0, false
+	if learn(); calibrated != 4 { // good and the three studies, without the short run
+		t.Fatalf("the run was lost: %d", calibrated)
+	}
+	ended("study", "gone", "succeeded", "2026-12-06")
+	if profile := learn(); profile.LastProblem != "The result could not be read." {
+		t.Fatalf("%+v", profile)
 	}
 	// However many experiments follow, the calibration stays.
 	if runs, err := s.store.usableRuns(context.Background(), "lab", "shop", 3, 1); err != nil || len(runs) != 2 || runs[0].ArtifactID != "study-2" || runs[1].ArtifactID != "good" {

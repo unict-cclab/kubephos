@@ -183,12 +183,16 @@ func (s simulatorHost) RunData(ctx context.Context, artifactID string) (string, 
 		Spec struct {
 			ApplicationRef string          `json:"applicationRef"`
 			Calibration    json.RawMessage `json:"calibration"`
+			Problem        string          `json:"calibrationProblem"`
 		} `json:"spec"`
 	}
 	if err := json.Unmarshal(raw, &dataset); err != nil {
 		return "", nil, err
 	}
 	applicationID, err := catalog.ParseReference(dataset.Spec.ApplicationRef)
+	if err == nil && dataset.Spec.Problem != "" {
+		return applicationID, nil, simulator.Problem{Status: http.StatusUnprocessableEntity, Code: "no_calibration_data", Message: "The metrics collector could not measure it: " + dataset.Spec.Problem + "."}
+	}
 	if err != nil || len(dataset.Spec.Calibration) == 0 || string(dataset.Spec.Calibration) == "null" {
 		return applicationID, nil, nil
 	}

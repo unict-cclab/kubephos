@@ -1,11 +1,14 @@
 import {useCallback, useEffect, useState} from 'react'
 import {request} from '../api'
 import {useDeleteConfirmation} from '../components/ConfirmationDialog'
+import {DetailBreadcrumb} from '../components/DetailBreadcrumb'
+import {ResourceAction} from '../components/ResourceAction'
 import {ResourceListHeading} from '../components/ResourceListHeading'
 import {ErrorFeedback, useErrorState} from '../components/ToastRegion'
 import type {Session} from '../types'
 import {BetaBadge} from './BetaBadge'
 import {CalibrationDialog, type CalibrationRequest} from './CalibrationDialog'
+import {Calibrations} from './Calibrations'
 import {HPADialog} from './HPADialog'
 import {RenameDialog} from './RenameDialog'
 import {SimulatorForm} from './SimulatorForm'
@@ -20,11 +23,14 @@ const simulations = `${api}/simulations`
 const pollInterval = 1000
 const stateInterval = 20_000
 
-type Tab = 'new' | 'result' | 'history'
+// The lists are tabs; a new simulation and a result are pages that go back to them.
+type Page = 'simulations' | 'calibration' | 'new' | 'result'
+
+const tabs = [{id: 'simulations', name: 'Simulations'}, {id: 'calibration', name: 'Calibration'}] as const
 
 // calibrationLoad covers what the simulation asked for, and what is already known.
-function calibrationLoad(load: Load | string, seen?: [number, number]): [number, number] {
-  const [low, high] = typeof load === 'string' ? [100, 270] : [load.low, load.high]
+function calibrationLoad(load?: Load | string, seen?: [number, number]): [number, number] {
+  const [low, high] = !load || typeof load === 'string' ? [100, 270] : [load.low, load.high]
   const range: [number, number] = [Math.floor(Math.min(low, seen?.[0] ?? low)), Math.ceil(Math.max(high, seen?.[1] ?? high))]
   return [Math.max(1, Math.min(range[0], range[1] - 1)), range[1]]
 }
@@ -34,12 +40,12 @@ function calibrationLoad(load: Load | string, seen?: [number, number]): [number,
 export function SimulatorView({session}: {session: Session}) {
   const [state, setState] = useState<SimulatorState>()
   const [saved, setSaved] = useState<{items: Simulation[]; saved: number}>()
-  const [tab, setTab] = useState<Tab>('new')
+  const [page, setPage] = useState<Page>('simulations')
   const [shown, setShown] = useState<Simulation>()
   const [running, setRunning] = useState<string>()
   // The form starts again from the settings of another simulation.
-  const [draft, setDraft] = useState<{key: number; initial?: SimulationRequest}>({key: 0})
-  const [calibration, setCalibration] = useState<{clusterId: string; applicationId: string; load: Load | string}>()
+  const [draft, setDraft] = useState<SimulationRequest>()
+  const [calibration, setCalibration] = useState<{clusterId: string; applicationId: string; load?: Load | string}>()
   const [rival, setRival] = useState<SimulationRequest>()
   const [renamed, setRenamed] = useState<Simulation>()
   const [error, setError] = useErrorState()
@@ -71,7 +77,7 @@ export function SimulatorView({session}: {session: Session}) {
   }
   const open = async (id: string) => {
     setShown(await read(id))
-    setTab('result')
+    setPage('result')
   }
 
   // The page opens on a simulation that is still running.
@@ -83,8 +89,9 @@ export function SimulatorView({session}: {session: Session}) {
         if (signal.aborted || !items[0]) return
         const latest = await read(items[0].id, signal)
         if (signal.aborted) return
+        if (latest.status !== 'running') return
         setShown(latest)
-        if (latest.status === 'running') setTab('result')
+        setPage('result')
       })
       .catch(cause => {if (!signal.aborted) setError(cause instanceof Error ? cause.message : 'Could not open the simulator.')})
     return () => controller.abort()
@@ -137,7 +144,7 @@ export function SimulatorView({session}: {session: Session}) {
       await send(`${simulations}?${new URLSearchParams(chosen.map(item => ['id', item.id]))}`, 'DELETE')
       if (chosen.some(item => item.id === shown?.id)) {
         setShown(undefined)
-        setTab('history')
+        setPage('simulations')
       }
       await refresh()
     }, 'Could not delete the simulations.')
@@ -148,6 +155,10 @@ export function SimulatorView({session}: {session: Session}) {
     const application = state?.applications.find(item => item.id === applicationId)
     return cluster && application && {cluster, application, profile: profileOf(state!, clusterId, applicationId)}
   }
+  const create = (initial?: SimulationRequest) => {
+    setDraft(initial)
+    setPage('new')
+  }
   const actionsOf = (simulation: Simulation): ResultActions => {
     const {settings} = simulation
     const again = requestOf(settings)
@@ -156,8 +167,7 @@ export function SimulatorView({session}: {session: Session}) {
       calibrate: place?.cluster.ready && !calibrating(place.profile) ? () => setCalibration({clusterId: place.cluster.id, applicationId: place.application.id, load: settings.load}) : undefined,
       changeHPA: again && state?.available && !running ? () => setRival(again) : undefined,
       reuse: again && (() => {
-        setDraft(({key}) => ({key: key + 1, initial: again}))
-        setTab('new')
+        create(again)
       }),
       keep: () => void edit(simulation, {kept: !simulation.kept}),
       rename: () => setRenamed(simulation),
@@ -165,23 +175,25 @@ export function SimulatorView({session}: {session: Session}) {
       stop: () => void attempt(() => send(`${simulations}/${simulation.id}/stop`, 'POST', {}), 'Could not stop the simulation.'),
     }
   }
+  const listing = page === 'simulations' || page === 'calibration'
   const calibrated = calibration && target(calibration.clusterId, calibration.applicationId)
-  const tabs: Array<{id: Tab; name: string; count?: number}> = [{id: 'new', name: 'New simulation'}, ...(shown ? [{id: 'result' as const, name: 'Result'}] : []), {id: 'history', name: 'History', count: saved?.items.length}]
-
   return <>{confirmationDialog}
-    {calibration && calibrated && <CalibrationDialog {...calibrated} load={calibrationLoad(calibration.load, calibrated.profile?.profile?.coverage.load)} minutes={state!.calibrationMinutes} runsLimit={state!.calibrationRuns} start={startCalibration} close={() => setCalibration(undefined)} />}
+    {calibration && calibrated && <CalibrationDialog cluster={calibrated.cluster} initial={calibrated.application} applications={state!.applications} load={calibrationLoad(calibration.load, calibrated.profile?.profile?.coverage.load)} minutes={state!.calibrationMinutes} runsLimit={state!.calibrationRuns} start={startCalibration} close={() => setCalibration(undefined)} />}
     {rival && <HPADialog current={rival.hpa} start={hpa => start({...rival, hpa})} close={() => setRival(undefined)} />}
     {renamed && <RenameDialog simulation={renamed} rename={name => edit(renamed, {name: name.trim()})} close={() => setRenamed(undefined)} />}
-    <ResourceListHeading title="Simulator" icon="autoscaler" badge={<BetaBadge />} />
-    <p className="simulator-about">Does your autoscaler beat the HPA? Find out in seconds on a simulated cluster, then confirm with a real experiment.</p>
+    {listing ? <ResourceListHeading title="Simulator" icon="autoscaler" badge={<BetaBadge />} action={<ResourceAction action="create" label="New simulation" disabled={!state} onClick={() => create()} />} />
+      : <DetailBreadcrumb parent="Simulations" current={page === 'new' ? 'New simulation' : 'Result'} back={() => setPage('simulations')} />}
     <ErrorFeedback message={error} />
     {state && !state.available && <p className="connection-notice" role="status">The simulator is not running. Check its container on the KubePhos server; saved simulations stay available.</p>}
     {!state && !error && <p role="status">Loading the simulator…</p>}
     {state && saved && <div className="simulator">
-      <nav className="resource-tabs" aria-label="Simulator">{tabs.map(item => <button type="button" key={item.id} className={tab === item.id ? 'active' : ''} aria-current={tab === item.id ? 'page' : undefined} onClick={() => setTab(item.id)}>{item.name}{item.count ? <span>{item.count}</span> : null}</button>)}</nav>
-      <div hidden={tab !== 'new'}><SimulatorForm key={draft.key} state={state} initial={draft.initial} busy={Boolean(running)} start={start} calibrate={setCalibration} /></div>
-      {tab === 'result' && shown && <SimulatorResult simulation={shown} reference={state.reference} actions={actionsOf(shown)} />}
-      {tab === 'history' && <SimulatorHistory items={saved.items} limit={saved.saved} open={item => void attempt(() => open(item.id), 'Could not open the simulation.')} edit={(item, patch) => void edit(item, patch)} rename={setRenamed} remove={items => void remove(items)} />}
+      {listing && <nav className="resource-tabs" aria-label="Simulator">{tabs.map(({id, name}) => <button type="button" key={id} className={page === id ? 'active' : ''} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)}>{name}{id === 'simulations' && saved.items.length > 0 && <span>{saved.items.length}</span>}</button>)}</nav>}
+      {page === 'simulations' && (saved.items.length
+        ? <SimulatorHistory items={saved.items} limit={saved.saved} open={item => void attempt(() => open(item.id), 'Could not open the simulation.')} edit={(item, patch) => void edit(item, patch)} remove={items => void remove(items)} />
+        : <div className="performance-empty"><strong>No simulations yet</strong><p>Find out in seconds whether an autoscaler beats the HPA, then confirm with a real experiment.</p></div>)}
+      {page === 'calibration' && <Calibrations state={state} calibrate={(clusterId, applicationId) => setCalibration({clusterId, applicationId})} />}
+      {page === 'new' && <><h2 className="simulator-title">New simulation</h2><SimulatorForm state={state} initial={draft} busy={Boolean(running)} start={start} calibrate={setCalibration} /></>}
+      {page === 'result' && shown && <SimulatorResult simulation={shown} reference={state.reference} actions={actionsOf(shown)} />}
     </div>}
   </>
 }

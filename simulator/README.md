@@ -1,8 +1,8 @@
 # Simulator (beta)
 
 The simulator tries an autoscaler of the Catalog on a simulated cluster, in seconds, before an
-experiment takes a real one. Open **Experiments → Simulator**, choose up to three
-autoscalers, a cluster and a load, and choose **Run simulation**: every autoscaler faces the same
+experiment takes a real one. Open **Experiments → Simulator → New simulation**, choose up to
+three autoscalers, a cluster and a load, and choose **Run simulation**: every autoscaler faces the same
 loads as a Kubernetes HPA, several times, and the page tells whether it beats it. Only
 administrators see it. It simulates autoscalers only: schedulers are not supported yet.
 
@@ -12,12 +12,12 @@ badly, and confirm with a real run. Every result says how far to trust it, and w
 ## The HPA to beat
 
 It keeps CPU at 70% with 1 to 10 replicas per service, unless you change its CPU target or
-replicas in **Who competes**. From a result, **Change the HPA** runs the same simulation
+replicas in **HPA to beat**. From a result, **Change the HPA** runs the same simulation
 against another one, for example with up to 15 replicas.
 
-## History
+## Saved simulations
 
-**History** has the latest 30 simulations, with how each one ended. Older ones are deleted by
+The page opens on the latest 30 simulations, with how each one ended. Older ones are deleted by
 themselves, except those kept with the star. Simulations can be renamed, filtered by
 autoscaler, deleted many at a time, and run again from their settings.
 
@@ -67,7 +67,7 @@ Every cluster performs in its own way, so the simulator keeps a **profile** for 
 and application: how much CPU each service uses at every load, what a new pod costs, how
 work waits as nodes fill up, and how many requests that slows down.
 
-- **The first calibration is a run made for it.** **Calibrate** says where it runs, over which
+- **The first calibration is a run made for it.** **Calibrate**, in the **Calibration** tab, says where it runs, over which
   loads and for how long (40 minutes a run, up to three runs), and starts only if you agree. It
   deploys the application as its latest configuration does, or with its defaults, and
   scales it with an HPA of 1 to 15 replicas. It adds no configuration to those of the users.
@@ -82,6 +82,8 @@ work waits as nodes fill up, and how many requests that slows down.
   calibration always uses Istio, sidecar or ambient, and refuses to start on a cluster without
   it. Results are left out, and the page says why, when a service that calls others has no
   sidecar or, in ambient mode, a called one does not use the waypoint.
+- **When a calibration teaches nothing**, the **Calibration** tab says why, such as a metric that
+  the cluster does not have. A run that ends while the simulator is stopped is read later.
 - **A cluster without runs** can be simulated with Online Boutique only: the simulator
   adapts the reference cluster (`engine/reference.json`) to the size of its nodes.
 

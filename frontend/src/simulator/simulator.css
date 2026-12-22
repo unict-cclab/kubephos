@@ -1,35 +1,50 @@
 /* The simulator: a new simulation, its result and the history. */
 .section-heading h2 > .beta-badge { margin-left: 10px; vertical-align: middle; }
-.simulator-about { max-width: 76ch; margin: -12px 0 20px; color: var(--muted-foreground); font-size: 14px; line-height: 1.5; }
 .simulator { container-type: inline-size; }
 .simulator > .resource-tabs { margin-bottom: 20px; }
 
-.simulator-form { display: grid; gap: 16px; }
+.simulator-title { margin: 20px 0; color: var(--foreground); font-size: 24px; font-weight: var(--font-weight-title); letter-spacing: -.03em; }
+.simulator-form { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; align-items: start; }
+.simulator-steps { display: grid; gap: 16px; min-width: 0; }
+.simulator-step > header { display: flex; gap: 12px; align-items: start; }
+.simulator-step > header > span { display: grid; flex: none; width: 26px; height: 26px; place-items: center; border-radius: 50%; background: var(--muted); color: var(--foreground); font-size: 13px; font-weight: 600; }
+.simulator-step > header p { margin: 2px 0 0; color: var(--muted-foreground); font-size: 13px; line-height: 1.5; }
+.simulator-summary { position: sticky; top: 20px; }
+.simulator-summary dl { display: grid; gap: 12px; margin: 0; }
+.simulator-summary dt { color: var(--muted-foreground); font-size: 12px; }
+.simulator-summary dd { margin: 2px 0 0; color: var(--foreground); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.simulator-summary label { margin: 0; }
+.simulator-summary .button { width: 100%; }
+.simulator-unusable { display: grid; gap: 6px; margin: 10px 0 0; padding: 0; color: var(--muted-foreground); font-size: 13px; line-height: 1.5; list-style: none; }
+.simulator-unusable strong { color: var(--foreground); font-weight: 550; }
 .simulator-form h3 { margin: 0; color: var(--foreground); font-size: 15px; font-weight: var(--font-weight-heading); }
-.simulator-form fieldset { display: grid; align-content: start; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
-.simulator-form legend { margin: 0 0 10px; padding: 0; color: var(--foreground); font-size: 14px; font-weight: 550; }
-.simulator-form legend small { display: block; color: var(--muted-foreground); font-size: 12px; font-weight: 400; }
 .simulator-form .field-hint { margin: 0; padding: 0; }
 .simulator-form .checkbox-field { margin: 0; }
 .simulator-form .checkbox-field small { display: block; color: var(--muted-foreground); font-weight: 400; }
-.simulator-match { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 16px; align-items: center; }
-.simulator-form .simulator-side { align-self: stretch; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-md); }
-.simulator-side legend { float: left; width: 100%; }
-.simulator-side legend + * { clear: both; }
-.simulator-versus { display: grid; width: 40px; height: 40px; place-items: center; border-radius: 50%; background: var(--muted); color: var(--muted-foreground); font-size: 13px; font-weight: 600; }
-.simulator-autoscalers { display: grid; gap: 8px; max-height: 260px; overflow-y: auto; }
+.simulator-autoscalers { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.simulator-autoscalers label:has(:disabled) { opacity: .6; cursor: default; }
 .simulator-autoscalers label { display: flex; gap: 10px; align-items: start; margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 14px; font-weight: 500; cursor: pointer; }
 .simulator-autoscalers label:hover:not(:has(:disabled)) { border-color: var(--field-border); }
 .simulator-autoscalers label:has(:checked) { border-color: var(--foreground); }
-.simulator-autoscalers label:has(:disabled) { opacity: .6; cursor: default; }
 .simulator-autoscalers small { display: block; color: var(--muted-foreground); font-size: 12px; font-weight: 400; }
 .simulator-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; align-items: end; }
 .simulator-fields label { min-width: 0; margin: 0; }
-.simulator-knowledge { --state: var(--amber); display: flex; gap: 16px; align-items: center; justify-content: space-between; padding: 12px 14px; border: 1px solid var(--border); border-left: 3px solid var(--state); border-radius: var(--radius-sm); }
-.simulator-knowledge.is-calibrated { --state: var(--success-foreground); }
+.simulator-knowledge { display: flex; gap: 16px; align-items: center; justify-content: space-between; }
+.simulator-status { --state: var(--muted-foreground); --state-background: var(--muted); display: flex; gap: 12px; align-items: baseline; min-width: 0; }
+.simulator-status.is-calibrated { --state: var(--success-foreground); --state-background: var(--success-background); }
+.simulator-status:is(.is-running, .is-waiting) { --state: var(--amber); --state-background: var(--amber-background); }
+.simulator-status.is-problem { --state: var(--error-foreground); --state-background: var(--error-background); }
+.simulator-status > span { flex: none; padding: 2px 8px; border-radius: var(--radius-sm); background: var(--state-background); color: var(--state); font-size: 12px; font-weight: 500; line-height: 20px; }
+.simulator-status p { margin: 0; color: var(--muted-foreground); font-size: 13px; line-height: 1.5; }
+.simulator-calibrations { display: grid; gap: 16px; }
+.simulator-calibrations .field-hint { margin: 0; }
+.simulator-calibrations article p { margin: 2px 0 0; color: var(--muted-foreground); font-size: 13px; }
+.simulator-calibrations ul { display: grid; margin: 0; padding: 0; list-style: none; }
+.simulator-calibrations li { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 16px; align-items: center; padding: 12px 0; border-top: 1px solid var(--border); }
+.simulator-calibrations li:last-child { padding-bottom: 0; }
+.simulator-calibrations li > strong { font-size: 14px; font-weight: 550; }
+.simulator-calibrations article .simulator-status p { margin: 0; }
 .simulator-knowledge .button { flex: none; }
-.simulator-knowledge p { margin: 0; color: var(--muted-foreground); font-size: 13px; line-height: 1.5; }
-.simulator-knowledge strong { color: var(--foreground); font-weight: 550; }
 .simulator-loads { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
 .simulator-loads label { display: grid; gap: 6px; margin: 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 13px; font-weight: 500; cursor: pointer; }
 .simulator-loads label:hover { border-color: var(--field-border); }
@@ -40,9 +55,6 @@
 .simulator-loads :checked + svg polyline { stroke: var(--foreground); stroke-width: 2; }
 .simulator-form .advanced-fields { margin: 0; }
 .simulator-options { display: grid; gap: 14px; margin-top: 14px; }
-.simulator-start { position: sticky; bottom: 12px; z-index: 1; grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding: 14px 20px; }
-.simulator-start p { margin: 0; color: var(--muted-foreground); font-size: 13px; line-height: 1.5; }
-.simulator-start strong { color: var(--foreground); font-weight: 550; }
 .simulator-dialog { display: grid; gap: 16px; }
 .simulator-dialog p { margin: 0; line-height: 1.5; }
 
@@ -50,7 +62,7 @@
 .simulator-keep[aria-pressed="true"] { color: var(--amber); }
 .simulator-keep[aria-pressed="true"] svg { fill: currentColor; }
 .simulator-heading { display: flex; gap: 16px; align-items: start; justify-content: space-between; }
-.simulator-heading h3 { margin: 0 0 4px; color: var(--foreground); font-size: 18px; font-weight: var(--font-weight-title); letter-spacing: -.02em; }
+.simulator-heading h2 { margin: 0 0 4px; color: var(--foreground); font-size: 24px; font-weight: var(--font-weight-title); letter-spacing: -.03em; overflow-wrap: anywhere; }
 .simulator-heading p { margin: 0; color: var(--muted-foreground); font-size: 12px; line-height: 1.5; }
 .simulator-result .benchmark-progress > .button { justify-self: end; }
 
@@ -74,40 +86,45 @@
 .simulator-outcome.is-even { background: var(--amber-background); color: var(--amber); }
 .simulator-outcome.is-worse { background: var(--error-background); color: var(--error-foreground); }
 
-.simulator-result { display: grid; gap: 16px; min-width: 0; }
+.simulator-result { display: grid; gap: 16px; margin-top: 20px; min-width: 0; }
 .simulator-result .resource-tabs { justify-self: start; flex-wrap: wrap; margin: 0; }
-.simulator-verdict { --outcome: var(--amber); --outcome-background: var(--amber-background); grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; }
-.simulator-verdict.is-better { --outcome: var(--success-foreground); --outcome-background: var(--success-background); }
-.simulator-verdict.is-worse { --outcome: var(--error-foreground); --outcome-background: var(--error-background); }
+.simulator-answer { --outcome: var(--amber); --outcome-background: var(--amber-background); gap: 20px; }
+.simulator-verdict { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px; align-items: center; }
+.simulator-answer.is-better { --outcome: var(--success-foreground); --outcome-background: var(--success-background); }
+.simulator-answer.is-worse { --outcome: var(--error-foreground); --outcome-background: var(--error-background); }
 .simulator-verdict > span { display: grid; width: 44px; height: 44px; place-items: center; border-radius: 50%; background: var(--outcome-background); color: var(--outcome); font-size: 20px; font-weight: 700; }
 .simulator-verdict h3 { margin: 0 0 4px; font-size: 20px; font-weight: var(--font-weight-title); letter-spacing: -.02em; }
-.simulator-verdict strong { color: var(--foreground); font-weight: 550; }
 .simulator-verdict p { margin: 0; color: var(--muted-foreground); font-size: 14px; line-height: 1.5; }
-.simulator-verdict p + p { margin-top: 6px; }
-.simulator-trust { --level: var(--success-foreground); grid-template-columns: minmax(0, 1fr) auto; align-items: center; border-left: 3px solid var(--level); }
+.simulator-note { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: center; padding-top: 16px; border-top: 1px solid var(--border); }
+.simulator-note p { margin: 0; color: var(--muted-foreground); font-size: 13px; line-height: 1.5; }
+.simulator-note strong { color: var(--foreground); font-weight: 550; }
+.simulator-trust { --level: var(--success-foreground); }
 .simulator-trust.is-medium { --level: var(--amber); }
 .simulator-trust.is-low { --level: var(--error-foreground); }
 .simulator-trust h3 { margin: 0 0 4px; color: var(--level); font-size: 14px; font-weight: var(--font-weight-heading); }
 .simulator-trust :is(p, ul) { margin: 0; color: var(--muted-foreground); font-size: 13px; line-height: 1.5; }
 .simulator-trust ul { padding-left: 18px; }
-@container (max-width: 560px) { .simulator-trust { grid-template-columns: minmax(0, 1fr); } }
-.simulator-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 0; }
-.simulator-figures > div { display: grid; gap: 4px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); }
+.simulator-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 16px; margin: 0; }
+.simulator-figures > div { display: grid; gap: 4px; align-content: start; }
 .simulator-figures dt { color: var(--muted-foreground); font-size: 13px; }
 .simulator-figures dd { display: grid; gap: 2px; margin: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
 .simulator-figures strong { color: var(--foreground); font-size: 24px; font-weight: var(--font-weight-title); letter-spacing: -.03em; line-height: 1.2; }
 .simulator-figures span, .simulator-figures small { color: var(--muted-foreground); font-size: 12px; }
 .simulator-figures .is-better { color: var(--success-foreground); font-weight: 550; }
 .simulator-figures .is-worse { color: var(--error-foreground); font-weight: 550; }
-.simulator-measure select { min-width: 160px; }
+.simulator-time { display: grid; gap: 12px; }
+.simulator-measure { justify-self: start; margin: 0; }
+.simulator-measure select { min-width: 180px; }
 
-@container (max-width: 760px) {
-  .simulator-match { grid-template-columns: minmax(0, 1fr); }
-  .simulator-versus { justify-self: center; }
+@container (max-width: 860px) {
+  .simulator-form { grid-template-columns: minmax(0, 1fr); }
+  .simulator-summary { position: static; }
+}
+
+@container (max-width: 620px) {
   .simulator-loads { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .simulator-start, .simulator-verdict { grid-template-columns: minmax(0, 1fr); }
-  .simulator-start { position: static; }
-  .simulator-knowledge, .simulator-heading { flex-wrap: wrap; }
+  .simulator-note, .simulator-calibrations li { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+  .simulator-knowledge, .simulator-heading, .simulator-status { flex-wrap: wrap; }
   .simulator-history li { grid-template-columns: auto minmax(0, 1fr) auto; }
   .simulator-history :is(.simulator-outcomes, .simulator-outcome):not(.simulator-outcomes > *) { grid-column: 2; grid-row: 2; justify-self: start; justify-items: start; }
 }
