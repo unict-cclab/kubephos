@@ -649,7 +649,12 @@ func (s *Server) recreateKubernetesCluster(response http.ResponseWriter, request
 	// stages that completed stay as they are. Anything else starts over.
 	resume, resuming := clusterResume{}, false
 	if input.Mode == "multi" && (resource.Status == "failed" || resource.Status == "recreation-failed") {
-		resume, resuming = resumeFailedStages(sourceRun, sourcePipeline.Definition, provisionDefinition)
+		started, err := s.withoutUnstartedOperations(request.Context(), sourceRun)
+		if err != nil {
+			writeError(response, http.StatusConflict, "recreation_unavailable", "A cluster lifecycle stage is unavailable.")
+			return
+		}
+		resume, resuming = resumeFailedStages(started, sourcePipeline.Definition, provisionDefinition)
 	}
 	targets := resume.Cleanup
 	if !resuming {
