@@ -206,6 +206,8 @@ func NewServer(store *storage.Store, registry *plugins.Registry, artifactStore *
 	router.HandleFunc("POST /api/v1/kubernetes-clusters/{id}/components", server.changeClusterComponents)
 	router.HandleFunc("POST /api/v1/kubernetes-clusters/{id}/members", server.addMultiClusterMember)
 	router.HandleFunc("POST /api/v1/kubernetes-clusters/{id}/members/discard", server.discardMultiClusterMemberAddition)
+	router.HandleFunc("DELETE /api/v1/kubernetes-clusters/{id}/members/{member}", server.removeMultiClusterMember)
+	router.HandleFunc("PUT /api/v1/kubernetes-clusters/{id}/latency", server.updateMultiClusterLatency)
 	router.HandleFunc("GET /api/v1/kubernetes-clusters/{id}/kubeconfig", server.downloadKubeconfig)
 	router.HandleFunc("GET /api/v1/kubernetes-clusters/{id}/ssh-key", server.downloadClusterSSHKey)
 	router.HandleFunc("POST /api/v1/kubernetes-clusters/{id}/live-dashboard", server.clusterLiveDashboard)

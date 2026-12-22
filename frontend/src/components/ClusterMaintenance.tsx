@@ -1,10 +1,11 @@
 import {ErrorFeedback} from './ToastRegion'
 import {ValidatedInput} from './ValidatedInput'
-import {ClusterGeneralReadout,ClusterVMReadout,ClusterPoolsReadout,PoolPropertiesReadout} from './ClusterReadout'
+import {ClusterGeneralReadout,ClusterPoolsReadout,PoolPropertiesReadout} from './ClusterReadout'
 import {WizardForm,WizardStep} from './WizardForm'
 import {FormTabs} from './FormTabs'
 import {PoolPlacementFields} from './PlacementFields'
-import type {NodeTaint} from '../types'
+import {ClusterPlacementFields, NewVMAllocationFields, PoolCapacityFields, RemovedNodesConfirmation, TopologyChangeCounts, topologyBody, topologyChange, type ClusterSpec, type NewAllocation, type Pool} from './ClusterTopologyFields'
+import {MeshLatencyDialog, RemoveClusterDialog, memberNames} from './MultiClusterDialogs'
 import {useErrorState} from './ToastRegion'
 import {useCallback, useEffect, useId, useState} from 'react'
 import {request} from '../api'
@@ -13,13 +14,6 @@ import {Dialog} from './Dialog'
 import {ClusterComponentsFields} from './ClusterComponentsFields'
 import {AddClusterMemberDialog, canAddClusterMember} from './AddClusterMemberDialog'
 import {useDeleteConfirmation} from './ConfirmationDialog'
-
-type Capacity = {cores: number; memoryMiB: number; diskGiB: number}
-type Pool = {labels?: Record<string,string>; taints?: NodeTaint[]; name: string; count: number; zones: string[]; capacity: Capacity}
-type ClusterSpec = {name: string; controlPlanes: number; controlPlaneZones?: string[]; networking?: string; managementPool: Pool; applicationPools: Pool[]; machineNodes: Record<string, string>; baseVMID: number; addressStart: string}
-export function clusterMachineNames(spec: ClusterSpec, pools: Pool[]) {
-  return [{name: 'control-plane', count: spec.controlPlanes}, spec.managementPool, ...pools].flatMap(pool => Array.from({length: Math.max(0, Math.min(12, pool.count || 0))}, (_, index) => `${spec.name}-${pool.name}-${index + 1}`))
-}
 
 // A failed addition of one cluster is undone by discarding that cluster; the
 // regular Retry would recreate every cluster of the environment.
@@ -31,6 +25,7 @@ export function failedMemberAddition(resource: ManagedResource, runs: PipelineRu
 export function ClusterMaintenance({resource, runs, session,references={},connections=[],resources=[]}: {references?:Record<string,string>;resource: ManagedResource; runs: PipelineRun[]; session: Session; connections?: Connection[]; resources?: ManagedResource[]}) {
   const [open, setOpen] = useState(false)
   const [addOpen, setAddOpen] = useState(false)
+  const [dialog, setDialog] = useState<'latency' | 'remove' | ''>('')
   const [discarding, setDiscarding] = useState(false)
   const [discardError, setDiscardError] = useErrorState()
   const {confirmAction, confirmationDialog} = useDeleteConfirmation()
@@ -53,28 +48,23 @@ export function ClusterMaintenance({resource, runs, session,references={},connec
       setQueued(true)
     } catch (cause) {setDiscardError(cause instanceof Error ? cause.message : 'Could not discard the added cluster.')} finally {setDiscarding(false)}
   }
-  return <>{multi && <button className="button secondary" disabled={blocked || !canAddClusterMember(current)} title={blocked ? 'The cluster is not ready to edit.' : !canAddClusterMember(current) ? 'The environment has the maximum number of clusters.' : undefined} onClick={() => setAddOpen(true)}>Add cluster</button>}{failedMemberAddition(resource, runs) && <button className="button danger" disabled={discarding || queued} onClick={() => void discard()}>{discarding ? 'Discarding…' : 'Discard added cluster'}</button>}{discardError && <ErrorFeedback message={discardError} />}{confirmationDialog}{addOpen && <AddClusterMemberDialog resource={current} session={session} connections={connections} resources={resources} onClose={() => setAddOpen(false)} onQueued={() => {setQueued(true); setAddOpen(false)}} />}<button className="button secondary" disabled={blocked} title={blocked?'The cluster is not ready to edit.':undefined} onClick={() => setOpen(true)}>Edit</button><button className="button secondary" disabled={blocked} title={blocked?'The cluster is not ready to edit.':undefined} onClick={() => setComponentsOpen(true)}>Components</button>{queued && <span role="status">Cluster maintenance queued</span>}{open && current.spec.mode==='multi' && <MultiClusterSettingsEditor references={references} resource={current} session={session} onClose={()=>setOpen(false)} onSaved={value=>{setSaved(value);setOpen(false)}}/>}{open && current.spec.mode!=='multi' && <MaintenanceEditor references={references} structuralDisabled={structuralDisabled} onSaved={value=>{setSaved(value);setOpen(false)}} spec={spec} resource={current} session={session} onClose={() => setOpen(false)} onQueued={() => {setQueued(true); setOpen(false)}} />}{componentsOpen && <ComponentsEditor resource={current} session={session} onClose={() => setComponentsOpen(false)} onQueued={() => {setQueued(true); setComponentsOpen(false)}} />}</>
+  return <>{multi && <button className="button secondary" disabled={blocked || !canAddClusterMember(current)} title={blocked ? 'The cluster is not ready to edit.' : !canAddClusterMember(current) ? 'The environment has the maximum number of clusters.' : undefined} onClick={() => setAddOpen(true)}>Add cluster</button>}{multi && <button className="button secondary" disabled={blocked} title={blocked ? 'The cluster is not ready to edit.' : undefined} onClick={() => setDialog('latency')}>Latency</button>}{multi && memberNames(current).length > 2 && <button className="button secondary" disabled={blocked || structuralDisabled} title={blocked || structuralDisabled ? 'The cluster is not ready to edit.' : undefined} onClick={() => setDialog('remove')}>Remove cluster</button>}{dialog === 'latency' && <MeshLatencyDialog resource={current} session={session} onClose={() => setDialog('')} onQueued={() => {setQueued(true); setDialog('')}} />}{dialog === 'remove' && <RemoveClusterDialog resource={current} session={session} onClose={() => setDialog('')} onQueued={() => {setQueued(true); setDialog('')}} />}{failedMemberAddition(resource, runs) && <button className="button danger" disabled={discarding || queued} onClick={() => void discard()}>{discarding ? 'Discarding…' : 'Discard added cluster'}</button>}{discardError && <ErrorFeedback message={discardError} />}{confirmationDialog}{addOpen && <AddClusterMemberDialog resource={current} session={session} connections={connections} resources={resources} onClose={() => setAddOpen(false)} onQueued={() => {setQueued(true); setAddOpen(false)}} />}<button className="button secondary" disabled={blocked} title={blocked?'The cluster is not ready to edit.':undefined} onClick={() => setOpen(true)}>Edit</button><button className="button secondary" disabled={blocked} title={blocked?'The cluster is not ready to edit.':undefined} onClick={() => setComponentsOpen(true)}>Components</button>{queued && <span role="status">Cluster maintenance queued</span>}{open && current.spec.mode==='multi' && <MultiClusterSettingsEditor references={references} structuralDisabled={structuralDisabled} resource={current} session={session} onClose={()=>setOpen(false)} onQueued={() => {setQueued(true); setOpen(false)}} onSaved={value=>{setSaved(value);setOpen(false)}}/>}{open && current.spec.mode!=='multi' && <MaintenanceEditor references={references} structuralDisabled={structuralDisabled} onSaved={value=>{setSaved(value);setOpen(false)}} spec={spec} resource={current} session={session} onClose={() => setOpen(false)} onQueued={() => {setQueued(true); setOpen(false)}} />}{componentsOpen && <ComponentsEditor resource={current} session={session} onClose={() => setComponentsOpen(false)} onQueued={() => {setQueued(true); setComponentsOpen(false)}} />}</>
 }
 
 function MaintenanceEditor({spec, resource, session, onClose, onQueued, onSaved, structuralDisabled,references}: {references:Record<string,string>;onSaved:(value:ManagedResource)=>void; structuralDisabled:boolean; spec: ClusterSpec; resource: ManagedResource; session: Session; onClose: () => void; onQueued: () => void}) {
   const formId = useId()
-  const [pools, setPools] = useState<Pool[]>(() => structuredClone(spec.applicationPools ?? []))
-  const [nodes, setNodes] = useState({...spec.machineNodes})
-  const [newVMIDStart, setNewVMIDStart] = useState<number | ''>('')
-  const [newAddressStart, setNewAddressStart] = useState('')
+  const [edited, setEdited] = useState<ClusterSpec>(() => ({...structuredClone(spec), applicationPools: structuredClone(spec.applicationPools ?? []), machineNodes: {...spec.machineNodes}}))
+  const pools = edited.applicationPools
+  const setPools = (change: (items: Pool[]) => Pool[]) => setEdited(current => ({...current, applicationPools: change(current.applicationPools)}))
+  const [allocation, setAllocation] = useState<NewAllocation>({newVMIDStart: '', newAddressStart: ''})
   const [pending, setPending] = useState(false)
   const [error, setError] = useErrorState()
   const [confirmed, setConfirmed] = useState(false)
   const [displayName, setDisplayName] = useState(resource.name)
   const renamed = displayName.trim() !== resource.name
-  const names = clusterMachineNames(spec, pools)
-  const originalNames = clusterMachineNames(spec, spec.applicationPools ?? [])
-  const added = names.filter(name => !originalNames.includes(name))
-  const removed = originalNames.filter(name => !names.includes(name))
-  const defaultNode = Object.values(spec.machineNodes ?? {})[0] ?? ''
-  const moved = names.filter(name => originalNames.includes(name) && (nodes[name] ?? defaultNode) !== (spec.machineNodes?.[name] ?? defaultNode))
-  const settingsChanged = pools.filter(pool => {const old=spec.applicationPools?.find(item=>item.name===pool.name);return old && (JSON.stringify(old.labels??{})!==JSON.stringify(pool.labels??{}) || JSON.stringify(old.taints??[])!==JSON.stringify(pool.taints??[]))}).length
-  const structuralChanges = added.length + removed.length + moved.length > 0
+  const change = topologyChange(spec, edited)
+  const {names, added, removed, structural: structuralChanges} = change
+  const settingsChanged = changedPoolSettings(spec, edited)
   const poolsChanged = structuralChanges || JSON.stringify(pools) !== JSON.stringify(spec.applicationPools ?? [])
   const changed = poolsChanged || renamed
   const updatePool = (index: number, change: Partial<Pool>) => {setConfirmed(false); setPools(items => items.map((item, position) => position === index ? {...item, ...change} : item))}
@@ -88,7 +78,7 @@ function MaintenanceEditor({spec, resource, session, onClose, onQueued, onSaved,
         const updated=await request<ManagedResource>(`/kubernetes-clusters/${resource.id}/reconfigure`,{method:'POST',body:JSON.stringify({updatedAt:current.updatedAt,poolSettings:pools.map(pool=>({pool:pool.name,labels:pool.labels??{},taints:pool.taints??[]}))})},session.csrfToken)
         onSaved(updated)
       } else {
-        await request(`/kubernetes-clusters/${resource.id}/reconfigure`, {method: 'POST', body: JSON.stringify({applicationPools: pools, machineNodes: Object.fromEntries(names.map(name => [name, nodes[name] ?? defaultNode])), newVMIDStart: newVMIDStart || 0, newAddressStart})}, session.csrfToken)
+        await request(`/kubernetes-clusters/${resource.id}/reconfigure`, {method: 'POST', body: JSON.stringify(topologyBody(spec, edited, allocation))}, session.csrfToken)
         onQueued()
       }
     } catch (cause) {setError(cause instanceof Error ? cause.message : 'Could not queue cluster maintenance.')} finally {setPending(false)}
@@ -107,18 +97,23 @@ function MaintenanceEditor({spec, resource, session, onClose, onQueued, onSaved,
           </div>} disclosure={false} defaults={{clusterName:spec.name,name:pool.name,role:'application',zones:pool.zones,count:pool.count,networking:spec.networking}} name={pool.name} labels={pool.labels} taints={pool.taints} onChange={change => updatePool(index,change)} />
         </section>
       }}/></WizardStep>
-    <WizardStep title="VM placement"><fieldset disabled={pending||structuralDisabled} className="maintenance-section">
-      <div className="maintenance-placement">{names.map(name => <label className="maintenance-placement-row" key={name}><code>{name}</code><span><span className="maintenance-server-label">Proxmox server</span><ValidatedInput aria-label={`${name} Proxmox server`} value={nodes[name] ?? defaultNode} pattern="[A-Za-z0-9._-]{1,64}" required onChange={event => {setNodes(items => ({...items, [name]: event.target.value}));setConfirmed(false)}} /></span></label>)}</div>
-    </fieldset>
-    {added.length > 0 && <fieldset disabled={pending} className="maintenance-section"><legend>New VM allocation</legend>
-      <div className="maintenance-fields"><label>First new VMID<input aria-label="First new VMID" type="number" min={100} max={999999999} required value={newVMIDStart} onChange={event => setNewVMIDStart(Number(event.target.value))} /></label><label>First new IPv4 address<input aria-label="First new IPv4 address" required value={newAddressStart} onChange={event => setNewAddressStart(event.target.value)} /></label></div>
-    </fieldset>}
-    </WizardStep><WizardStep title="Review"><section className="maintenance-review" aria-label="Maintenance summary"><h3>Review changes</h3><div className="maintenance-change-counts"><span><strong>{added.length}</strong> nodes to add</span><span><strong>{removed.length}</strong> nodes to remove</span><span><strong>{moved.length}</strong> VMs to migrate</span>{settingsChanged>0 && <span><strong>{settingsChanged}</strong> pool settings to update</span>}</div>
+    <WizardStep title="VM resources"><fieldset disabled={pending||structuralDisabled} className="maintenance-section"><PoolCapacityFields saved={spec} edited={edited} onChange={value => {setEdited(value); setConfirmed(false)}} /></fieldset></WizardStep>
+    <WizardStep title="VM placement"><fieldset disabled={pending||structuralDisabled} className="maintenance-section"><ClusterPlacementFields saved={spec} edited={edited} onChange={value => {setEdited(value); setConfirmed(false)}} /></fieldset>
+    {added.length > 0 && <NewVMAllocationFields value={allocation} onChange={setAllocation} />}
+    </WizardStep><WizardStep title="Review"><section className="maintenance-review" aria-label="Maintenance summary"><h3>Review changes</h3><TopologyChangeCounts changes={[change]} settings={settingsChanged} />
       {names.length > 12 && <ErrorFeedback message="Maximum: 12 nodes."/>}
-      {removed.length > 0 && <div className="maintenance-removal"><ul>{removed.map(name => <li key={name}><code>{name}</code></li>)}</ul><label className="checkbox-field"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} required disabled={pending} /><span>Confirm removal of these nodes and their ephemeral data</span></label></div>}
+      {removed.length > 0 && <RemovedNodesConfirmation names={removed} confirmed={confirmed} onConfirm={setConfirmed} disabled={pending} />}
     </section>
     </WizardStep>
   </WizardForm></Dialog>
+}
+
+// How many existing application pools have other labels or taints.
+function changedPoolSettings(saved: ClusterSpec, edited: ClusterSpec) {
+  return edited.applicationPools.filter(pool => {
+    const old = saved.applicationPools?.find(item => item.name === pool.name)
+    return old && (JSON.stringify(old.labels ?? {}) !== JSON.stringify(pool.labels ?? {}) || JSON.stringify(old.taints ?? []) !== JSON.stringify(pool.taints ?? []))
+  }).length
 }
 
 // Changing components reinstalls only the managed platform; machines and Kubernetes stay.
@@ -143,33 +138,54 @@ function ComponentsEditor({resource, session, onClose, onQueued}: {resource: Man
   </WizardForm></Dialog>
 }
 
-function MultiClusterSettingsEditor({resource,session,onClose,onSaved,references}: {references:Record<string,string>;resource:ManagedResource;session:Session;onClose:()=>void;onSaved:(resource:ManagedResource)=>void}) {
- const formId=useId()
- const original=resource.spec.members as unknown as ClusterSpec[]
- const [members,setMembers]=useState(()=>structuredClone(original))
- const [pending,setPending]=useState(false)
- const [error,setError]=useErrorState()
- const [displayName,setDisplayName]=useState(resource.name)
- const renamed=displayName.trim()!==resource.name
- const poolsChanged=JSON.stringify(members)!==JSON.stringify(original)
- const changed=poolsChanged||renamed
- const save=async(event:React.FormEvent)=>{
-  event.preventDefault();setPending(true);setError('')
-  try {
-   const current=renamed?await renameCluster(resource,displayName,session):resource
-   if(!poolsChanged){onSaved(current);return}
-   const value=await request<ManagedResource>(`/kubernetes-clusters/${resource.id}/reconfigure`,{method:'POST',body:JSON.stringify({updatedAt:current.updatedAt,poolSettings:members.flatMap(member=>member.applicationPools.map(pool=>({member:member.name,pool:pool.name,labels:pool.labels??{},taints:pool.taints??[]})))})},session.csrfToken)
-   onSaved(value)
-  }catch(cause){setError(cause instanceof Error?cause.message:'Could not save pool settings.')}finally{setPending(false)}
- }
- const memberTabs=(label:string,render:(member:ClusterSpec,index:number)=>React.ReactNode)=><FormTabs label={label} items={members.map((member,index)=>({id:member.name,title:member.name,content:render(member,index)}))}/>
- return <Dialog open presentation="page" title="Edit cluster" className="cluster-maintenance-modal" onClose={pending?undefined:onClose}>
- <WizardForm id={formId} onSubmit={event=>void save(event)} onCancel={onClose} pending={pending} error={error} submitLabel="Save changes" submitDisabled={!changed&&!error}>
-  <WizardStep title="General"><DisplayNameField value={displayName} onChange={setDisplayName} />{memberTabs('Cluster settings',member=><ClusterGeneralReadout spec={member as unknown as Record<string,unknown>} references={references}/>)}</WizardStep>
-  <WizardStep title="Node pools">{memberTabs('Cluster pools',(member,memberIndex)=><ClusterPoolsReadout references={references} spec={{...member,networking:'cilium'}} renderPool={(_,poolIndex)=>{const pool=member.applicationPools[poolIndex];return <PoolPlacementFields key={pool.name} properties={<PoolPropertiesReadout value={pool as unknown as Record<string,unknown>} spec={{networking:'cilium'}} references={references}/>} disclosure={false} name={pool.name} defaults={{clusterName:member.name,name:pool.name,role:'application',networking:'cilium',count:pool.count}} labels={pool.labels} taints={pool.taints} onChange={change=>setMembers(current=>current.map((item,index)=>index===memberIndex?{...item,applicationPools:item.applicationPools.map((value,index)=>index===poolIndex?{...value,...change}:value)}:item))}/>}}/>)}</WizardStep>
-  <WizardStep title="VM placement">{memberTabs('Cluster VM placement',member=><ClusterVMReadout spec={member as unknown as Record<string,unknown>}/>)}</WizardStep>
-  <WizardStep title="Review"><p>{members.reduce((total,member,index)=>total+member.applicationPools.filter((pool,poolIndex)=>JSON.stringify(pool)!==JSON.stringify(original[index].applicationPools[poolIndex])).length,0)} pool settings to update</p></WizardStep>
- </WizardForm></Dialog>
+function MultiClusterSettingsEditor({resource,session,onClose,onSaved,onQueued,structuralDisabled,references}: {references:Record<string,string>;resource:ManagedResource;session:Session;structuralDisabled:boolean;onClose:()=>void;onSaved:(resource:ManagedResource)=>void;onQueued:()=>void}) {
+  const formId = useId()
+  const original = resource.spec.members as unknown as ClusterSpec[]
+  const [members, setMembers] = useState(() => structuredClone(original))
+  const [allocations, setAllocations] = useState<Record<string, NewAllocation>>({})
+  const [confirmed, setConfirmed] = useState(false)
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useErrorState()
+  const [displayName, setDisplayName] = useState(resource.name)
+  const renamed = displayName.trim() !== resource.name
+  const changes = members.map((member, index) => topologyChange(original[index], member))
+  const structural = changes.some(change => change.structural)
+  const settings = members.reduce((total, member, index) => total + changedPoolSettings(original[index], member), 0)
+  const removed = changes.flatMap(change => change.removed)
+  const tooMany = changes.some(change => change.names.length > 12)
+  const allocationOf = (name: string) => allocations[name] ?? {newVMIDStart: '', newAddressStart: ''}
+  const update = (index: number, value: ClusterSpec) => {setConfirmed(false); setMembers(items => items.map((item, position) => position === index ? value : item))}
+  const updatePool = (index: number, poolIndex: number, value: Partial<Pool>) => update(index, {...members[index], applicationPools: members[index].applicationPools.map((pool, position) => position === poolIndex ? {...pool, ...value} : pool)})
+  const save = async (event: React.FormEvent) => {
+    event.preventDefault(); setPending(true); setError('')
+    try {
+      const current = renamed ? await renameCluster(resource, displayName, session) : resource
+      if (structural) {
+        const body = {members: members.flatMap((member, index) => changes[index].structural || changedPoolSettings(original[index], member) ? [{name: member.name, ...topologyBody(original[index], member, allocationOf(member.name))}] : [])}
+        await request(`/kubernetes-clusters/${resource.id}/reconfigure`, {method: 'POST', body: JSON.stringify(body)}, session.csrfToken)
+        onQueued()
+      } else if (settings) {
+        onSaved(await request<ManagedResource>(`/kubernetes-clusters/${resource.id}/reconfigure`, {method: 'POST', body: JSON.stringify({updatedAt: current.updatedAt, poolSettings: members.flatMap(member => member.applicationPools.map(pool => ({member: member.name, pool: pool.name, labels: pool.labels ?? {}, taints: pool.taints ?? []})))})}, session.csrfToken))
+      } else onSaved(current)
+    } catch (cause) {setError(cause instanceof Error ? cause.message : 'Could not save the clusters.')} finally {setPending(false)}
+  }
+  const memberTabs = (label: string, render: (member: ClusterSpec, index: number) => React.ReactNode) => <FormTabs label={label} items={members.map((member, index) => ({id: member.name, title: member.name, content: render(member, index)}))} />
+  return <Dialog open presentation="page" title="Edit cluster" className="cluster-maintenance-modal" onClose={pending ? undefined : onClose}>
+    <WizardForm id={formId} onSubmit={event => void save(event)} onCancel={onClose} pending={pending} error={error} submitLabel="Save changes" submitDisabled={!structural && !settings && !renamed && !error || structuralDisabled && structural || tooMany || removed.length > 0 && !confirmed}>
+      <WizardStep title="General"><DisplayNameField value={displayName} onChange={setDisplayName} />{memberTabs('Cluster settings', member => <ClusterGeneralReadout spec={member as unknown as Record<string, unknown>} references={references} />)}</WizardStep>
+      <WizardStep title="Node pools">{memberTabs('Cluster pools', (member, index) => <ClusterPoolsReadout references={references} spec={{...member, networking: 'cilium'}} renderPool={(_, poolIndex) => {
+        const pool = member.applicationPools[poolIndex]
+        return <PoolPlacementFields key={pool.name} properties={<div className="form-stack"><label className="field-short">Nodes<input aria-label={`${member.name} ${pool.name} nodes`} disabled={structuralDisabled} type="number" min={1} max={12} required value={pool.count} onChange={event => updatePool(index, poolIndex, {count: Number(event.target.value)})} /></label><PoolPropertiesReadout value={{...pool, count: undefined} as unknown as Record<string, unknown>} spec={{networking: 'cilium'}} references={references} /></div>} disclosure={false} name={pool.name} defaults={{clusterName: member.name, name: pool.name, role: 'application', networking: 'cilium', count: pool.count}} labels={pool.labels} taints={pool.taints} onChange={value => updatePool(index, poolIndex, value)} />
+      }} />)}</WizardStep>
+      <WizardStep title="VM resources"><fieldset disabled={pending || structuralDisabled} className="maintenance-section">{memberTabs('Cluster VM resources', (member, index) => <PoolCapacityFields saved={original[index]} edited={member} onChange={value => update(index, value)} />)}</fieldset></WizardStep>
+      <WizardStep title="VM placement"><fieldset disabled={pending || structuralDisabled} className="maintenance-section">{memberTabs('Cluster VM placement', (member, index) => <><ClusterPlacementFields saved={original[index]} edited={member} onChange={value => update(index, value)} />{changes[index].added.length > 0 && <NewVMAllocationFields prefix={`${member.name} `} value={allocationOf(member.name)} onChange={value => setAllocations(items => ({...items, [member.name]: value}))} />}</>)}</fieldset></WizardStep>
+      <WizardStep title="Review"><section className="maintenance-review" aria-label="Maintenance summary"><h3>Review changes</h3><TopologyChangeCounts changes={changes} settings={settings} />
+        {structural && <p>One cluster changes at a time, then the mesh is connected and verified again. The other clusters keep running.</p>}
+        {tooMany && <ErrorFeedback message="Maximum: 12 nodes per cluster." />}
+        {removed.length > 0 && <RemovedNodesConfirmation names={removed} confirmed={confirmed} onConfirm={setConfirmed} disabled={pending} />}
+      </section></WizardStep>
+    </WizardForm>
+  </Dialog>
 }
 
 // Only the shown name changes: VMs, Kubernetes nodes, Cilium and kubeconfig

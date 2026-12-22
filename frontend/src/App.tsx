@@ -11,7 +11,7 @@ import {ThemeToggle} from './components/ThemeToggle'
 import {SidebarNavigation} from './components/SidebarNavigation'
 import {Views} from './components/Views'
 import type {Application, ManagedResource, Session, View} from './types'
-import {retriesOnlyClusterMesh} from './clusterRetry'
+import {continuesFailedChange, retriesOnlyClusterMesh} from './clusterRetry'
 import {retryMachineTemplate} from './machineTemplateRetry'
 import {hashView} from './detailRoute'
 import {administratorView, currentSection, isNavigableView, navigationTargets, visibleNavigation} from './navigation'
@@ -214,7 +214,7 @@ function PlatformApp() {
     const resource = data.kubernetesClusters.find(item => item.id === clusterID)
     const retry = ['failed', 'recreation-failed', 'maintenance-failed'].includes(resource?.status ?? '')
     const meshOnly = retriesOnlyClusterMesh(resource, data.pipelineRuns)
-    if (!await confirmAction(meshOnly ? `Retry the ClusterMesh connection for ${name} using the existing clusters?` : retry ? `Retry ${name}? Existing cluster VMs will be replaced using the saved settings.` : `Recreate ${name}? Its VMs will be replaced using the saved topology.`, {title: retry ? 'Retry cluster creation' : 'Recreate cluster', label: retry ? 'Retry' : 'Recreate'})) return
+    if (!await confirmAction(meshOnly ? `Retry the ClusterMesh connection for ${name} using the existing clusters?` : continuesFailedChange(resource, data.pipelineRuns) ? `Continue the change of ${name} from the step that failed? The other clusters stay as they are.` : retry ? `Retry ${name}? Existing cluster VMs will be replaced using the saved settings.` : `Recreate ${name}? Its VMs will be replaced using the saved topology.`, {title: continuesFailedChange(resource, data.pipelineRuns) ? 'Continue the change' : retry ? 'Retry cluster creation' : 'Recreate cluster', label: retry ? 'Retry' : 'Recreate'})) return
     setClusterActions(items => ({...items, [clusterID]: retry ? 'validating-retry' : 'validating-recreation'}))
     try {
       await request(`/kubernetes-clusters/${clusterID}/recreate`, {method: 'POST', body: '{}'}, session?.csrfToken)

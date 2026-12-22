@@ -36,7 +36,7 @@ func validateReconcileSpec(spec TopologySpec) error {
 	}
 	names, ids, addresses := map[string]bool{}, map[int]bool{}, map[string]bool{}
 	for _, m := range spec.PlannedMachines {
-		if m.VMID < 100 || m.VMID > 999999999 || m.VMID == spec.TemplateVMID || m.Name == "" || !regexpNode.MatchString(m.Node) || net.ParseIP(m.Address) == nil || names[m.Name] || ids[m.VMID] || addresses[m.Address] || !validMachineCapacity(machineCapacity{m.Cores, m.MemoryMiB, m.DiskGiB}) {
+		if m.VMID < 100 || m.VMID > 999999999 || m.VMID == spec.TemplateVMID || m.Name == "" || !regexpNode.MatchString(m.Node) || net.ParseIP(m.Address) == nil || names[m.Name] || ids[m.VMID] || addresses[m.Address] || m.Storage != "" && !regexpStorage.MatchString(m.Storage) || !validMachineCapacity(machineCapacity{m.Cores, m.MemoryMiB, m.DiskGiB}) {
 			return errors.New("desired machines contain invalid identities, addresses, servers or capacities")
 		}
 		names[m.Name] = true
@@ -181,6 +181,16 @@ func checkReconcile(ctx context.Context, connection *client, input topologyStepI
 	for _, m := range input.PreviousMachines {
 		previous[m.VMID] = m
 	}
+	if input.Action != "prune" {
+		if _, err := connection.checkMachineStorages(ctx, input.Machines); err != nil {
+			return err
+		}
+		for _, m := range input.Machines {
+			if old, kept := previous[m.VMID]; kept && m.DiskGiB < old.DiskGiB {
+				return fmt.Errorf("VM %d disk cannot shrink from %d to %d GiB", m.VMID, old.DiskGiB, m.DiskGiB)
+			}
+		}
+	}
 	if err := checkReconcileCleanup(ctx, connection, input); err != nil {
 		return err
 	}
@@ -272,10 +282,28 @@ func (plugin TopologyPlugin) executeReconcile(ctx context.Context, connection *c
 			}
 			current = migrated
 		}
-		if old, kept := previous[m.VMID]; kept && resized(plannedMachineCapacity(input, old), plannedMachineCapacity(input, m)) {
-			if err := resizeTopologyMachine(ctx, connection, plannedMachineCapacity(input, m), m, current.Status == "running", log); err != nil {
-				return nil, err
-			}
+		configuration, err := connection.config(ctx, m.Node, m.VMID)
+		if err != nil {
+			return nil, err
+		}
+		if configuration, err = moveTopologyDisk(ctx, connection, input, m, configuration, log); err != nil {
+			return nil, err
+		}
+		old, kept := previous[m.VMID]
+		if !kept || plannedMachineCapacity(input, old) == plannedMachineCapacity(input, m) {
+			continue
+		}
+		if err := growTopologyDisk(ctx, connection, m, configuration, log); err != nil {
+			return nil, err
+		}
+		if err := resizeTopologyMachine(ctx, connection, plannedMachineCapacity(input, m), m, current.Status == "running", log); err != nil {
+			return nil, err
+		}
+		// One VM at a time: the next one restarts only after this one is back.
+		single := input
+		single.Machines = []plannedMachine{m}
+		if err := verifyTopologyGuestAddresses(ctx, connection, single, 5*time.Minute, log); err != nil {
+			return nil, err
 		}
 	}
 	if err := verifyTopologyGuestAddresses(ctx, connection, input, 3*time.Minute, log); err != nil {
@@ -299,6 +327,23 @@ func (plugin TopologyPlugin) executeReconcile(ctx context.Context, connection *c
 	return json.Marshal(result)
 }
 
+// growTopologyDisk enlarges a kept VM's root disk to its planned size. The guest extends its
+// file system when it starts again.
+func growTopologyDisk(ctx context.Context, connection *client, m plannedMachine, configuration vmConfig, log plugins.Logger) error {
+	disk, err := topologyRootDisk(configuration)
+	if err != nil {
+		return err
+	}
+	size, err := topologyDiskSizeGiB(diskConfiguration(configuration, disk))
+	if err != nil || size >= float64(m.DiskGiB) {
+		return err
+	}
+	if err := log("info", fmt.Sprintf("Growing %s disk to %d GiB", m.Name, m.DiskGiB)); err != nil {
+		return err
+	}
+	return connection.run(ctx, m.Node, http.MethodPut, fmt.Sprintf("/api2/json/nodes/%s/qemu/%d/resize", url.PathEscape(m.Node), m.VMID), url.Values{"disk": {disk}, "size": {strconv.Itoa(m.DiskGiB) + "G"}})
+}
+
 // resizeTopologyMachine gives a kept VM its planned CPU cores and memory. Proxmox applies
 // them when the VM starts again, so a running VM reboots; its disk, address and access stay.
 func resizeTopologyMachine(ctx context.Context, connection *client, capacity machineCapacity, m plannedMachine, running bool, log plugins.Logger) error {
@@ -316,12 +361,6 @@ func resizeTopologyMachine(ctx context.Context, connection *client, capacity mac
 		return err
 	}
 	return connection.run(ctx, m.Node, http.MethodPost, path+"/status/reboot", nil)
-}
-
-// resized tells whether a kept VM changes its CPU cores or memory; its disk is never shrunk
-// or grown by a reconcile.
-func resized(previous, planned machineCapacity) bool {
-	return previous.Cores != planned.Cores || previous.MemoryMiB != planned.MemoryMiB
 }
 
 func cleanupReconcileInput(input topologyStepInput) topologyStepInput {

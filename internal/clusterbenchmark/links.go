@@ -53,6 +53,9 @@ func MeasureLinks(ctx context.Context, members []Member, progress Progress) ([]L
 		}
 		namespaces[index] = namespace
 		server := pod(namespace, linkRole, member.Node, linkRole, member.Image, []string{"serve", "-port", strconv.Itoa(serverPort), "-for", linkLifetime(len(members)).String()}, true)
+		// The servers outlive every pair: the usual deadline of a benchmark pod is too short
+		// for the 28 pairs of eight clusters.
+		server["spec"].(map[string]any)["activeDeadlineSeconds"] = int(linkLifetime(len(members)).Seconds())
 		if _, err := member.Kubectl(ctx, mustJSON(list(server)), "apply", "--filename", "-"); err != nil {
 			return nil, failure{"the server between the clusters could not be created in " + member.Name, err}
 		}

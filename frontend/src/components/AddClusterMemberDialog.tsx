@@ -6,6 +6,7 @@ import {useProvisioningSuggestions} from '../hooks/useProvisioningSuggestions'
 import {Dialog} from './Dialog'
 import {ErrorFeedback, useErrorState} from './ToastRegion'
 import {NumericInput} from './NumericInput'
+import {VMPlacementHeader, VMPlacementRow, chosenStorages} from './VMPlacementRow'
 import {WizardForm, WizardReview, WizardStep} from './WizardForm'
 import {FormTabs} from './FormTabs'
 import {MemberPool, maxMultiClusterMembers, poolLabels, type MemberPoolValue} from './MultiClusterForm'
@@ -43,6 +44,7 @@ export function AddClusterMemberDialog({resource, session, connections, resource
   const [templateID, setTemplateID] = useState('')
   const [pools, setPools] = useState<Pools>({master: pool('control-plane', 1, 2, 4096, 20), management: pool('management', 1, 2, 6144, 40), applications: [pool('app', 1, 8, 12288, 40)]})
   const [machineNodes, setMachineNodes] = useState<Record<string, string>>({})
+  const [machineStorages, setMachineStorages] = useState<Record<string, string>>({})
   const [pending, setPending] = useState(false)
   const [error, setError] = useErrorState()
   const compatible = (item: ManagedResource) => item.status === 'ready' && item.connectionId === connectionID && item.workspaceId === resource.workspaceId
@@ -65,7 +67,8 @@ export function AddClusterMemberDialog({resource, session, connections, resource
         controlPlanes: pools.master.count, controlPlaneCapacity: pools.master.capacity,
         managementPool: {...pools.management, labels: poolLabels(pools.management.labels)},
         applicationPools: pools.applications.map(item => ({...item, labels: poolLabels(item.labels)})),
-        machineNodes: Object.fromEntries(nodes.map(node => [node, machineNodes[node] ?? defaultNode]))
+        machineNodes: Object.fromEntries(nodes.map(node => [node, machineNodes[node] ?? defaultNode])),
+        machineStorages: chosenStorages(nodes, machineStorages)
       })}, session.csrfToken)
       onQueued()
     } catch (cause) {setError(cause instanceof Error ? cause.message : 'Could not add the cluster.')} finally {setPending(false)}
@@ -95,8 +98,8 @@ export function AddClusterMemberDialog({resource, session, connections, resource
         {count > 12 && <ErrorFeedback message="Maximum: 12 nodes per cluster."/>}
       </WizardStep>
       <WizardStep title="VM placement">
-        <div className="vm-placement-grid"><fieldset className="vm-placement-pool"><legend>{name}</legend><div className="vm-placement-columns" aria-hidden="true"><span>Node</span><span>Proxmox server</span></div>
-          {nodes.map(node => <label className="vm-placement-row" key={node}><span>{node}</span><ValidatedInput aria-label={`${node} · Proxmox server`} value={machineNodes[node] ?? defaultNode} onChange={event => setMachineNodes(current => ({...current, [node]: event.target.value}))} pattern="[A-Za-z0-9._-]{1,64}" required /></label>)}
+        <div className="vm-placement-grid"><fieldset className="vm-placement-pool"><legend>{name}</legend><VMPlacementHeader />
+          {nodes.map(node => <VMPlacementRow key={node} name={node} node={machineNodes[node] ?? defaultNode} storage={machineStorages[node] ?? ''} onNode={value => setMachineNodes(current => ({...current, [node]: value}))} onStorage={value => setMachineStorages(current => ({...current, [node]: value}))} />)}
         </fieldset></div>
       </WizardStep>
       <WizardStep title="Review"><WizardReview /></WizardStep>

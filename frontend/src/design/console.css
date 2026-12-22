@@ -528,6 +528,13 @@
   .maintenance-placement-row > code { overflow-wrap: anywhere; font-size: 13px; }
   .maintenance-placement-row > span { display: grid; gap: 6px; }
   .maintenance-server-label { color: var(--muted-foreground); font-size: 12px; font-weight: 400; }
+  .latency-table { overflow-x: auto; }
+  .latency-table table { width: 100%; border-collapse: collapse; }
+  .latency-table th, .latency-table td { padding: 4px; vertical-align: middle; }
+  .latency-table th { font-size: 12px; font-weight: 500; line-height: 1.3; text-align: left; }
+  .latency-table thead th { min-width: 84px; vertical-align: bottom; }
+  .latency-table tbody th { min-width: 130px; padding-right: 10px; }
+  .latency-table input { width: 100%; min-width: 76px; }
   .maintenance-review { display: grid; gap: 12px; border: 1px solid var(--line); border-radius: 10px; padding: 18px; background: var(--surface-soft); }
   .maintenance-review h3 { margin: 0; font-size: 16px; font-weight: 600; }
   .maintenance-change-counts { display: flex; flex-wrap: wrap; gap: 12px 24px; font-size: 14px; }
@@ -540,6 +547,8 @@
 @media screen and (max-width: 600px) {
   .maintenance-protected-pools, .maintenance-fields { grid-template-columns: minmax(0, 1fr); }
   .cluster-maintenance-modal .maintenance-placement-row { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .vm-placement-columns { display: none; }
+  .vm-placement-row { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .maintenance-pool-header .button { width: 100%; }
 }
 
