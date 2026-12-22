@@ -1,9 +1,11 @@
 import {useState, type ReactNode} from 'react'
+import {ActionIcon} from '../components/ActionIcon'
 import {FormTabs} from '../components/FormTabs'
 import {TimeChart, type ChartPanel} from '../components/results/TimeChart'
 import '../components/results/results.css'
+import {formatDate} from '../lib'
 import {confidence, describeCalibration, type Confidence} from './confidence'
-import {compare, describeHPA, describeLoad, percent, verdict, type Comparison, type Measure, type Outcome, type ProfileSummary, type Reference, type SavedSettings, type Simulation, type SimulationResult} from './model'
+import {compare, describeHPA, describeLoad, describePlace, percent, simulationTitle, verdict, type Comparison, type Measure, type Outcome, type ProfileSummary, type Reference, type SavedSettings, type Simulation, type SimulationResult} from './model'
 
 const measures: Array<{id: Measure; name: string; unit: string; factor: number; description: string}> = [
   {id: 'slow', name: 'Slow requests', unit: 'percent', factor: 100, description: 'Requests that take over half a second. Lower is better.'},
@@ -23,24 +25,47 @@ function Empty({title, children}: {title: string; children: ReactNode}) {
 
 const trust = {high: 'High confidence', medium: 'Medium confidence', low: 'Low confidence'}
 
-// calibrate is given when a calibration run on the cluster of the simulation can start.
-export function SimulatorResult({simulation, reference, remove, calibrate}: {simulation?: Simulation; reference?: Reference; remove: (simulation: Simulation) => void; calibrate?: () => void}) {
-  if (!simulation) return <section aria-label="Result"><Empty title="Does your autoscaler beat the HPA?">Choose it, choose a load and run the simulation: the answer appears here.</Empty></section>
-  const {settings, status} = simulation
-  const facts = [settings.cluster && `${settings.application?.name} on ${settings.cluster.name || 'the reference cluster'}`, describeLoad(settings.load), `${settings.hours} hours after the first`, `${settings.trials} repetitions`, settings.appChanges && 'application changes halfway', settings.sharedNodes && 'shared nodes', settings.otherApps && 'other applications'].filter(Boolean)
+// The missing actions are not possible: calibrate needs the cluster of the simulation, changeHPA
+// and reuse settings that still exist.
+export interface ResultActions {
+  calibrate?: () => void
+  changeHPA?: () => void
+  reuse?: () => void
+  keep: () => void
+  rename: () => void
+  remove: () => void
+  stop: () => void
+}
+
+export function SimulatorResult({simulation, reference, actions}: {simulation: Simulation; reference?: Reference; actions: ResultActions}) {
+  const {settings, status, kept} = simulation
+  const facts = [describePlace(settings), describeLoad(settings.load), `${settings.hours} hours after the first`, `${settings.trials} repetitions`, settings.appChanges && 'application changes halfway', settings.sharedNodes && 'shared nodes', settings.otherApps && 'other applications'].filter(Boolean)
   return <section className="simulator-result" aria-label="Result">
-    {status === 'running' && <Empty title="Simulating…">{settings.autoscalers.map(item => item.name).join(', ')}</Empty>}
+    <header className="simulator-heading">
+      <div><h3>{simulationTitle(simulation)}</h3><p>{formatDate(simulation.startedAt)} · {facts.join(' · ')}{settings.autoscalers.filter(item => item.commit).map(item => <span key={item.id}> · {item.name} at <code>{item.commit!.slice(0, 7)}</code></span>)}</p></div>
+      <div className="simulator-actions">
+        {actions.reuse && status !== 'running' && <button type="button" className="button secondary compact" onClick={actions.reuse}>Edit and run again</button>}
+        <button type="button" className="icon-button simulator-keep" aria-pressed={kept} aria-label="Keep" title={kept ? 'Kept' : 'Keep'} onClick={actions.keep}><ActionIcon name="star" /></button>
+        <button type="button" className="icon-button" aria-label="Rename" title="Rename" onClick={actions.rename}><ActionIcon name="edit" /></button>
+        {status !== 'running' && <button type="button" className="icon-button" aria-label="Delete" title="Delete" onClick={actions.remove}><ActionIcon name="delete" /></button>}
+      </div>
+    </header>
+    {status === 'running' && <Progress percent={simulation.percent} stop={actions.stop} />}
     {status === 'stopped' && <Empty title="Simulation stopped">It has no result.</Empty>}
     {status === 'failed' && <p className="performance-error" role="alert">{simulation.error}</p>}
-    {simulation.result && <Answer key={simulation.id} result={simulation.result} settings={settings} reference={reference} calibrate={calibrate} />}
-    <footer className="simulator-facts">
-      <p>{facts.join(' · ')}{settings.autoscalers.filter(item => item.commit).map(item => <span key={item.id}> · {item.name} at <code>{item.commit!.slice(0, 7)}</code></span>)}</p>
-      {status !== 'running' && <button type="button" className="button secondary compact" onClick={() => remove(simulation)}>Delete</button>}
-    </footer>
+    {simulation.result && <Answer key={simulation.id} result={simulation.result} settings={settings} reference={reference} actions={actions} />}
   </section>
 }
 
-function Answer({result, settings, reference, calibrate}: {result: SimulationResult; settings: SavedSettings; reference?: Reference; calibrate?: () => void}) {
+function Progress({percent: done, stop}: {percent: number; stop: () => void}) {
+  return <div className="performance-card benchmark-progress" role="status">
+    <div className="benchmark-progress-label"><span>{done ? 'Simulating' : 'Reading the autoscalers'}</span><strong>{done}%</strong></div>
+    <div className="benchmark-progress-bar" role="progressbar" aria-label="Simulation progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={done}><div style={{width: `${Math.max(2, done)}%`}} /></div>
+    <button type="button" className="button secondary compact" onClick={stop}>Stop</button>
+  </div>
+}
+
+function Answer({result, settings, reference, actions: {calibrate, changeHPA}}: {result: SimulationResult; settings: SavedSettings; reference?: Reference; actions: ResultActions}) {
   const comparedWith = describeHPA(settings.hpa)
   const [hpa, ...tried] = result.autoscalers
   const [focus, setFocus] = useState(0)
@@ -59,7 +84,8 @@ function Answer({result, settings, reference, calibrate}: {result: SimulationRes
   ]
   return <>
     {tried.length > 1 && <div className="resource-tabs" role="group" aria-label="Autoscaler">{tried.map((item, index) => <button type="button" key={item.name} className={index === focus ? 'active' : ''} aria-pressed={index === focus} onClick={() => setFocus(index)}>{item.name}</button>)}</div>}
-    <div className={`performance-card simulator-verdict is-${outcome}`}><span aria-hidden="true">{marks[outcome]}</span><div><h3>{title}</h3><p>{text}</p><p><strong>Compared with:</strong> {comparedWith}.</p></div></div>
+    <div className={`performance-card simulator-verdict is-${outcome}`}><span aria-hidden="true">{marks[outcome]}</span><div><h3>{title}</h3><p>{text}</p><p><strong>Compared with:</strong> {comparedWith}.</p></div>
+      {changeHPA && <button type="button" className="button secondary" onClick={changeHPA}>Change the HPA</button>}</div>
     {trusted && <Trusted confidence={trusted} calibrate={calibrate} />}
     <Figures comparison={comparison} />
     <div className="performance-card results-page">

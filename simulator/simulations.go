@@ -9,13 +9,17 @@ import (
 	"net/http"
 	"runtime/debug"
 	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
 	simulationTimeout = 30 * time.Minute
 	autoscalersLimit  = 3
-	simulationsListed = 50
+	// simulationsSaved are the latest ones that stay, beside those kept.
+	simulationsSaved = 30
+	nameLimit        = 80
 	// comparisonName is the HPA every simulation is compared with, always first.
 	comparisonName = "Kubernetes HPA"
 )
@@ -32,12 +36,12 @@ type settings struct {
 }
 
 func (s *Service) listSimulations(w http.ResponseWriter, r *http.Request) {
-	items, err := s.store.simulations(r.Context(), simulationsListed)
+	items, err := s.store.simulations(r.Context())
 	if err != nil {
 		fail(w, err, "Could not read the simulations.")
 		return
 	}
-	reply(w, http.StatusOK, map[string]any{"items": items})
+	reply(w, http.StatusOK, map[string]any{"items": items, "saved": simulationsSaved})
 }
 
 func (s *Service) getSimulation(w http.ResponseWriter, r *http.Request) {
@@ -110,7 +114,7 @@ func (s *Service) checkSimulation(ctx context.Context, conditions Conditions, cl
 	switch {
 	case at >= 0:
 		asked.Application = applications[at]
-	case applicationID == referenceApplication:
+	case applicationID == ReferenceApplication:
 		asked.Application = Entry{ID: applicationID, Name: "Online Boutique"}
 	default:
 		return asked, World{}, refused("Choose an application of the Catalog.")
@@ -128,7 +132,7 @@ func (s *Service) world(ctx context.Context, clusterID string, application Entry
 		return Problem{http.StatusConflict, "needs_calibration", fmt.Sprintf("The simulator does not know %s on %s yet. Run a calibration first.", application.Name, cluster)}
 	}
 	if clusterID == "" {
-		if application.ID != referenceApplication {
+		if application.ID != ReferenceApplication {
 			return Entry{}, World{}, unknown("the reference cluster")
 		}
 		return Entry{}, World{}, nil
@@ -144,7 +148,7 @@ func (s *Service) world(ctx context.Context, clusterID string, application Entry
 		return entry, World{}, err
 	case len(profile.Profile) > 0:
 		return entry, World{Profile: profile.Profile}, nil
-	case application.ID != referenceApplication:
+	case application.ID != ReferenceApplication:
 		return entry, World{}, unknown(cluster.Name)
 	}
 	return entry, World{Hardware: &cluster.Hardware}, nil
@@ -232,6 +236,9 @@ func (s *Service) run(ctx context.Context, simulationID string, asked settings, 
 	if err := s.store.finish(context.WithoutCancel(ctx), simulationID, status, raw(asked), outcome, failure); err != nil {
 		slog.Error("record simulation", "simulation", simulationID, "error", err)
 	}
+	if err := s.store.tidy(context.WithoutCancel(ctx), simulationsSaved); err != nil {
+		slog.Warn("delete the oldest simulations", "error", err)
+	}
 }
 
 func (s *Service) stopSimulation(w http.ResponseWriter, r *http.Request) {
@@ -244,9 +251,32 @@ func (s *Service) stopSimulation(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Service) deleteSimulation(w http.ResponseWriter, r *http.Request) {
-	if err := s.store.delete(r.Context(), r.PathValue("id")); err != nil {
-		fail(w, err, "Could not delete the simulation.")
+// editSimulation names a simulation, or keeps it when newer ones push out the oldest.
+func (s *Service) editSimulation(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Name *string `json:"name"`
+		Kept *bool   `json:"kept"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	if input.Name != nil {
+		if *input.Name = strings.TrimSpace(*input.Name); utf8.RuneCountInString(*input.Name) > nameLimit {
+			fail(w, refused(fmt.Sprintf("The name can have up to %d characters.", nameLimit)), "")
+			return
+		}
+	}
+	if err := s.store.edit(r.Context(), r.PathValue("id"), input.Name, input.Kept); err != nil {
+		fail(w, err, "Could not change the simulation.")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// deleteSimulations removes those named by the id parameters.
+func (s *Service) deleteSimulations(w http.ResponseWriter, r *http.Request) {
+	if err := s.store.delete(r.Context(), r.URL.Query()["id"]); err != nil {
+		fail(w, err, "Could not delete the simulations.")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

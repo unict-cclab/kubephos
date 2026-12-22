@@ -13,8 +13,10 @@ export interface Conditions {
   otherApps: boolean
   hpa: HPASettings
 }
+export type SimulationRequest = Conditions & {clusterId: string; applicationId: string; autoscalerIds: string[]}
 export interface AutoscalerOption {id: string; name: string; type: string; unavailable?: string}
-export interface Entry {id: string; name: string; commit?: string}
+// The runs of an application that needs Istio teach the simulator only with it.
+export interface Entry {id: string; name: string; commit?: string; needsIstio?: boolean}
 export interface Hardware {nodes: number; cores: number; memoryGiB: number; cpu?: string}
 export interface Cluster {id: string; name: string; ready: boolean; hardware: Hardware}
 // What the real runs showed, beyond which a simulation guesses.
@@ -47,6 +49,7 @@ export interface SimulatorState {
   // The application the simulator knows without any run.
   referenceApplication: string
   calibrationMinutes: number
+  calibrationRuns: number
   reference?: Reference
 }
 
@@ -67,10 +70,15 @@ export interface SimulationResult {load: number[]; autoscalers: Outcome[]}
 export type SavedSettings = Omit<Conditions, 'load'> & {load: Load | string; autoscalers: Entry[]; cluster?: Entry; application?: Entry; calibration?: ProfileSummary | null}
 export interface Simulation {
   id: string
+  // Empty until somebody gives one. A kept simulation is never deleted by itself.
+  name: string
+  kept: boolean
   requestedBy?: string
   status: 'running' | 'succeeded' | 'failed' | 'stopped'
   settings: SavedSettings
   percent: number
+  // A list has the outcomes, a simulation read by itself its result.
+  outcomes?: Array<Pick<Outcome, 'name' | 'trials'>>
   result?: SimulationResult
   error?: string
   startedAt: string
@@ -78,25 +86,48 @@ export interface Simulation {
 }
 
 export const maxAutoscalers = 3
+export const defaultHPA: HPASettings = {cpuUtilization: 70, minReplicas: 1, maxReplicas: 10}
 
 // describeHPA tells which HPA the autoscalers are compared with.
 export const describeHPA = ({cpuUtilization, minReplicas, maxReplicas}: HPASettings) => `HPA at ${cpuUtilization}% CPU, ${minReplicas} to ${maxReplicas} replicas per service`
+export const shortHPA = ({cpuUtilization, minReplicas, maxReplicas}: HPASettings) => `HPA ${cpuUtilization}%, ${minReplicas}–${maxReplicas} replicas`
 
-// Traffic shapes: draw gives a value from 0 to 1 at a point from 0 to 1 of the drawing. Those
-// with a period repeat.
-export const shapes: Array<{id: string; name: string; period: boolean; draw: (x: number) => number}> = [
-  {id: 'wave', name: 'Wave', period: true, draw: x => .5 + .42 * Math.sin(6 * Math.PI * x)},
-  {id: 'steps', name: 'Steps', period: true, draw: x => Math.floor(x * 6) % 2 ? .88 : .25},
-  {id: 'spikes', name: 'Spikes', period: true, draw: x => x * 3 % 1 < .2 ? .92 : .18},
-  {id: 'ramp', name: 'Ramp', period: true, draw: x => .12 + .8 * (x * 3 % 1)},
-  {id: 'steady', name: 'Steady', period: false, draw: () => .5},
-  {id: 'mixed', name: 'Mixed', period: true, draw: x => x < .33 ? .5 + .4 * Math.sin(12 * Math.PI * x) : x < .66 ? Math.floor(x * 12) % 2 ? .85 : .25 : .15 + .75 * ((x - .66) * 6 % 1)},
+export const simulationTitle = ({name, settings}: Pick<Simulation, 'name' | 'settings'>) => name || `${settings.autoscalers.map(item => item.name).join(', ')} vs ${shortHPA(settings.hpa)}`
+
+export const describePlace = ({cluster, application}: SavedSettings) => cluster && `${application?.name} on ${cluster.name || 'the reference cluster'}`
+
+// requestOf asks for a saved simulation again, undefined when its load no longer exists.
+export function requestOf({load, hours, trials, appChanges, sharedNodes, otherApps, hpa, cluster, application, autoscalers}: SavedSettings): SimulationRequest | undefined {
+  if (typeof load === 'string' || !application) return undefined
+  return {load, hours, trials, appChanges, sharedNodes, otherApps, hpa, clusterId: cluster?.id ?? '', applicationId: application.id, autoscalerIds: autoscalers.map(item => item.id)}
+}
+
+export const shapes = [
+  {id: 'wave', name: 'Wave'},
+  {id: 'steps', name: 'Steps'},
+  {id: 'spikes', name: 'Spikes'},
+  {id: 'ramp', name: 'Ramp'},
+  {id: 'steady', name: 'Steady'},
+  {id: 'mixed', name: 'Mixed'},
 ]
 
 export const maxRPS = 100_000
 
-// The first simulations had fixed loads, saved by name.
-export const loadName = (load: Load | string) => typeof load === 'string' ? load : shapes.find(shape => shape.id === load.shape)?.name ?? load.shape
+export const validLoad = ({low, high, period, spike}: Load) => low >= 1 && high >= low && high <= maxRPS && period >= 2 && period <= 600 && spike >= 1 && spike <= period
+
+// rateAt is the load at a minute, as the simulator makes it (shape, in engine/cluster.py)
+// without its noise.
+export function rateAt({shape, low, high, period, spike}: Load, minute: number): number {
+  const part = minute % period / period
+  switch (shape) {
+    case 'wave': return (low + high) / 2 + (high - low) / 2 * Math.sin(2 * Math.PI * (minute / period - .175))
+    case 'steps': return part < .5 ? low : high
+    case 'spikes': return minute % period < spike ? high : low
+    case 'ramp': return low + (high - low) * part
+    case 'mixed': return rateAt({shape: shapes[Math.floor(minute / Math.max(50, period)) % 5].id, low, high, period, spike}, minute)
+    default: return high
+  }
+}
 
 export function describeLoad(load: Load | string) {
   if (typeof load === 'string') return `Load: ${load}`
@@ -126,7 +157,7 @@ export interface Comparison {
   cost: number
 }
 
-export function compare(autoscaler: Outcome, hpa: Outcome): Comparison {
+export function compare(autoscaler: Pick<Outcome, 'trials'>, hpa: Pick<Outcome, 'trials'>): Comparison {
   const mean = (values: number[]) => values.reduce((total, value) => total + value, 0) / Math.max(1, values.length)
   const means = (trials: Trial[]): Trial => ({slow: mean(trials.map(t => t.slow)), cost: mean(trials.map(t => t.cost)), cores: mean(trials.map(t => t.cores)), memory: mean(trials.map(t => t.memory)), pods: mean(trials.map(t => t.pods)), born: mean(trials.map(t => t.born))})
   return {

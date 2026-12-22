@@ -1,5 +1,5 @@
 import {expect, it} from 'vitest'
-import {compare, describeLoad, shapes, verdict, type Outcome, type Trial} from './model'
+import {compare, describeLoad, rateAt, requestOf, shapes, simulationTitle, verdict, type Outcome, type SavedSettings, type Trial} from './model'
 
 const trial = (slow: number, cost: number): Trial => ({slow, cost, cores: cost, memory: 8, pods: 40, born: 10})
 const outcome = (...trials: Trial[]) => ({name: 'x', trials, series: {}, services: []}) as unknown as Outcome
@@ -27,11 +27,27 @@ it('judges speed and cost together', () => {
   expect(judge(faster, 7).text).toBe('It is faster and costs 30% less. 1.00% slow requests against 2.00% of the HPA, fewer in 4 of 4 repetitions.')
 })
 
-it('draws every load within its box', () => {
-  for (const {draw} of shapes) for (let x = 0; x <= 1; x += .01) {
-    expect(draw(x)).toBeGreaterThanOrEqual(0)
-    expect(draw(x)).toBeLessThanOrEqual(1)
+it('draws the loads as the simulator makes them', () => {
+  const at = (shape: string, ...minutes: number[]) => minutes.map(minute => Math.round(rateAt({shape, low: 100, high: 300, period: 20, spike: 5}, minute)))
+  expect(at('wave', 3.5, 8.5, 18.5)).toEqual([200, 300, 100])
+  expect(at('steps', 0, 9, 10, 20)).toEqual([100, 100, 300, 100])
+  expect(at('spikes', 0, 4, 5, 20)).toEqual([300, 300, 100, 300])
+  expect(at('ramp', 0, 10, 20)).toEqual([100, 200, 100])
+  expect(at('steady', 0, 50)).toEqual([300, 300])
+  for (const {id} of shapes) for (const rate of at(id, ...Array(300).keys())) {
+    expect(rate).toBeGreaterThanOrEqual(100)
+    expect(rate).toBeLessThanOrEqual(300)
   }
+})
+
+it('asks for a saved simulation again, unless its load no longer exists', () => {
+  const settings: SavedSettings = {load: {shape: 'ramp', low: 1, high: 2, period: 3, spike: 1}, hours: 2, trials: 4, appChanges: false, sharedNodes: true, otherApps: false, hpa: {cpuUtilization: 70, minReplicas: 1, maxReplicas: 15},
+    autoscalers: [{id: 'a', name: 'bandit', commit: 'c'}], cluster: {id: 'lab', name: 'Lab'}, application: {id: 'shop', name: 'Shop'}, calibration: null}
+  const {autoscalers, cluster, application, calibration, ...conditions} = settings
+  expect(requestOf(settings)).toEqual({...conditions, clusterId: 'lab', applicationId: 'shop', autoscalerIds: ['a']})
+  expect(requestOf({...settings, load: 'slow-wave'})).toBeUndefined()
+  expect(simulationTitle({name: '', settings})).toBe('bandit vs HPA 70%, 1–15 replicas')
+  expect(simulationTitle({name: 'Best', settings})).toBe('Best')
 })
 
 it('describes a load, and those saved by name', () => {

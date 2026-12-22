@@ -7,8 +7,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"kubephos.dev/kubephos/internal/catalog"
 	"kubephos.dev/kubephos/internal/domain"
+	hpa "kubephos.dev/kubephos/plugins/autoscalers/hpa/runtime"
+	loadsession "kubephos.dev/kubephos/plugins/load-session/runtime"
+	metricscollector "kubephos.dev/kubephos/plugins/metrics-collector/runtime"
 	"kubephos.dev/kubephos/simulator"
 )
 
@@ -28,6 +33,9 @@ func TestTheSimulatorIsForAdministratorsOnly(t *testing.T) {
 	}
 	if !adminReadPath(simulatorPath+"simulations") || userMutationAllowed(simulatorPath+"calibrations") {
 		t.Fatal("the middleware lets users through")
+	}
+	if got, _, _, ok := auditTarget(httptest.NewRequest("PATCH", simulatorPath+"simulations/sim_1", nil)); !ok || got != "simulation.edit" {
+		t.Fatalf("an edit is audited as %q", got)
 	}
 	for path, action := range map[string]string{"calibrations": "simulator.calibrate", "simulations": "simulation.start", "simulations/sim_1/stop": "simulation.stop"} {
 		if got, _, _, ok := auditTarget(httptest.NewRequest("POST", simulatorPath+path, nil)); !ok || got != action {
@@ -70,27 +78,78 @@ func TestTheSimulatorKnowsTheSizeOfSingleClusters(t *testing.T) {
 	}
 }
 
-func TestACalibrationRunKeepsHowTheApplicationIsLoaded(t *testing.T) {
-	run := simulator.CalibrationRun{HPA: simulator.HPA{CPUUtilization: 70, MinReplicas: 1, MaxReplicas: 10}, Phases: []simulator.Phase{{From: 50, To: 50, Minutes: 4}, {From: 50, To: 400, Minutes: 8}}}
-	before := []experimentConfigurationComponentInput{
-		{ID: "load", Capability: "load.session.control", Configuration: json.RawMessage(`{"replicas":2,"scenario":"shop","steps":[{"type":"constant","rps":100,"durationSeconds":60}],"geographicSteps":[1]}`)},
-		{ID: "cb", Capability: "autoscaler.kubernetes.install", PluginID: "another"},
-		{ID: "metrics", Capability: "metrics.timeseries.collect"},
-	}
-	components, err := calibrationComponents(before, run)
-	if err != nil || len(components) != 3 || components[0].PluginID != hpaPluginID || components[2].ID != "metrics" {
-		t.Fatalf("%+v %v", components, err)
-	}
-	load := string(components[1].Configuration)
-	for _, want := range []string{`"scenario":"shop"`, `"replicas":8`, `"durationSeconds":240,"rps":50`, `"endRps":400,"startRps":50`} {
-		if !strings.Contains(load, want) {
-			t.Fatalf("%s is not in %s", want, load)
+func TestACalibrationRunHasItsOwnComponents(t *testing.T) {
+	run := simulator.CalibrationRun{HPA: simulator.HPA{CPUUtilization: 70, MinReplicas: 1, MaxReplicas: 15}, Phases: []simulator.Phase{{From: 50, To: 50, Minutes: 4}, {From: 50, To: 400, Minutes: 8}}}
+	var descriptor catalog.Descriptor
+	descriptor.Spec.Interface.LoadScenarios = []catalog.LoadScenario{{ID: "browse"}, {ID: "shop"}}
+	for name, test := range map[string]struct {
+		before   []experimentConfigurationComponentInput
+		scenario string
+	}{
+		"never configured": {nil, `"scenarioId":"browse"`},
+		"configured": {[]experimentConfigurationComponentInput{
+			{ID: "load", Capability: "load.session.control", Configuration: json.RawMessage(`{"replicas":2,"scenarioId":"shop","taskWeights":{"buy":3},"geographicSteps":[1]}`)},
+			{ID: "cb", Capability: "autoscaler.kubernetes.install", PluginID: "another"},
+		}, `"taskWeights":{"buy":3}`},
+	} {
+		components, err := calibrationComponents(test.before, descriptor, run)
+		if err != nil || len(components) != 3 || components[0].PluginID != hpaPluginID || components[1].PluginID != loadPluginID || components[2].PluginID != metricsPluginID {
+			t.Fatalf("%s: %+v %v", name, components, err)
+		}
+		load := string(components[1].Configuration)
+		for _, want := range []string{test.scenario, `"replicas":3`, `"durationSeconds":240,"rps":50`, `"endRps":400,"startRps":50`} {
+			if !strings.Contains(load, want) {
+				t.Fatalf("%s: %s is not in %s", name, want, load)
+			}
+		}
+		if strings.Contains(load, "geographicSteps") || !strings.Contains(string(components[0].Configuration), `"maxReplicas":15`) {
+			t.Fatalf("%s: %+v", name, components)
 		}
 	}
-	if strings.Contains(load, "geographicSteps") {
-		t.Fatal(load)
+	if _, err := calibrationComponents(nil, catalog.Descriptor{}, run); err == nil {
+		t.Fatal("an application without load was accepted")
 	}
-	if _, err := calibrationComponents(before[1:], run); err == nil {
-		t.Fatal("a configuration without load was accepted")
+}
+
+func TestThePluginsAcceptTheComponentsOfACalibration(t *testing.T) {
+	var descriptor catalog.Descriptor
+	descriptor.Spec.Interface.LoadScenarios = []catalog.LoadScenario{{ID: "browse"}}
+	components, err := calibrationComponents(nil, descriptor, simulator.CalibrationRun{HPA: simulator.HPA{CPUUtilization: 70, MinReplicas: 1, MaxReplicas: 15}, Phases: []simulator.Phase{{From: 1, To: 9, Minutes: 1}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	schemas := map[string]json.RawMessage{hpaPluginID: hpa.Plugin{}.Manifest().Schema, loadPluginID: loadsession.Plugin{}.Manifest().Schema, metricsPluginID: metricscollector.Plugin{}.Manifest().Schema}
+	for _, component := range components {
+		var schema struct{ Properties map[string]any }
+		var configuration map[string]any
+		if json.Unmarshal(schemas[component.PluginID], &schema) != nil || json.Unmarshal(component.Configuration, &configuration) != nil {
+			t.Fatalf("%+v", component)
+		}
+		for name := range configuration {
+			if _, ok := schema.Properties[name]; !ok {
+				t.Errorf("%s does not know %s", component.PluginID, name)
+			}
+		}
+	}
+}
+
+func TestACalibrationDeploysTheApplicationAsItWasLastConfigured(t *testing.T) {
+	configured := func(cluster, application string, day int, definition string) domain.ExperimentConfiguration {
+		return domain.ExperimentConfiguration{WorkspaceID: "w", ClusterResourceID: cluster, ApplicationRef: application, Definition: json.RawMessage(definition), UpdatedAt: time.Date(2026, 12, day, 0, 0, 0, 0, time.UTC)}
+	}
+	pilot := func(name string) string {
+		return `{"twoPhaseStart":true,"restSecondsBetweenTrials":60,"components":[{"id":"` + name + `"}]}`
+	}
+	configurations := []domain.ExperimentConfiguration{
+		configured("lab", "shop", 1, pilot("old")), configured("lab", "shop", 2, pilot("here")), configured("edge", "shop", 9, pilot("newer elsewhere")),
+		configured("lab", "other", 9, pilot("another application")), configured("lab", "shop", 9, `{"destinationMode":"external"}`)}
+	for cluster, want := range map[string]string{"lab": "here", "new": "newer elsewhere"} {
+		definition := latestDefinition(configurations, domain.ManagedResource{ID: cluster, WorkspaceID: "w"}, "shop")
+		if len(definition.Components) != 1 || definition.Components[0].ID != want || definition.TwoPhaseStart || definition.RestSecondsBetweenTrials != 0 {
+			t.Fatalf("%s: %+v", cluster, definition)
+		}
+	}
+	if definition := latestDefinition(nil, domain.ManagedResource{ID: "lab"}, "shop"); len(definition.Components) != 0 {
+		t.Fatalf("%+v", definition)
 	}
 }

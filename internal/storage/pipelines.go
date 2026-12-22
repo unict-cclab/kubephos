@@ -265,6 +265,25 @@ func (s *Store) LatestPipelineStageLog(ctx context.Context, runID, stageID, pref
 	return message, err
 }
 
+// GetResultPipeline returns the pipeline and the cluster of the run of an experiment that
+// made a result.
+func (s *Store) GetResultPipeline(ctx context.Context, artifactID string) (domain.PipelineDefinition, string, error) {
+	var definition domain.PipelineDefinition
+	var clusterID string
+	err := s.pool.QueryRow(ctx, `
+		SELECT pipeline.definition, COALESCE(run.cluster_resource_id, '')
+		FROM experiment_trials trial
+		JOIN pipeline_runs run ON run.id = trial.pipeline_run_id
+		JOIN pipelines pipeline ON pipeline.id = run.pipeline_id
+		WHERE trial.result_artifact_id = $1
+		LIMIT 1
+	`, artifactID).Scan(&definition, &clusterID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.PipelineDefinition{}, "", ErrNotFound
+	}
+	return definition, clusterID, err
+}
+
 func (s *Store) GetPipelineRunArtifact(ctx context.Context, runID, outputName string) (domain.Artifact, error) {
 	return s.GetPipelineRunArtifactFromStage(ctx, runID, "", outputName)
 }

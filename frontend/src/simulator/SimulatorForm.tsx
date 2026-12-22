@@ -1,10 +1,8 @@
 import {useState, type FormEvent} from 'react'
 import {ClusterFields} from './ClusterFields'
+import {HPAFields} from './HPAFields'
 import {LoadFields} from './LoadFields'
-import {NumberField} from './NumberField'
-import {maxAutoscalers, profileOf, type Conditions, type SimulatorState, type Simulation} from './model'
-
-export type SimulationRequest = Conditions & {clusterId: string; applicationId: string; autoscalerIds: string[]}
+import {defaultHPA, describeLoad, maxAutoscalers, profileOf, shortHPA, type Conditions, type SimulationRequest, type SimulatorState} from './model'
 
 const durations = [2, 3, 6, 10]
 const precisions = [{trials: 4, name: 'Fast'}, {trials: 8, name: 'Normal'}, {trials: 20, name: 'Precise'}]
@@ -20,81 +18,87 @@ function loadsSeen(state: SimulatorState, clusterId: string, applicationId: stri
   return {low: Math.max(1, Math.round(low)), high: Math.round(high)}
 }
 
-export function SimulatorForm({state, running, start, stop, calibrate}: {
-  state: SimulatorState; running?: Simulation; start: (simulation: SimulationRequest) => Promise<void>; stop: () => Promise<void>
-  calibrate: (simulation: SimulationRequest) => void
-}) {
-  // A calibrated cluster comes first.
-  const [target, setTarget] = useState(() => {
-    const known = state.profiles.find(item => item.profile)
-    return {clusterId: known?.clusterId ?? '', applicationId: known?.applicationId ?? state.referenceApplication}
-  })
-  const [chosen, setChosen] = useState<string[]>(() => state.autoscalers.filter(item => !item.unavailable).slice(0, 1).map(item => item.id))
-  const [conditions, setConditions] = useState<Conditions>(() => ({load: {shape: 'wave', ...loadsSeen(state, target.clusterId, target.applicationId), period: 20, spike: 5}, hours: 3, trials: 8, appChanges: false, sharedNodes: false, otherApps: false, hpa: {cpuUtilization: 70, minReplicas: 1, maxReplicas: 10}}))
-  const [pending, setPending] = useState(false)
-  const change = (patch: Partial<Conditions>) => setConditions(value => ({...value, ...patch}))
-  const cluster = state.clusters.find(item => item.id === target.clusterId)
-  const application = state.applications.find(item => item.id === target.applicationId)
-  const profile = profileOf(state, target.clusterId, target.applicationId)
-  const known = target.applicationId === state.referenceApplication || Boolean(profile?.profile)
-  const simulation: SimulationRequest = {...conditions, ...target, autoscalerIds: chosen}
-  const choose = (clusterId: string, applicationId: string) => {
-    setTarget({clusterId, applicationId})
-    setConditions(value => ({...value, load: {...value.load, ...loadsSeen(state, clusterId, applicationId)}}))
+// firstRequest starts from a calibrated cluster.
+function firstRequest(state: SimulatorState): SimulationRequest {
+  const known = state.profiles.find(item => item.profile)
+  const clusterId = known?.clusterId ?? '', applicationId = known?.applicationId ?? state.referenceApplication
+  return {
+    clusterId, applicationId, autoscalerIds: state.autoscalers.filter(item => !item.unavailable).slice(0, 1).map(item => item.id),
+    load: {shape: 'wave', ...loadsSeen(state, clusterId, applicationId), period: 20, spike: 5},
+    hours: 3, trials: 8, appChanges: false, sharedNodes: false, otherApps: false, hpa: defaultHPA,
   }
-  const act = async (action: () => Promise<void>) => {
+}
+
+// initial are the settings of an earlier simulation to start from.
+export function SimulatorForm({state, initial, busy, start, calibrate}: {
+  state: SimulatorState; initial?: SimulationRequest; busy: boolean
+  start: (simulation: SimulationRequest) => Promise<boolean>; calibrate: (simulation: SimulationRequest) => void
+}) {
+  const [simulation, setSimulation] = useState(() => initial ?? firstRequest(state))
+  const [pending, setPending] = useState(false)
+  const change = (patch: Partial<SimulationRequest>) => setSimulation(value => ({...value, ...patch}))
+  const {clusterId, applicationId, load, hpa} = simulation
+  const usable = state.autoscalers.filter(item => !item.unavailable)
+  const chosen = usable.filter(item => simulation.autoscalerIds.includes(item.id))
+  const cluster = state.clusters.find(item => item.id === clusterId)
+  const application = state.applications.find(item => item.id === applicationId)
+  const profile = profileOf(state, clusterId, applicationId)
+  const known = applicationId === state.referenceApplication || Boolean(profile?.profile)
+  const toggle = (id: string) => change({autoscalerIds: chosen.some(item => item.id === id) ? chosen.filter(item => item.id !== id).map(item => item.id) : [...chosen.map(item => item.id), id]})
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
     setPending(true)
-    await action()
+    await start({...simulation, autoscalerIds: chosen.map(item => item.id)})
     setPending(false)
   }
-  const submit = (event: FormEvent) => {
-    event.preventDefault()
-    void act(() => start(simulation))
-  }
-  return <form className="performance-card simulator-form" onSubmit={submit} aria-label="New simulation">
-    <fieldset disabled={Boolean(running)}>
-      <legend>Autoscalers</legend>
-      <p className="field-hint">Up to {maxAutoscalers}, from the Catalog, with their default settings.</p>
-      {!state.autoscalers.length && <p className="field-hint">The Catalog has no autoscalers yet. <a href="#catalog">Add one</a>.</p>}
-      <div className="simulator-autoscalers">{state.autoscalers.map(item => <label className="checkbox-field" key={item.id}>
-        <input type="checkbox" checked={chosen.includes(item.id)} disabled={Boolean(item.unavailable) || !chosen.includes(item.id) && chosen.length === maxAutoscalers} onChange={event => setChosen(ids => event.target.checked ? [...ids, item.id] : ids.filter(id => id !== item.id))} />
-        <span>{item.name}<small>{item.type}{item.unavailable && `. ${item.unavailable}`}</small></span>
-      </label>)}</div>
-    </fieldset>
-    <fieldset disabled={Boolean(running)}>
-      <legend>Where</legend>
-      <ClusterFields state={state} cluster={cluster} application={application} profile={profile} choose={choose} calibrate={() => calibrate(simulation)} />
-    </fieldset>
-    <fieldset disabled={Boolean(running)}>
-      <legend>Load</legend>
-      <LoadFields load={conditions.load} change={patch => change({load: {...conditions.load, ...patch}})} />
-    </fieldset>
-    <fieldset disabled={Boolean(running)} className="simulator-fields">
-      <legend className="visually-hidden">Duration</legend>
-      <label>Simulated time<select value={conditions.hours} onChange={event => change({hours: Number(event.target.value)})}>{durations.map(hours => <option key={hours} value={hours}>{hours} hours</option>)}</select></label>
-      <label>Precision<select value={conditions.trials} onChange={event => change({trials: Number(event.target.value)})}>{precisions.map(item => <option key={item.trials} value={item.trials}>{item.name} ({item.trials}×)</option>)}</select></label>
-    </fieldset>
-    <fieldset disabled={Boolean(running)}>
-      <legend>Compare with</legend>
-      <p className="field-hint">A Kubernetes HPA with these settings.</p>
-      <div className="simulator-fields">
-        <NumberField label="CPU target (%)" value={conditions.hpa.cpuUtilization} min={1} max={500} change={value => change({hpa: {...conditions.hpa, cpuUtilization: value}})} />
-        <NumberField label="Max replicas" value={conditions.hpa.maxReplicas} min={1} max={1000} change={value => change({hpa: {...conditions.hpa, maxReplicas: value}})} />
+  return <form className="simulator-form" onSubmit={event => void submit(event)} aria-label="New simulation">
+    <section className="performance-card">
+      <h3>Who competes</h3>
+      <div className="simulator-match">
+        <fieldset className="simulator-side">
+          <legend>Your autoscalers <small>Up to {maxAutoscalers}, from the Catalog</small></legend>
+          {!state.autoscalers.length && <p className="field-hint">The Catalog has no autoscalers yet. <a href="#catalog">Add one</a>.</p>}
+          <div className="simulator-autoscalers">{state.autoscalers.map(item => {
+            const checked = chosen.includes(item)
+            return <label key={item.id}>
+              <input type="checkbox" checked={checked} disabled={Boolean(item.unavailable) || !checked && chosen.length === maxAutoscalers} onChange={() => toggle(item.id)} />
+              <span>{item.name}<small>{item.type}{item.unavailable && `. ${item.unavailable}`}</small></span>
+            </label>
+          })}</div>
+        </fieldset>
+        <span className="simulator-versus" aria-hidden="true">vs</span>
+        <fieldset className="simulator-side">
+          <legend>Kubernetes HPA <small>The one to beat, for every service</small></legend>
+          <HPAFields hpa={hpa} change={value => change({hpa: value})} />
+        </fieldset>
       </div>
-    </fieldset>
-    <details className="advanced-fields">
-      <summary>Harder conditions</summary>
-      <fieldset disabled={Boolean(running)}>
-        {difficulties.map(item => <label className="checkbox-field" key={item.key}>
-          <input type="checkbox" checked={conditions[item.key]} onChange={event => change({[item.key]: event.target.checked})} />
-          <span>{item.name}<small>{item.description}</small></span>
-        </label>)}
-      </fieldset>
-    </details>
-    {running ? <div className="benchmark-progress" role="status">
-      <div className="benchmark-progress-label"><span>{running.percent ? 'Simulating' : 'Reading the autoscalers'}</span><strong>{running.percent}%</strong></div>
-      <div className="benchmark-progress-bar" role="progressbar" aria-label="Simulation progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={running.percent}><div style={{width: `${Math.max(2, running.percent)}%`}} /></div>
-      <button type="button" className="button secondary compact" disabled={pending} onClick={() => void act(stop)}>Stop</button>
-    </div> : <button className="button primary" disabled={pending || !state.available || !chosen.length || !known}>{pending ? 'Starting…' : 'Run simulation'}</button>}
+    </section>
+    <section className="performance-card">
+      <h3>Where</h3>
+      <ClusterFields state={state} cluster={cluster} application={application} profile={profile} calibrate={() => calibrate(simulation)}
+        choose={(clusterId, applicationId) => change({clusterId, applicationId, load: {...load, ...loadsSeen(state, clusterId, applicationId)}})} />
+    </section>
+    <section className="performance-card">
+      <h3>Load</h3>
+      <LoadFields load={load} hours={simulation.hours} change={patch => change({load: {...load, ...patch}})} />
+      <details className="advanced-fields">
+        <summary>More options</summary>
+        <div className="simulator-options">
+          <div className="simulator-fields">
+            <label>Simulated time<select value={simulation.hours} onChange={event => change({hours: Number(event.target.value)})}>{durations.map(hours => <option key={hours} value={hours}>{hours} hours</option>)}</select></label>
+            <label>Precision<select value={simulation.trials} onChange={event => change({trials: Number(event.target.value)})}>{precisions.map(item => <option key={item.trials} value={item.trials}>{item.name} ({item.trials} repetitions)</option>)}</select></label>
+          </div>
+          {difficulties.map(item => <label className="checkbox-field" key={item.key}>
+            <input type="checkbox" checked={simulation[item.key]} onChange={event => change({[item.key]: event.target.checked} as Partial<Conditions>)} />
+            <span>{item.name}<small>{item.description}</small></span>
+          </label>)}
+        </div>
+      </details>
+    </section>
+    <footer className="performance-card simulator-start">
+      <p>{!chosen.length ? 'Choose an autoscaler.' : !known ? `Calibrate ${cluster?.name} for ${application?.name} first.`
+        : <><strong>{chosen.map(item => item.name).join(', ')}</strong> vs <strong>{shortHPA(hpa)}</strong> on {cluster?.name ?? 'the reference cluster'}. {describeLoad(load)}.</>}</p>
+      <button className="button primary" disabled={busy || pending || !state.available || !chosen.length || !known}>{busy ? 'A simulation is running' : pending ? 'Starting…' : 'Run simulation'}</button>
+    </footer>
   </form>
 }

@@ -12,8 +12,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// referenceApplication is the one the simulator knows without any run.
-const referenceApplication = "online-boutique"
+// ReferenceApplication, Online Boutique, is the one the simulator knows without any run.
+const ReferenceApplication = "dev.kubephos.online-boutique"
 
 // Service is the simulator inside KubePhos: its API, its records and its calibration.
 type Service struct {
@@ -43,7 +43,8 @@ func (s *Service) Handler() http.Handler {
 	router.HandleFunc("POST /simulations", s.startSimulation)
 	router.HandleFunc("GET /simulations/{id}", s.getSimulation)
 	router.HandleFunc("POST /simulations/{id}/stop", s.stopSimulation)
-	router.HandleFunc("DELETE /simulations/{id}", s.deleteSimulation)
+	router.HandleFunc("PATCH /simulations/{id}", s.editSimulation)
+	router.HandleFunc("DELETE /simulations", s.deleteSimulations)
 	return router
 }
 
@@ -74,7 +75,7 @@ func (s *Service) status(w http.ResponseWriter, r *http.Request) {
 		profiles[index].Profile = summary(profiles[index].Profile)
 	}
 	answer := map[string]any{"available": true, "autoscalers": autoscalers, "applications": applications, "clusters": clusters,
-		"profiles": profiles, "referenceApplication": referenceApplication, "calibrationMinutes": calibrationMinutes()}
+		"profiles": profiles, "referenceApplication": ReferenceApplication, "calibrationMinutes": calibrationMinutes(), "calibrationRuns": calibrationRuns}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
 	if reference, err := s.engine.Reference(ctx); err == nil {

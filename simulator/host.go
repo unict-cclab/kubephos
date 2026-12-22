@@ -18,9 +18,10 @@ type Host interface {
 	Applications(ctx context.Context) ([]Entry, error)
 	Clusters(ctx context.Context) ([]Cluster, error)
 	// RunData returns the application of a result and what it holds to calibrate the
-	// simulator, nil when it holds nothing.
+	// simulator, nil when it holds nothing. A Problem tells why the result would mislead it.
 	RunData(ctx context.Context, artifactID string) (string, json.RawMessage, error)
-	// StartCalibration queues a real experiment and returns its ID. Its errors may be Problems.
+	// StartCalibration queues a real experiment, made only for the simulator, and returns its
+	// ID. Its errors may be Problems.
 	StartCalibration(r *http.Request, run CalibrationRun) (string, error)
 }
 
@@ -29,6 +30,8 @@ type Entry struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Commit string `json:"commit,omitempty"`
+	// NeedsIstio marks an application whose runs teach the simulator only with Istio.
+	NeedsIstio bool `json:"needsIstio,omitempty"`
 }
 
 // Option is an autoscaler of the Catalog and, when it cannot be simulated, why.
@@ -48,12 +51,13 @@ type Cluster struct {
 }
 
 // CalibrationRun is an experiment that teaches a cluster to the simulator: the HPA scales
-// the application while the load goes through the phases.
+// the application while the load goes through the phases, once for each of the Runs.
 type CalibrationRun struct {
 	Cluster       Cluster
 	ApplicationID string
 	HPA           HPA
 	Phases        []Phase
+	Runs          int
 }
 
 // Phase is a load that goes from a rate to another, in requests per second.

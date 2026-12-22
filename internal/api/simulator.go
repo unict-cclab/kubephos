@@ -21,6 +21,12 @@ import (
 const (
 	simulatorPath = "/api/v1/administration/simulator/"
 	hpaPluginID   = "io.kubephos.autoscaler.kubernetes.hpa"
+	// The plugins of a calibration run, with the HPA.
+	loadPluginID    = "io.kubephos.load.kubernetes.session"
+	metricsPluginID = "io.kubephos.metrics.prometheus.collect"
+	// workerRPS is what a load worker sends without slowing the requests down: the pages of the
+	// site advise the same (LoadGeneratorAdvice.tsx).
+	workerRPS = 150
 )
 
 // simulatorHandler serves the simulator, a beta, to administrators only.
@@ -130,7 +136,7 @@ func (s simulatorHost) Applications(ctx context.Context) ([]simulator.Entry, err
 	applications := []simulator.Entry{}
 	for _, application := range catalogued {
 		if application.Enabled {
-			applications = append(applications, simulator.Entry{ID: application.ID, Name: application.Name})
+			applications = append(applications, simulator.Entry{ID: application.ID, Name: application.Name, NeedsIstio: needsIstio(application.ID)})
 		}
 	}
 	return applications, err
@@ -186,126 +192,117 @@ func (s simulatorHost) RunData(ctx context.Context, artifactID string) (string, 
 	if err != nil || len(dataset.Spec.Calibration) == 0 || string(dataset.Spec.Calibration) == "null" {
 		return applicationID, nil, nil
 	}
+	if needsIstio(applicationID) {
+		if err := s.checkIstio(ctx, artifactID, applicationID); err != nil {
+			return applicationID, nil, err
+		}
+	}
 	return applicationID, dataset.Spec.Calibration, nil
 }
 
-// StartCalibration runs an experiment that deploys and loads the application as its latest
-// configuration does.
+// StartCalibration runs an experiment made only for the simulator. Its configuration is not
+// saved, so that it does not mix with those of the users.
 func (s simulatorHost) StartCalibration(r *http.Request, run simulator.CalibrationRun) (string, error) {
-	configuration, failure := s.calibrationConfiguration(r.Context(), requestUser(r), run)
-	if failure != nil {
-		return "", simulator.Problem{Status: failure.status, Code: failure.code, Message: failure.message}
+	configuration, failure := s.calibrationConfiguration(r.Context(), run)
+	if failure == nil {
+		var experiment domain.Experiment
+		experiment, failure = s.queueExperiment(r.Context(), requestUser(r), configuration, experimentExecutionInput{Name: configuration.Name, Runs: run.Runs})
+		if failure == nil {
+			return experiment.ID, nil
+		}
 	}
-	experiment, failure := s.queueExperiment(r.Context(), requestUser(r), configuration, experimentExecutionInput{ConfigurationID: configuration.ID, Name: configuration.Name, Runs: 1})
-	if failure != nil {
-		return "", simulator.Problem{Status: failure.status, Code: failure.code, Message: failure.message}
-	}
-	return experiment.ID, nil
+	return "", simulator.Problem{Status: failure.status, Code: failure.code, Message: failure.message}
 }
 
-// calibrationConfiguration saves the configuration of a calibration run. It takes how the
-// application is deployed and driven from the latest configuration that uses it, on the
-// same cluster when there is one, and replaces the load and the autoscaler.
-func (s simulatorHost) calibrationConfiguration(ctx context.Context, user domain.User, run simulator.CalibrationRun) (domain.ExperimentConfiguration, *managedOperationFailure) {
+// calibrationConfiguration deploys the application as its latest configuration does, on the
+// same cluster when there is one, or else with its defaults: its settings change how it
+// performs. The load, the metrics and the autoscaler are those of the calibration.
+func (s simulatorHost) calibrationConfiguration(ctx context.Context, run simulator.CalibrationRun) (domain.ExperimentConfiguration, *managedOperationFailure) {
 	none := domain.ExperimentConfiguration{}
-	conflict := func(code, message string) (domain.ExperimentConfiguration, *managedOperationFailure) {
-		return none, &managedOperationFailure{status: http.StatusConflict, code: code, message: message}
-	}
 	cluster, err := s.store.GetManagedResource(ctx, run.Cluster.ID)
 	if err != nil {
-		return conflict("cluster_not_ready", "The cluster must be ready.")
+		return none, &managedOperationFailure{status: http.StatusConflict, code: "cluster_not_ready", message: "The cluster must be ready."}
+	}
+	application, err := s.store.GetCatalogApplication(ctx, run.ApplicationID)
+	if err != nil {
+		return none, &managedOperationFailure{status: http.StatusUnprocessableEntity, code: "invalid_application", message: "Select an enabled application from the catalog."}
 	}
 	configurations, err := s.store.ListExperimentConfigurationsVisibleToUser(ctx, "")
 	if err != nil {
 		return none, &managedOperationFailure{status: http.StatusInternalServerError, code: "database_error", message: "Could not read the experiment configurations."}
 	}
-	name := "Simulator calibration · " + cluster.Name + " · " + run.ApplicationID
-	var base, previous *domain.ExperimentConfiguration
+	definition := latestDefinition(configurations, cluster, application.Reference)
+	var descriptor catalog.Descriptor
+	if err := json.Unmarshal(application.Descriptor, &descriptor); err != nil {
+		return none, &managedOperationFailure{status: http.StatusConflict, code: "invalid_application", message: "The description of " + application.Name + " is invalid."}
+	}
+	if needsIstio(application.ID) {
+		if failure := requireIstio(&definition, cluster, descriptor); failure != nil {
+			return none, failure
+		}
+	}
+	if definition.Components, err = calibrationComponents(definition.Components, descriptor, run); err != nil {
+		return none, &managedOperationFailure{status: http.StatusConflict, code: "invalid_application", message: application.Name + " cannot calibrate the simulator: " + err.Error() + "."}
+	}
+	name := []rune("Simulator calibration · " + cluster.Name + " · " + application.Name)
+	return s.validatedExperimentConfiguration(ctx, experimentConfigurationInput{
+		WorkspaceID: cluster.WorkspaceID, ClusterResourceID: cluster.ID, ApplicationRef: application.Reference, Definition: definition,
+		Name:        string(name[:min(120, len(name))]),
+		Description: "Started from the Simulator page, only to calibrate the simulator for this cluster.",
+	})
+}
+
+// latestDefinition is how the application was last configured, on the cluster if it was ever
+// used there. It is empty when it never was.
+func latestDefinition(configurations []domain.ExperimentConfiguration, cluster domain.ManagedResource, applicationRef string) experimentConfigurationDefinitionInput {
+	var latest *domain.ExperimentConfiguration
 	var definition experimentConfigurationDefinitionInput
 	for index := range configurations {
 		candidate := &configurations[index]
-		if candidate.Name == name && candidate.ClusterResourceID == cluster.ID {
-			previous = candidate
+		if candidate.Kind == "suite" || candidate.ApplicationRef != applicationRef || candidate.WorkspaceID != cluster.WorkspaceID {
 			continue
 		}
-		reference, err := catalog.ParseReference(candidate.ApplicationRef)
-		if candidate.Kind != "single" || err != nil || reference != run.ApplicationID || candidate.WorkspaceID != cluster.WorkspaceID {
+		here, before := candidate.ClusterResourceID == cluster.ID, latest != nil && latest.ClusterResourceID == cluster.ID
+		if latest != nil && (before && !here || before == here && !candidate.UpdatedAt.After(latest.UpdatedAt)) {
 			continue
 		}
 		var found experimentConfigurationDefinitionInput
 		if json.Unmarshal(candidate.Definition, &found) != nil || found.DestinationMode == "external" {
 			continue
 		}
-		here := candidate.ClusterResourceID == cluster.ID
-		if base == nil || here && base.ClusterResourceID != cluster.ID || here == (base.ClusterResourceID == cluster.ID) && candidate.UpdatedAt.After(base.UpdatedAt) {
-			base, definition = candidate, found
-		}
+		latest, definition = candidate, found
 	}
-	if base == nil {
-		return conflict("configuration_needed", "Create an experiment configuration for this application first: the calibration run deploys and loads it in the same way.")
-	}
-	if base.ClusterResourceID != cluster.ID {
+	if latest != nil && latest.ClusterResourceID != cluster.ID {
 		definition.ApplicationPlacement = nil // Its nodes are of another cluster.
 	}
 	definition.TwoPhaseStart, definition.ManualStartScope, definition.FirstTrialPilot, definition.RestSecondsBetweenTrials = false, "", false, 0
-	definition.Components, err = calibrationComponents(definition.Components, run)
-	if err != nil {
-		return conflict("configuration_needed", "The configuration "+base.Name+" cannot be used for a calibration: "+err.Error())
-	}
-	configuration, failure := s.validatedExperimentConfiguration(ctx, experimentConfigurationInput{
-		WorkspaceID: cluster.WorkspaceID, ClusterResourceID: cluster.ID, Name: name, ApplicationRef: base.ApplicationRef, Definition: definition,
-		Description: "Started from the Simulator page, from " + base.Name + ". Its result calibrates the simulator for this cluster.",
-	})
-	if failure != nil {
-		return none, failure
-	}
-	configuration.OwnerUserID = user.ID
-	if previous != nil {
-		configuration.ID, configuration.OwnerUserID = previous.ID, previous.OwnerUserID
-		configuration, err = s.store.UpdateExperimentConfiguration(ctx, configuration, previous.UpdatedAt)
-	} else {
-		configuration, err = s.store.CreateExperimentConfiguration(ctx, configuration)
-	}
-	if err != nil {
-		return conflict("configuration_conflict", "Could not save the configuration of the calibration run. Try again.")
-	}
-	return configuration, nil
+	return definition
 }
 
-// calibrationComponents keeps the load generator and the metrics of a configuration, with
-// the load of the calibration, and adds the HPA.
-func calibrationComponents(components []experimentConfigurationComponentInput, run simulator.CalibrationRun) ([]experimentConfigurationComponentInput, error) {
+// calibrationComponents makes the autoscaler, the load and the metrics of a calibration. Of
+// the components of a configuration it keeps the mix of the requests and which services scale.
+func calibrationComponents(components []experimentConfigurationComponentInput, application catalog.Descriptor, run simulator.CalibrationRun) ([]experimentConfigurationComponentInput, error) {
+	if len(application.Spec.Interface.LoadScenarios) == 0 {
+		return nil, errors.New("it has no load scenario")
+	}
 	scaler := experimentConfigurationComponentInput{ID: "calibration-hpa", PluginID: hpaPluginID, Capability: "autoscaler.kubernetes.install",
 		Configuration: marshalRaw(map[string]any{"cpuUtilization": run.HPA.CPUUtilization, "minReplicas": run.HPA.MinReplicas, "maxReplicas": run.HPA.MaxReplicas, "targetOverrides": "{}"})}
-	var load, metrics *experimentConfigurationComponentInput
+	scenario, weights := application.Spec.Interface.LoadScenarios[0].ID, json.RawMessage(nil)
 	for _, component := range components {
 		switch {
 		case component.Capability == "load.session.control":
-			load = &component
-		case component.Capability == "metrics.timeseries.collect":
-			metrics = &component
+			var used struct {
+				ScenarioID  string          `json:"scenarioId"`
+				TaskWeights json.RawMessage `json:"taskWeights"`
+			}
+			if json.Unmarshal(component.Configuration, &used) == nil && used.ScenarioID != "" {
+				scenario, weights = used.ScenarioID, used.TaskWeights
+			}
 		case strings.HasPrefix(component.Capability, "autoscaler."):
 			scaler.Targets = component.Targets
 		}
 	}
-	if load == nil || metrics == nil {
-		return nil, errors.New("it has no load profile or no metrics")
-	}
-	var profile map[string]any
-	var before struct {
-		Steps []struct {
-			RPS, BaselineRPS, AmplitudeRPS, MaxRPS, StartRPS, EndRPS float64
-		} `json:"steps"`
-		Replicas int `json:"replicas"`
-	}
-	if json.Unmarshal(load.Configuration, &profile) != nil || profile == nil || json.Unmarshal(load.Configuration, &before) != nil {
-		return nil, errors.New("its load profile is invalid")
-	}
-	top, high := 0.0, 0.0
-	for _, step := range before.Steps {
-		top = max(top, step.RPS, step.BaselineRPS+step.AmplitudeRPS, step.MaxRPS, step.StartRPS, step.EndRPS)
-	}
-	steps := []map[string]any{}
+	high, steps := 0.0, []map[string]any{}
 	for _, phase := range run.Phases {
 		high = max(high, phase.From, phase.To)
 		if phase.From == phase.To {
@@ -314,13 +311,14 @@ func calibrationComponents(components []experimentConfigurationComponentInput, r
 			steps = append(steps, map[string]any{"type": "exponential", "durationSeconds": 60 * phase.Minutes, "startRps": phase.From, "endRps": phase.To, "curve": 0})
 		}
 	}
-	// A load generator sized for less traffic needs more workers to send this one.
-	if top > 0 && high > top {
-		profile["replicas"] = min(100, int(math.Ceil(float64(max(1, before.Replicas))*high/top)))
+	load := map[string]any{"scenarioId": scenario, "action": "start", "steps": steps, "warmupSeconds": 60, "drainSeconds": 30,
+		"replicas": min(100, int(math.Ceil(high/workerRPS))), "maxUsers": 1000, "spawnRate": 50}
+	if len(weights) > 0 && string(weights) != "null" {
+		load["taskWeights"] = weights
 	}
-	profile["steps"], profile["warmupSeconds"], profile["drainSeconds"] = steps, 60, 30
-	delete(profile, "geographicSteps")
-	delete(profile, "profileCallChain")
-	load.Configuration = marshalRaw(profile)
-	return []experimentConfigurationComponentInput{scaler, *load, *metrics}, nil
+	return []experimentConfigurationComponentInput{
+		scaler,
+		{ID: "calibration-load", PluginID: loadPluginID, Capability: "load.session.control", Configuration: marshalRaw(load)},
+		{ID: "calibration-metrics", PluginID: metricsPluginID, Capability: "metrics.timeseries.collect", Configuration: marshalRaw(map[string]any{"window": "1h", "resolution": "30s"})},
+	}, nil
 }

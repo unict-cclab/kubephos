@@ -1,6 +1,7 @@
 package simulator
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -15,18 +16,25 @@ import (
 )
 
 // store keeps the records of the simulator in its own tables (simulations,
-// simulator_profiles and simulator_runs). Of KubePhos it only reads which runs ended.
+// simulator_calibrations, simulator_runs and simulator_profiles). Of KubePhos it only reads
+// how the experiments ended.
 type store struct{ pool *pgxpool.Pool }
 
 // Simulation is a try of autoscalers of the Catalog against a model of a cluster.
 type Simulation struct {
-	ID          string `json:"id"`
+	ID string `json:"id"`
+	// Name is empty until somebody gives one. A Kept simulation is never deleted by itself.
+	Name        string `json:"name"`
+	Kept        bool   `json:"kept"`
 	RequestedBy string `json:"requestedBy,omitempty"`
 	// Status is running, succeeded, failed or stopped.
-	Status     string          `json:"status"`
-	Settings   json.RawMessage `json:"settings"`
-	Percent    int             `json:"percent"`
+	Status   string          `json:"status"`
+	Settings json.RawMessage `json:"settings"`
+	Percent  int             `json:"percent"`
+	// Result is only in a simulation read by itself; Outcomes, the name and the repetitions
+	// of each autoscaler, only in a list.
 	Result     json.RawMessage `json:"result,omitempty"`
+	Outcomes   json.RawMessage `json:"outcomes,omitempty"`
 	Error      string          `json:"error,omitempty"`
 	StartedAt  time.Time       `json:"startedAt"`
 	FinishedAt *time.Time      `json:"finishedAt,omitempty"`
@@ -45,7 +53,7 @@ type Profile struct {
 	LastProblem string `json:"lastProblem,omitempty"`
 }
 
-// run is the result of an experiment on a cluster, which may calibrate the simulator.
+// run is the result of a run of an experiment.
 type run struct {
 	ArtifactID string
 	ClusterID  string
@@ -59,22 +67,42 @@ func newID() string {
 }
 
 const selectSimulation = `
-	SELECT s.id, COALESCE(u.username, ''), s.status, s.settings, s.percent, s.error, s.started_at, s.finished_at
+	SELECT s.id, s.name, s.kept, COALESCE(u.username, ''), s.status, s.settings, s.percent, s.error, s.started_at, s.finished_at
 	FROM simulations s LEFT JOIN users u ON u.id = s.requested_by`
 
 func scanSimulation(row pgx.CollectableRow) (Simulation, error) {
 	var simulation Simulation
-	err := row.Scan(&simulation.ID, &simulation.RequestedBy, &simulation.Status, &simulation.Settings, &simulation.Percent, &simulation.Error, &simulation.StartedAt, &simulation.FinishedAt)
+	err := row.Scan(&simulation.ID, &simulation.Name, &simulation.Kept, &simulation.RequestedBy, &simulation.Status, &simulation.Settings, &simulation.Percent, &simulation.Error, &simulation.StartedAt, &simulation.FinishedAt)
 	return simulation, err
 }
 
-// simulations returns the latest ones, newest first, without their results.
-func (s store) simulations(ctx context.Context, limit int) ([]Simulation, error) {
-	rows, err := s.pool.Query(ctx, selectSimulation+` ORDER BY s.started_at DESC LIMIT $1`, limit)
+// simulations returns the latest ones and those kept, newest first, without their results.
+func (s store) simulations(ctx context.Context) ([]Simulation, error) {
+	rows, err := s.pool.Query(ctx, selectSimulation+` ORDER BY s.started_at DESC`)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, scanSimulation)
+	simulations, err := pgx.CollectRows(rows, scanSimulation)
+	if err != nil {
+		return nil, err
+	}
+	rows, err = s.pool.Query(ctx, `
+		SELECT s.id, jsonb_agg(jsonb_build_object('name', o.value->'name', 'trials', o.value->'trials') ORDER BY o.ordinality)
+		FROM simulations s, jsonb_array_elements(s.result->'autoscalers') WITH ORDINALITY o WHERE s.result IS NOT NULL GROUP BY s.id`)
+	if err != nil {
+		return nil, err
+	}
+	outcomes := map[string]json.RawMessage{}
+	var id string
+	var outcome []byte
+	_, err = pgx.ForEachRow(rows, []any{&id, &outcome}, func() error {
+		outcomes[id] = bytes.Clone(outcome)
+		return nil
+	})
+	for index := range simulations {
+		simulations[index].Outcomes = outcomes[simulations[index].ID]
+	}
+	return simulations, err
 }
 
 // simulation returns one with its result.
@@ -120,9 +148,26 @@ func (s store) finish(ctx context.Context, simulationID, status string, asked, r
 	return err
 }
 
-// delete removes a simulation that is not running.
-func (s store) delete(ctx context.Context, simulationID string) error {
-	command, err := s.pool.Exec(ctx, `DELETE FROM simulations WHERE id = $1 AND status <> 'running'`, simulationID)
+// tidy deletes the oldest simulations beyond the limit, but not those kept.
+func (s store) tidy(ctx context.Context, limit int) error {
+	_, err := s.pool.Exec(ctx, `
+		DELETE FROM simulations WHERE id IN (
+			SELECT id FROM simulations WHERE NOT kept AND status <> 'running' ORDER BY started_at DESC OFFSET $1)`, limit)
+	return err
+}
+
+// edit changes the name of a simulation and whether it is kept; nil leaves them as they are.
+func (s store) edit(ctx context.Context, simulationID string, name *string, kept *bool) error {
+	command, err := s.pool.Exec(ctx, `UPDATE simulations SET name = COALESCE($2, name), kept = COALESCE($3, kept) WHERE id = $1`, simulationID, name, kept)
+	if err == nil && command.RowsAffected() == 0 {
+		return Problem{http.StatusNotFound, "not_found", "Simulation not found."}
+	}
+	return err
+}
+
+// delete removes simulations, but not one that is running.
+func (s store) delete(ctx context.Context, simulationIDs []string) error {
+	command, err := s.pool.Exec(ctx, `DELETE FROM simulations WHERE id = ANY($1) AND status <> 'running'`, simulationIDs)
 	if err == nil && command.RowsAffected() == 0 {
 		return Problem{http.StatusConflict, "not_deletable", "The simulation is running or no longer exists."}
 	}
@@ -137,7 +182,7 @@ func (s store) failInterrupted(ctx context.Context) error {
 	return err
 }
 
-// unreadRuns returns the oldest results that no calibration has read yet.
+// unreadRuns returns the oldest results of the experiments that were not read yet.
 func (s store) unreadRuns(ctx context.Context, limit int) ([]run, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT DISTINCT a.id, r.cluster_resource_id, a.verified_at
@@ -164,12 +209,21 @@ func (s store) recordRun(ctx context.Context, run run, applicationID, reason str
 	return err
 }
 
-// usableRuns returns the latest results that calibrate a cluster and an application,
-// newest first.
-func (s store) usableRuns(ctx context.Context, clusterID, applicationID string, limit int) ([]run, error) {
+// usableRuns returns the latest results that teach a cluster and an application, newest
+// first: up to a number of calibrations and one of the other experiments, so that many
+// experiments never push the calibration out. There are none before the first calibration.
+func (s store) usableRuns(ctx context.Context, clusterID, applicationID string, calibrations, experiments int) ([]run, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT artifact_id, cluster_resource_id, finished_at FROM simulator_runs
-		WHERE cluster_resource_id = $1 AND application_id = $2 AND usable ORDER BY finished_at DESC LIMIT $3`, clusterID, applicationID, limit)
+		WITH usable AS (
+			SELECT u.artifact_id, u.cluster_resource_id, u.finished_at, EXISTS (
+				SELECT 1 FROM experiment_trials t JOIN experiment_variants v ON v.id = t.variant_id
+				JOIN simulator_calibrations c ON c.experiment_id = v.experiment_id WHERE t.result_artifact_id = u.artifact_id) AS calibration
+			FROM simulator_runs u WHERE u.cluster_resource_id = $1 AND u.application_id = $2 AND u.usable
+		), ranked AS (SELECT *, row_number() OVER (PARTITION BY calibration ORDER BY finished_at DESC) AS place FROM usable)
+		SELECT artifact_id, cluster_resource_id, finished_at FROM ranked
+		WHERE place <= CASE WHEN calibration THEN $3::int ELSE $4::int END
+		  AND (EXISTS (SELECT 1 FROM usable WHERE calibration) OR EXISTS (SELECT 1 FROM simulator_profiles WHERE cluster_resource_id = $1 AND application_id = $2))
+		ORDER BY finished_at DESC`, clusterID, applicationID, calibrations, experiments)
 	if err != nil {
 		return nil, err
 	}
@@ -183,19 +237,22 @@ func (s store) saveProfile(ctx context.Context, clusterID, applicationID string,
 	return err
 }
 
-// followCalibration remembers the experiment that will calibrate a cluster.
-func (s store) followCalibration(ctx context.Context, clusterID, applicationID, experimentID string) error {
-	_, err := s.pool.Exec(ctx, `
-		INSERT INTO simulator_profiles (cluster_resource_id, application_id, experiment_id) VALUES ($1, $2, $3)
-		ON CONFLICT (cluster_resource_id, application_id) DO UPDATE SET experiment_id = excluded.experiment_id`, clusterID, applicationID, experimentID)
+// recordCalibration remembers an experiment made to calibrate a cluster.
+func (s store) recordCalibration(ctx context.Context, clusterID, applicationID, experimentID string) error {
+	_, err := s.pool.Exec(ctx, `INSERT INTO simulator_calibrations (experiment_id, cluster_resource_id, application_id) VALUES ($1, $2, $3)`, experimentID, clusterID, applicationID)
 	return err
 }
 
+// selectProfile gives a row to every cluster and application with a profile or a calibration.
 const selectProfile = `
-	SELECT p.cluster_resource_id, p.application_id, p.profile, p.calibrated_at, COALESCE(p.experiment_id, ''), COALESCE(e.status, ''),
-	       COALESCE((SELECT seen.reason FROM simulator_runs seen WHERE seen.cluster_resource_id = p.cluster_resource_id AND seen.application_id = p.application_id
+	SELECT k.cluster_resource_id, k.application_id, p.profile, p.calibrated_at, COALESCE(e.id, ''), COALESCE(e.status, ''),
+	       COALESCE((SELECT seen.reason FROM simulator_runs seen WHERE seen.cluster_resource_id = k.cluster_resource_id AND seen.application_id = k.application_id
 	                 ORDER BY seen.finished_at DESC LIMIT 1), '')
-	FROM simulator_profiles p LEFT JOIN experiments e ON e.id = p.experiment_id`
+	FROM (SELECT cluster_resource_id, application_id FROM simulator_profiles UNION SELECT cluster_resource_id, application_id FROM simulator_calibrations) k
+	LEFT JOIN simulator_profiles p USING (cluster_resource_id, application_id)
+	LEFT JOIN LATERAL (
+		SELECT x.id, x.status FROM simulator_calibrations c JOIN experiments x ON x.id = c.experiment_id
+		WHERE c.cluster_resource_id = k.cluster_resource_id AND c.application_id = k.application_id ORDER BY c.created_at DESC LIMIT 1) e ON true`
 
 func scanProfile(row pgx.CollectableRow) (Profile, error) {
 	var profile Profile
@@ -215,7 +272,7 @@ func (s store) profiles(ctx context.Context) ([]Profile, error) {
 
 // profile returns an empty one when the cluster and the application have none.
 func (s store) profile(ctx context.Context, clusterID, applicationID string) (Profile, error) {
-	rows, err := s.pool.Query(ctx, selectProfile+` WHERE p.cluster_resource_id = $1 AND p.application_id = $2`, clusterID, applicationID)
+	rows, err := s.pool.Query(ctx, selectProfile+` WHERE k.cluster_resource_id = $1 AND k.application_id = $2`, clusterID, applicationID)
 	if err != nil {
 		return Profile{}, err
 	}

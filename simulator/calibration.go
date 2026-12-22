@@ -3,6 +3,8 @@ package simulator
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
@@ -11,13 +13,16 @@ import (
 )
 
 // Every cluster performs in its own way, so the simulator keeps a profile for each cluster
-// and application. It is calibrated from every experiment that ends, and when the data is
-// not enough an administrator can run an experiment made to collect it.
+// and application. The first calibration is an experiment made for it, which an administrator
+// starts from the page and which covers all the loads. Then every experiment of the users on
+// that cluster refines the profile.
 
 const (
 	calibrationPoll = 20 * time.Second
-	// calibrationRuns are how many of the latest runs make a profile.
-	calibrationRuns = 5
+	// calibrationRuns are the most runs a calibration can have; the latest ones always stay in
+	// the profile, beside the experimentRuns latest runs of the users.
+	calibrationRuns = 3
+	experimentRuns  = 5
 )
 
 // calibrationPhases are the load of a calibration run, from its lowest (0) to its highest
@@ -25,7 +30,10 @@ const (
 // long enough for the HPA to scale down show what new pods cost.
 var calibrationPhases = []Phase{{0, 0, 4}, {0, 1, 8}, {1, 1, 4}, {0, 0, 6}, {1, 1, 4}, {0, 0, 6}, {1, 1, 4}, {0, 0, 4}}
 
-// calibrationMinutes is how long the load of a calibration run lasts.
+// calibrationHPA has room to add the pods that the highest load needs.
+var calibrationHPA = HPA{CPUUtilization: 70, MinReplicas: 1, MaxReplicas: 15}
+
+// calibrationMinutes is how long the load of one run of a calibration lasts.
 func calibrationMinutes() int {
 	total := 0
 	for _, phase := range calibrationPhases {
@@ -34,7 +42,7 @@ func calibrationMinutes() int {
 	return total
 }
 
-// watchRuns calibrates the simulator from the experiments that end.
+// watchRuns calibrates the simulator as the runs of the experiments end.
 func (s *Service) watchRuns(ctx context.Context) {
 	ticker := time.NewTicker(calibrationPoll)
 	defer ticker.Stop()
@@ -65,7 +73,10 @@ func (s *Service) calibrate(ctx context.Context) error {
 	for _, run := range unread {
 		applicationID, data, err := s.host.RunData(ctx, run.ArtifactID)
 		reason := ""
+		var misleading Problem
 		switch {
+		case errors.As(err, &misleading):
+			reason = misleading.Message
 		case err != nil:
 			reason = "The result could not be read."
 			slog.Warn("read a result for the simulator", "artifact", run.ArtifactID, "error", err)
@@ -90,9 +101,9 @@ func (s *Service) calibrate(ctx context.Context) error {
 }
 
 func (s *Service) renewProfile(ctx context.Context, clusterID, applicationID string) error {
-	runs, err := s.store.usableRuns(ctx, clusterID, applicationID, calibrationRuns)
-	if err != nil {
-		return err
+	runs, err := s.store.usableRuns(ctx, clusterID, applicationID, calibrationRuns, experimentRuns)
+	if err != nil || len(runs) == 0 {
+		return err // Without a first calibration, the runs wait for it.
 	}
 	data := []json.RawMessage{}
 	for _, run := range runs {
@@ -123,7 +134,7 @@ func summary(profile json.RawMessage) json.RawMessage {
 	return raw(read)
 }
 
-// startCalibration runs, on the chosen cluster, an experiment made to teach it to the
+// startCalibration runs, on the chosen cluster, an experiment made only to teach it to the
 // simulator. The administrator agreed to it in the page.
 func (s *Service) startCalibration(w http.ResponseWriter, r *http.Request) {
 	var input struct {
@@ -131,26 +142,26 @@ func (s *Service) startCalibration(w http.ResponseWriter, r *http.Request) {
 		ApplicationID string  `json:"applicationId"`
 		Low           float64 `json:"low"`
 		High          float64 `json:"high"`
-		HPA           HPA     `json:"hpa"`
+		Runs          int     `json:"runs"`
 	}
 	if !decode(w, r, &input) {
 		return
 	}
-	experimentID, err := s.queueCalibration(r, input.ClusterID, input.ApplicationID, input.Low, input.High, input.HPA)
+	experimentID, err := s.queueCalibration(r, input.ClusterID, input.ApplicationID, input.Low, input.High, input.Runs)
 	if err != nil {
 		fail(w, err, "Could not start the calibration run.")
 		return
 	}
-	if err := s.store.followCalibration(r.Context(), input.ClusterID, input.ApplicationID, experimentID); err != nil {
-		fail(w, err, "The calibration run started, but this page cannot follow it. Find it under Runs.")
+	if err := s.store.recordCalibration(r.Context(), input.ClusterID, input.ApplicationID, experimentID); err != nil {
+		fail(w, err, "The calibration run started, but the simulator will not learn from it. Cancel it under Runs and try again.")
 		return
 	}
 	reply(w, http.StatusAccepted, map[string]string{"experimentId": experimentID})
 }
 
-func (s *Service) queueCalibration(r *http.Request, clusterID, applicationID string, low, high float64, hpa HPA) (string, error) {
-	if !(low >= 1 && high > low && high <= maxRPS) || !hpa.Valid() {
-		return "", refused("Choose a load whose highest rate is above the lowest, and a valid HPA.")
+func (s *Service) queueCalibration(r *http.Request, clusterID, applicationID string, low, high float64, runs int) (string, error) {
+	if !(low >= 1 && high > low && high <= maxRPS) || runs < 1 || runs > calibrationRuns {
+		return "", refused(fmt.Sprintf("Choose a load whose highest rate is above the lowest, and from 1 to %d runs.", calibrationRuns))
 	}
 	cluster, err := s.cluster(r.Context(), clusterID)
 	if err != nil {
@@ -166,7 +177,7 @@ func (s *Service) queueCalibration(r *http.Request, clusterID, applicationID str
 	if profile.calibrating() {
 		return "", Problem{http.StatusConflict, "calibration_running", "A calibration of this cluster is already running."}
 	}
-	run := CalibrationRun{Cluster: cluster, ApplicationID: applicationID, HPA: hpa}
+	run := CalibrationRun{Cluster: cluster, ApplicationID: applicationID, HPA: calibrationHPA, Runs: runs}
 	for _, phase := range calibrationPhases {
 		run.Phases = append(run.Phases, Phase{From: math.Round(low + (high-low)*phase.From), To: math.Round(low + (high-low)*phase.To), Minutes: phase.Minutes})
 	}

@@ -3,13 +3,23 @@
 The simulator tries an autoscaler of the Catalog on a simulated cluster, in seconds, before an
 experiment takes a real one. Open **Experiments → Simulator**, choose up to three
 autoscalers, a cluster and a load, and choose **Run simulation**: every autoscaler faces the same
-loads as a Kubernetes HPA, several times, and the page tells whether it beats it. That
-HPA keeps CPU at 70% with 1 to 10 replicas per service, unless you change it under
-**Compare with**. Only
+loads as a Kubernetes HPA, several times, and the page tells whether it beats it. Only
 administrators see it. It simulates autoscalers only: schedulers are not supported yet.
 
 It is a beta version: use it to choose between autoscalers and to discard those that do
 badly, and confirm with a real run. Every result says how far to trust it, and why.
+
+## The HPA to beat
+
+It keeps CPU at 70% with 1 to 10 replicas per service, unless you change its CPU target or
+replicas in **Who competes**. From a result, **Change the HPA** runs the same simulation
+against another one, for example with up to 15 replicas.
+
+## History
+
+**History** has the latest 30 simulations, with how each one ended. Older ones are deleted by
+themselves, except those kept with the star. Simulations can be renamed, filtered by
+autoscaler, deleted many at a time, and run again from their settings.
 
 ## Which autoscalers it can try
 
@@ -57,10 +67,21 @@ Every cluster performs in its own way, so the simulator keeps a **profile** for 
 and application: how much CPU each service uses at every load, what a new pod costs, how
 work waits as nodes fill up, and how many requests that slows down.
 
-- **It learns by itself.** The metrics collector keeps, in the result of every run, what a
-  calibration needs. When a run ends, the simulator renews the profile from the latest five.
-  Runs from before this feature, multi-cluster runs and runs on nodes that have changed since are
-  left out.
+- **The first calibration is a run made for it.** **Calibrate** says where it runs, over which
+  loads and for how long (40 minutes a run, up to three runs), and starts only if you agree. It
+  deploys the application as its latest configuration does, or with its defaults, and
+  scales it with an HPA of 1 to 15 replicas. It adds no configuration to those of the users.
+- **Then every experiment refines it.** The metrics collector keeps, in the result of every
+  run, what the simulator learns from. When a run ends on a calibrated cluster, the profile is
+  renewed from the latest three calibration runs and the latest five other runs, so that
+  experiments never push the calibration out. Experiments that ended before the first
+  calibration are used with it. Runs from before this feature, multi-cluster runs and runs on
+  nodes that have changed since are left out.
+- **Online Boutique teaches only with Istio.** Its services call each other over gRPC, whose
+  connections stay on the first pod they find: without Istio new pods get no requests. Its
+  calibration always uses Istio, sidecar or ambient, and refuses to start on a cluster without
+  it. Results are left out, and the page says why, when a service that calls others has no
+  sidecar or, in ambient mode, a called one does not use the waypoint.
 - **A cluster without runs** can be simulated with Online Boutique only: the simulator
   adapts the reference cluster (`engine/reference.json`) to the size of its nodes.
 
@@ -68,10 +89,7 @@ work waits as nodes fill up, and how many requests that slows down.
 cluster was never calibrated, the profile predicts its own runs badly, or the simulation met
 loads, crowded nodes, new pods or CPU use that no real run showed.
 
-When data is missing, **Calibrate** proposes a real experiment. It says where it runs and how
-long its load lasts (40 minutes), and starts only if you agree. The experiment deploys the
-application as its latest configuration does, so that configuration must exist, and scales
-it with the HPA of the comparison. When it ends the profile is renewed.
+Calibrating again, or an experiment with the missing load, fills the gaps.
 
 ## Loads
 
@@ -107,8 +125,8 @@ KubePhos connects to it in a few places:
 
 | Place | Why it is there |
 | --- | --- |
-| `internal/api/simulator.go` | Implements `Host` and lets administrators only reach the API. |
+| `internal/api/simulator.go`, `simulator_istio.go` | Implement `Host` and let administrators only reach the API. |
 | `frontend/src/simulator/` | The page, built with the rest of the site. |
-| `migrations/changes/069-simulations.sql`, `070-simulator-profiles.sql` | The tables, created in order with the others. |
+| `migrations/changes/069-simulations.sql`, `070-simulator-profiles.sql`, `071-simulator-calibrations.sql` | The tables, created in order with the others. |
 | `plugins/metrics-collector/runtime/calibration.go` | Keeps the calibration data while a run is measured. |
 | `compose.yaml` | Runs the container. |

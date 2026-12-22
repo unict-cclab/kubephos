@@ -123,7 +123,7 @@ func auditTarget(request *http.Request) (string, string, string, bool) {
 		if len(parts) > 3 {
 			target = parts[3]
 		}
-		action := map[string]string{http.MethodPost: "simulation.start", http.MethodDelete: "simulation.delete"}[request.Method]
+		action := map[string]string{http.MethodPost: "simulation.start", http.MethodPatch: "simulation.edit", http.MethodDelete: "simulation.delete"}[request.Method]
 		if len(parts) == 5 {
 			action = "simulation." + parts[4]
 		}
