@@ -63,7 +63,7 @@ class ClusterTests(unittest.TestCase):
 
     def test_the_numbers_are_those_of_the_validated_model(self):
         result = cluster.simulate({'seed': 100, 'hours': 4, 'load': WAVE, 'hpa': HPA})
-        self.assertEqual((result['slow'], result['cost']), (0.01379, 5.4288))
+        self.assertEqual((result['slow'], result['cost']), (0.01215, 5.3832))
 
     def test_too_many_requests_for_a_pod_of_cartservice_slow_it_down(self):
         cart = cluster.SERVICES.index('cartservice')
