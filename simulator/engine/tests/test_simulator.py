@@ -26,6 +26,8 @@ def decide(services, node, seconds):
     assert os.environ['KUBEPHOS_INTERVAL_SECONDS'] == '30' and os.environ['PODS'] and node['free_cores'] >= 0
     assert set(os.environ['KUBEPHOS_TARGETS'].split(',')) == set(services)
     assert services['frontend']['latency'] is None and services['cartservice']['latency'] > 0
+    assert services['frontend']['slow_calls'] is None and services['currencyservice']['slow_calls'] == 0
+    assert services['cartservice']['slow_calls'] >= 0
     if seconds < WARMUP_SECONDS:
         return {}
     return {name: {'replicas': int(os.environ['PODS']), 'cpu_request': 0.2} for name in services}
@@ -63,7 +65,7 @@ class ClusterTests(unittest.TestCase):
 
     def test_the_numbers_are_those_of_the_validated_model(self):
         result = cluster.simulate({'seed': 100, 'hours': 4, 'load': WAVE, 'hpa': HPA})
-        self.assertEqual((result['slow'], result['cost']), (0.01215, 5.3832))
+        self.assertEqual((result['slow'], result['cost']), (0.01203, 5.2382))
 
     def test_too_many_requests_for_a_pod_of_cartservice_slow_it_down(self):
         cart = cluster.SERVICES.index('cartservice')
@@ -72,15 +74,15 @@ class ClusterTests(unittest.TestCase):
             sim = cluster.Cluster(cluster.application(), np.full(360, 250.0), np.random.default_rng(1))
             for k in range(cluster.N):
                 sim.scale(k, pods if k == cart else 10)
-            latency = []
+            latency, slow_calls = [], []
             while sim.t < 1800:
                 sim.step()
                 latency.append(sim.seen[-1][2][cart])
-            return np.mean(latency[120:]), np.mean([row[0] for row in sim.log[120:]])
+                slow_calls.append(sim.seen[-1][3][cart])
+            return np.mean(latency[120:]), np.mean(slow_calls[120:]), np.mean([row[0] for row in sim.log[120:]])
 
-        (few_ms, few_slow), (some_ms, some_slow), (many_ms, many_slow) = (steady(pods) for pods in (2, 3, 4))
-        self.assertTrue(few_ms > some_ms > many_ms, (few_ms, some_ms, many_ms))
-        self.assertTrue(few_slow > some_slow > many_slow, (few_slow, some_slow, many_slow))
+        for few, some, many in zip(*(steady(pods) for pods in (2, 3, 4))):
+            self.assertTrue(few > some > many, (few, some, many))
 
     def test_a_load_keeps_its_range_and_its_period(self):
         minutes = np.arange(0, 120, .5)
@@ -193,7 +195,7 @@ class SocketTests(unittest.TestCase):
 
     def test_the_reference_and_a_simulation_are_served(self):
         reference = json.load(self.call('GET', '/reference'))
-        self.assertEqual((reference['hardware']['cores'], len(reference['validation'])), (16, 4))
+        self.assertEqual((reference['hardware']['cores'], len(reference['validation'])), (16, 7))
         lines = [json.loads(line) for line in self.call('POST', '/simulations', request())]
         self.assertEqual(lines[0], {'done': 0, 'total': 2})
         self.assertIn('result', lines[-1])

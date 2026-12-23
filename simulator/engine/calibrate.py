@@ -8,6 +8,8 @@ import copy
 
 import numpy as np
 
+import cluster
+
 STEP = 30
 MIN_SAMPLES = 50         # half an hour, without its first minutes
 TRUST = 20               # the reference weighs as much as 20 samples, ten minutes of a run
@@ -65,7 +67,7 @@ class Samples:
         size = len(run['rps'])
         count, cpu, waiting, request, limit = (np.zeros((size, len(self.services))) for _ in range(5))
         old = np.zeros((size, len(self.services)))
-        born, pods = np.zeros(size), np.zeros(size)
+        born, pods, young = np.zeros(size), np.zeros(size), np.zeros((size, len(self.services)))
         app_cpu = np.zeros(size)
         for pod in run['pods']:
             first = pod['first']
@@ -77,6 +79,8 @@ class Samples:
             if pod['service'] not in self.services:
                 continue
             k = self.services.index(pod['service'])
+            if first > 1:
+                young[first:first + OLD, k] += 1
             for t in alive:
                 used = values['cpu'][t - first] if t - first < len(values['cpu']) else np.nan
                 pods[t] += 1
@@ -98,7 +102,7 @@ class Samples:
                'node_waiting': numbers(run['nodeWaiting'])}
         good = np.all([np.isfinite(value) for value in out.values()], axis=0) & (np.arange(size) >= 8) & (np.arange(size) < size - 1)
         good &= out['rps'] > 1
-        out.update(count=count, cpu=cpu, waiting=waiting, request=request, limit=limit, born=born, pods=pods, app_cpu=app_cpu)
+        out.update(count=count, cpu=cpu, waiting=waiting, request=request, limit=limit, born=born, young=young, pods=pods, app_cpu=app_cpu)
         return {key: value[good] for key, value in out.items()} | {'all_cpu': cpu}
 
     def _starts(self, run, part):
@@ -114,7 +118,7 @@ class Samples:
     def only(self, keep):
         """The same samples, some of them."""
         out = copy.copy(self)
-        for key in ('rps', 'slow', 'node_cpu', 'node_waiting', 'count', 'cpu', 'waiting', 'request', 'limit', 'born', 'pods', 'app_cpu'):
+        for key in ('rps', 'slow', 'node_cpu', 'node_waiting', 'count', 'cpu', 'waiting', 'request', 'limit', 'born', 'young', 'pods', 'app_cpu'):
             setattr(out, key, getattr(self, key)[keep])
         return out
 
@@ -144,7 +148,7 @@ def unknown_service(reference, samples, k):
     used = np.nan_to_num(samples.cpu[:, k]) * samples.count[:, k]
     return {'cpuLoad': [float(used.sum() / max(samples.rps.sum() / 100, 1e-9)), 0.0], 'cpuPod': 0.002, 'cpuStart': [0.0] * SPREAD,
             'waiting': float(np.mean([service['waiting'] for service in others])), 'request': 0.1, 'memory': 64.0,
-            'memoryRequest': 128.0, 'maxCores': 4, 'requestShare': 0.3, 'latency': None, 'overload': 0,
+            'memoryRequest': 128.0, 'maxCores': 4, 'requestShare': 0.3, 'latency': None, 'latencyNoise': 0, 'overload': 0,
             'startSeconds': [10, 15, 20, 25, 30]}
 
 
@@ -160,7 +164,8 @@ def overloaded(profile, samples, node_waiting):
     slow = np.zeros(len(samples))
     for k, service in enumerate(profile['services'].values()):
         used = np.nan_to_num(samples.cpu[:, k]) / (0.7 * service['request'])   # of the Deployment, not after vertical scaling
-        slow += 1.9 * service['requestShare'] * service['overload'] * np.maximum(0, used - 0.3) ** 2 * (1 + node_waiting)
+        young = samples.young[:, k]
+        slow += 1.9 * service['requestShare'] * cluster.slow_share(service['overload'], used, node_waiting, young, samples.young.sum(axis=1) - young)
     return slow
 
 
@@ -172,7 +177,7 @@ def node_waiting_terms(busy, born):
 
 def work_of(samples, work_per_new_pod):
     """The terms of cpuLoad: the load and its square, which cost more CPU while pods start."""
-    x, more = samples.rps / 100, 1 + work_per_new_pod * np.minimum(samples.born, 20)
+    x, more = samples.rps / 100, 1 + work_per_new_pod * np.minimum(samples.born, 8)
     return x * more, x * x * more
 
 

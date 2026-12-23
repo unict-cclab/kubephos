@@ -8,9 +8,9 @@ administrators see it. It simulates autoscalers only: schedulers are not support
 
 It is a beta version: use it to choose between autoscalers and to discard those that do
 badly, and confirm with a real run. Every result says how far to trust it, and why. Against
-the real runs of the reference cluster it recognizes the best and the worst version of an
-autoscaler, but makes the two in the middle look worse than they were: do not read its
-numbers as exact predictions.
+the real runs of the reference cluster it recognizes the versions that do much worse than the
+others, but it is optimistic, a little about the latest ones and a lot about the worst run: do
+not read its numbers as exact predictions.
 
 ## The HPA to beat
 
@@ -51,7 +51,9 @@ def decide(services, node, seconds):
 `services` holds, for each service: `replicas`, the pods that are ready; `cpu`, the cores
 a pod uses; `cpu_waiting`, the share of time a pod waits for a CPU, from 0 to 1; `latency`, the
 milliseconds the service takes for a request, without those spent waiting for the services
-it calls, or `None` when Istio does not measure it;
+it calls, or `None` when Istio does not measure it; `slow_calls`, the calls it answers in over
+half a second, for each second, without those slowed by the services it calls, or `None` when
+Istio does not measure it;
 `cpu_request` and `cpu_limit`, in cores, `memory_request` and `memory_limit`, in MiB, of the
 Deployment; `memory`, the MiB its largest pod uses. CPU metrics are late by about a
 minute, as those of Prometheus are. `node` holds `free_cores`, what pods can still

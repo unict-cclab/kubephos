@@ -164,5 +164,5 @@ function Trust({reference: {description, hardware, validation}}: {reference: Ref
     <thead><tr><th scope="col">Real run</th><th scope="col">Slow requests</th><th scope="col">Simulated</th><th scope="col">Pods</th><th scope="col">Simulated</th><th scope="col">New pods per hour</th><th scope="col">Simulated</th></tr></thead>
     <tbody>{validation.map(run => <tr key={run.name}><th scope="row">{run.name}</th><td>{percent(run.slow[0], 1)}</td><td>{percent(run.slow[1], 1)} <small>({percent(run.slowRange[0], 0)}–{percent(run.slowRange[1], 0)})</small></td><td>{run.pods[0]}</td><td>{run.pods[1]}</td><td>{run.born[0]}</td><td>{run.born[1]}</td></tr>)}</tbody></table></div>
     <p className="field-hint">The simulated cluster copies {hardware.nodes} nodes with {hardware.cores} cores and {hardware.memoryGiB} GiB in all ({hardware.cpu}). {description}</p>
-    <p className="field-hint">The simulator recognizes the best and the worst version, but makes the two in the middle look worse than they were. Use it to choose between autoscalers, not to predict exact values.</p></>
+    <p className="field-hint">The simulator recognizes the versions that do much worse than the others, but is optimistic: a little about the latest ones, a lot about the worst run. Use it to choose between autoscalers, not to predict exact values.</p></>
 }

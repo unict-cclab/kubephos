@@ -42,7 +42,7 @@ def _record(truth, load, seed, hpa, nodes):
         alive = [(k, pod) for k, group in enumerate(sim.pods) for pod in group]
         t = sim.t
         sim.step()
-        used, waiting, _ = sim.seen[-1]
+        used, waiting, *_ = sim.seen[-1]
         rows.append((sim.log[-1][4], sim.log[-1][0], sim.busy * truth['nodes']['cores'], sim.log[-1][5]))
         for k, pod in alive:
             age = t - pod[0]

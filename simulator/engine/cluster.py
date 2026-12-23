@@ -22,6 +22,7 @@ STEP = 5                 # seconds
 SETTLING = 3600          # results leave out the first hour, when everything has just started
 CPU_SAMPLES = 14         # Prometheus is late: an autoscaler sees the mean CPU of 15 to 70 seconds ago
 DECISION = 2             # seconds an autoscaler takes to read the metrics and decide
+BURSTS = 0.0173          # how much the share of slow calls varies from one step to the next
 MODULE = 'kubephos_simulation'
 
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'reference.json'), encoding='utf-8') as file:
@@ -42,6 +43,14 @@ use(REFERENCE)
 
 def column(name):
     return np.array([PROFILE['services'][service][name] for service in SERVICES], float)
+
+
+def slow_share(overload, work, node_waiting, young, others):
+    """The share of slow calls of a service that cannot take many requests per pod (overload > 0), such as cartservice.
+    It grows with the work of a pod, compared with that of an HPA at 70%, on full nodes, and with the pods born in the
+    last two minutes: those of the service (young) and the others. calibrate.py uses it too."""
+    by_work = np.maximum(0, work - 0.4) ** 0.75 * (1 + 2 * node_waiting)
+    return overload * (by_work + 0.115 * np.minimum(young, 5) + 0.026 * np.minimum(others, 25))
 
 
 def application():
@@ -165,7 +174,7 @@ class Cluster:
         # start, the same request costs more CPU to the others too
         newborn = sum(1 for pods in self.pods for born, _ in pods if self.t - born < 60)
         work = (app['cpu_load'][:, 0] * x + app['cpu_load'][:, 1] * x * x) * (1 + self.noise_cpu) * self.more_cpu
-        work = work * (1 + PROFILE['workPerNewPod'] * min(newborn, 20))
+        work = work * (1 + PROFILE['workPerNewPod'] * min(newborn, 8))
         wanted = work / ready + app['cpu_pod']
         top = np.minimum(self.limit, app['max_cores'])
         used = np.minimum(wanted, top)
@@ -193,11 +202,13 @@ class Cluster:
 
         # requests over half a second: full nodes, overloaded pods, pods just born, too few pods
         slow = float(np.interp(node_waiting, PROFILE['slow']['waiting'], PROFILE['slow']['share']))
-        self.noise_ms = 0.95 * self.noise_ms + rng.normal(0, 0.08, N)
-        # the slow calls of services that cannot take many requests per pod: they grow with the work of a pod, compared
-        # with that of an HPA at 70%, and more on full nodes
-        slow_calls = app['overload'] * np.maximum(0, used / (0.7 * app['request']) - 0.3) ** 2 * (1 + node_waiting)
-        ms = app['ms'][:, 0] * np.exp(app['ms'][:, 1] * node_waiting + self.noise_ms) + 1033 * slow_calls
+        young = np.array([sum(self.t - born < 120 for born, _ in pods) for pods in self.pods])
+        mean = slow_share(app['overload'], used / (0.7 * app['request']), node_waiting, young, young.sum() - young)
+        slow_calls = np.zeros(N)   # they come in bursts: half a point of spread within a minute, as in the real runs
+        for k in np.flatnonzero(mean):
+            slow_calls[k] = min(1, rng.gamma((mean[k] / BURSTS) ** 2, BURSTS ** 2 / mean[k]))
+        self.noise_ms = 0.89 * self.noise_ms + 0.456 * rng.normal(0, column('latencyNoise'))
+        ms = app['ms'][:, 0] * np.exp(app['ms'][:, 1] * node_waiting + self.noise_ms * (mean == 0)) + 1234 * slow_calls
         slow += 1.9 * float((column('requestShare') * slow_calls).sum())
         first, others = PROFILE['slow']['perNewPod']
         slow += first * min(newborn, 4) + others * min(max(0, newborn - 4), 20)
@@ -206,7 +217,7 @@ class Cluster:
         slow = min(1.0, 1 - (1 - min(1, slow)) * (1 - saturated))
 
         born_now = sum(1 for pods in self.pods for born, _ in pods if born == self.t)
-        self.seen = (self.seen + [(used, waiting, ms)])[-24:]
+        self.seen = (self.seen + [(used, waiting, ms, slow_calls)])[-24:]
         self.log.append((slow, float((count * self.request).sum()), float((count * self.memory_request).sum() / 1024),
                          int(count.sum()), x * 100, node_waiting, born_now))
         self.services.append((count, self.request.copy(), used / self.request))
@@ -216,9 +227,10 @@ class Cluster:
         self.t += STEP
 
     def read(self, oldest, newest):
-        """CPU and waiting of a pod, and the milliseconds of a request, as metrics show them, a little late."""
+        """CPU and waiting of a pod, the milliseconds of a request and the share of slow calls, as metrics show them, a
+        little late."""
         past = self.seen[-oldest:-newest] or self.seen
-        return [np.mean([seen[i] for seen in past], axis=0) for i in range(3)]
+        return [np.mean([seen[i] for seen in past], axis=0) for i in range(4)]
 
 
 class HPA:
@@ -232,7 +244,7 @@ class HPA:
     def act(self, cluster):
         if cluster.t % 15:
             return
-        cpu, _, _ = cluster.read(9, 3)
+        cpu = cluster.read(9, 3)[0]
         ready, count = cluster.ready(), cluster.count()
         for k in range(N):
             now = int(count[k])
@@ -266,12 +278,14 @@ class RepositoryAutoscaler:
         if cluster.t < self.next:
             return
         app = cluster.app
-        cpu, waiting, ms = cluster.read(CPU_SAMPLES, 3)
+        cpu, waiting, ms, slow = cluster.read(CPU_SAMPLES, 3)
+        slow_calls = slow * column('requestShare') * cluster.load[min(cluster.t // STEP, len(cluster.load) - 1)]
         ready, count = cluster.ready(), cluster.count()
         memory = app['memory'] * (1 + 0.05 * cluster.rng.random(N))
         services = {name: {
             'replicas': int(ready[k]), 'cpu': float(cpu[k]), 'cpu_waiting': float(waiting[k]),
             'latency': None if np.isnan(ms[k]) else float(ms[k]),
+            'slow_calls': None if np.isnan(ms[k]) else float(slow_calls[k]),
             'cpu_request': float(app['request'][k]), 'cpu_limit': float(2 * app['request'][k]),
             'memory': float(memory[k]), 'memory_request': float(app['memory_request'][k]),
             'memory_limit': float(2 * app['memory_request'][k])} for k, name in enumerate(SERVICES)}
