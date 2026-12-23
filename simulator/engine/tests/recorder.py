@@ -1,6 +1,5 @@
 """For the tests: a made-up cluster, and a run on it as the metrics collector would keep it: means
 over one minute, every 30 seconds."""
-import math
 
 import numpy as np
 
@@ -37,17 +36,14 @@ def _record(truth, load, seed, hpa, nodes):
     rng = np.random.default_rng(seed)
     sim, scaler = cluster.Cluster(cluster.application(), load, rng), cluster.HPA(hpa)
     pods, rows = {}, []
-    a, b, c, d = truth['nodeWaiting']
     for step in range(len(load)):
         if step:
             scaler.act(sim)
         alive = [(k, pod) for k, group in enumerate(sim.pods) for pod in group]
-        newborn = min(25, sum(1 for _, pod in alive if sim.t - pod[0] < 60))
         t = sim.t
         sim.step()
-        used, waiting = sim.seen[-1]
-        busy = (math.log(sim.log[-1][5]) - a - c * newborn - sim.noise_node) / (b + d * newborn)
-        rows.append((sim.log[-1][4], sim.log[-1][0], busy * truth['nodes']['cores'], sim.log[-1][5]))
+        used, waiting, _ = sim.seen[-1]
+        rows.append((sim.log[-1][4], sim.log[-1][0], sim.busy * truth['nodes']['cores'], sim.log[-1][5]))
         for k, pod in alive:
             age = t - pod[0]
             extra = sim.app['cpu_start'][k][int(age // 30)] if age < 180 else 0

@@ -1,4 +1,5 @@
 """Run in the simulator image, or wherever its requirements are installed: python -m unittest."""
+import copy
 import http.client
 import json
 import os
@@ -24,6 +25,7 @@ def decide(services, node, seconds):
     print('what an autoscaler prints is not its result')
     assert os.environ['KUBEPHOS_INTERVAL_SECONDS'] == '30' and os.environ['PODS'] and node['free_cores'] >= 0
     assert set(os.environ['KUBEPHOS_TARGETS'].split(',')) == set(services)
+    assert services['frontend']['latency'] is None and services['cartservice']['latency'] > 0
     if seconds < WARMUP_SECONDS:
         return {}
     return {name: {'replicas': int(os.environ['PODS']), 'cpu_request': 0.2} for name in services}
@@ -59,6 +61,26 @@ class ClusterTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cluster.positive(value, key, 'frontend')
 
+    def test_the_numbers_are_those_of_the_validated_model(self):
+        result = cluster.simulate({'seed': 100, 'hours': 4, 'load': WAVE, 'hpa': HPA})
+        self.assertEqual((result['slow'], result['cost']), (0.01379, 5.4288))
+
+    def test_too_many_requests_for_a_pod_of_cartservice_slow_it_down(self):
+        cart = cluster.SERVICES.index('cartservice')
+
+        def steady(pods):
+            sim = cluster.Cluster(cluster.application(), np.full(360, 250.0), np.random.default_rng(1))
+            for k in range(cluster.N):
+                sim.scale(k, pods if k == cart else 10)
+            latency = []
+            while sim.t < 1800:
+                sim.step()
+                latency.append(sim.seen[-1][2][cart])
+            return np.mean(latency[120:]), np.mean([row[0] for row in sim.log[120:]])
+
+        (few_ms, few_slow), (some_ms, some_slow), (many_ms, many_slow) = (steady(pods) for pods in (2, 3, 4))
+        self.assertTrue(few_ms > some_ms > many_ms, (few_ms, some_ms, many_ms))
+        self.assertTrue(few_slow > some_slow > many_slow, (few_slow, some_slow, many_slow))
 
     def test_a_load_keeps_its_range_and_its_period(self):
         minutes = np.arange(0, 120, .5)
@@ -102,6 +124,17 @@ class CalibrationTests(unittest.TestCase):
         profile = calibrate.calibrate(cluster.REFERENCE, [recorder.record(truth, recorder.plan_load(80, 260), seed) for seed in (1, 2)])
         self.assertEqual(list(profile['services']), ['shop-0', 'shop-1', 'shop-2', 'shop-3'])
         self.assertLess(abs(self.means(profile, WAVE)[1] / self.means(truth, WAVE)[1] - 1), .15)
+
+    def test_the_slow_requests_of_overloaded_pods_are_not_counted_twice(self):
+        reference = copy.deepcopy(cluster.REFERENCE)
+        reference['services']['cartservice']['overload'] *= 5
+        truth = recorder.world(cores=16, memory=32, speed=1, crowding=.6)   # its nodes never fill up
+        truth['services'] = copy.deepcopy(reference['services'])
+        profile = calibrate.calibrate(reference, [recorder.record(truth, recorder.plan_load(100, 270))])
+        real, expected = profile['calibration']['check']['slow']
+        self.assertGreater(real, .02)
+        self.assertLess(abs(expected / real - 1), .15)
+        self.assertLess(profile['slow']['share'][1], .005)   # the nodes are not to blame
 
     def test_runs_that_teach_nothing_are_refused(self):
         truth = recorder.world()
@@ -160,13 +193,13 @@ class SocketTests(unittest.TestCase):
 
     def test_the_reference_and_a_simulation_are_served(self):
         reference = json.load(self.call('GET', '/reference'))
-        self.assertEqual((reference['hardware']['cores'], len(reference['validation'])), (16, 3))
+        self.assertEqual((reference['hardware']['cores'], len(reference['validation'])), (16, 4))
         lines = [json.loads(line) for line in self.call('POST', '/simulations', request())]
         self.assertEqual(lines[0], {'done': 0, 'total': 2})
         self.assertIn('result', lines[-1])
         runs = [recorder.record(recorder.world(), recorder.plan_load(100, 200))]
         profile = json.load(self.call('POST', '/calibrations', {'runs': runs}))
-        self.assertEqual(profile['hardware']['cores'], 24)
+        self.assertEqual((profile['hardware']['cores'], profile['version']), (24, reference['version']))
         self.assertEqual(self.call('POST', '/calibrations', {'runs': [{**runs[0], 'nodes': []}]}).status, 422)
         self.assertEqual(self.call('POST', '/calibrations', {'runs': [{**runs[0], 'rps': None}]}).status, 500)
         for world in ({'profile': profile}, {'hardware': {'nodes': 2, 'cores': 8, 'memoryGiB': 16}}):

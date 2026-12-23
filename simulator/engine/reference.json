@@ -1,5 +1,6 @@
 {
-  "description": "Three real runs of Online Boutique of 21 December 2026, with a 20-minute wave of 100 to 270 requests per second.",
+  "version": 2,
+  "description": "Five real runs of Online Boutique of 21 and 22 December 2026, with 100 to 270 requests per second.",
   "hardware": {
     "nodes": 2,
     "cores": 16,
@@ -22,6 +23,8 @@
       "memoryRequest": 64,
       "maxCores": 4,
       "requestShare": 1,
+      "latency": null,
+      "overload": 0,
       "startSeconds": [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 58]
     },
     "currencyservice": {
@@ -34,6 +37,8 @@
       "memoryRequest": 64,
       "maxCores": 1,
       "requestShare": 0.8,
+      "latency": [0.77, 5.45],
+      "overload": 0,
       "startSeconds": [3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 25, 26, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 77]
     },
     "productcatalogservice": {
@@ -46,6 +51,8 @@
       "memoryRequest": 64,
       "maxCores": 4,
       "requestShare": 0.9,
+      "latency": [0.346, 6.69],
+      "overload": 0,
       "startSeconds": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 15, 16, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 65]
     },
     "recommendationservice": {
@@ -58,6 +65,8 @@
       "memoryRequest": 220,
       "maxCores": 1,
       "requestShare": 0.5,
+      "latency": [2.899, 4.58],
+      "overload": 0,
       "startSeconds": [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 46]
     },
     "cartservice": {
@@ -69,7 +78,9 @@
       "memory": 55,
       "memoryRequest": 64,
       "maxCores": 4,
-      "requestShare": 0.5,
+      "requestShare": 1,
+      "latency": [1.466, 4.56],
+      "overload": 0.0185,
       "startSeconds": [22, 23, 24, 25, 26, 27, 28, 32, 33, 40, 41, 44, 47, 49, 53, 54, 60]
     },
     "checkoutservice": {
@@ -82,6 +93,8 @@
       "memoryRequest": 64,
       "maxCores": 4,
       "requestShare": 0.1,
+      "latency": [10.137, 4.73],
+      "overload": 0,
       "startSeconds": [1, 2, 3, 4, 5, 6, 64]
     },
     "adservice": {
@@ -94,6 +107,8 @@
       "memoryRequest": 180,
       "maxCores": 4,
       "requestShare": 0.3,
+      "latency": [0.604, 5.65],
+      "overload": 0,
       "startSeconds": [31, 32, 34, 35, 53, 64, 90]
     },
     "emailservice": {
@@ -106,6 +121,8 @@
       "memoryRequest": 64,
       "maxCores": 1,
       "requestShare": 0.05,
+      "latency": [0.995, 4.86],
+      "overload": 0,
       "startSeconds": [6, 65]
     },
     "paymentservice": {
@@ -118,6 +135,8 @@
       "memoryRequest": 64,
       "maxCores": 1,
       "requestShare": 0.05,
+      "latency": [0.747, 5.27],
+      "overload": 0,
       "startSeconds": [2, 61]
     },
     "shippingservice": {
@@ -130,17 +149,20 @@
       "memoryRequest": 64,
       "maxCores": 4,
       "requestShare": 0.15,
+      "latency": [0.399, 6.41],
+      "overload": 0,
       "startSeconds": [1, 2, 4, 5, 7, 9, 15, 47]
     }
   },
   "outsideCpu": [-0.7095, 0.02194, 0.01057, 0.03364],
-  "nodeWaiting": [-5.30868, 6.65276, 0.1215, -0.18409],
+  "workPerNewPod": 0.017,
+  "nodeWaiting": [-5.4591, 8.9991, -3.4943, 0.0898, -0.1154],
   "serviceWaiting": [0.57973, 7.50441, 0.21522],
   "slow": {
     "waiting": [0.0, 0.1, 0.2, 0.3, 0.38, 0.45, 0.52, 0.6, 0.75],
-    "share": [0.001196, 0.001196, 0.003119, 0.003119, 0.02473, 0.074974, 0.154544, 0.411539, 0.86671],
-    "perNewPod": [0.002471, 0.000418]
+    "share": [0.000553, 0.001604, 0.001604, 0.001604, 0.017019, 0.090187, 0.17841, 0.419355, 0.824887],
+    "perNewPod": [0.00115, 0.000424]
   },
-  "validation": [{"name": "Morning", "slow": [0.0182, 0.0256], "slowRange": [0.0108, 0.0436], "pods": [49, 46], "born": [169, 148]}, {"name": "Afternoon", "slow": [0.0177, 0.0244], "slowRange": [0.00974, 0.04035], "pods": [49, 46], "born": [166, 147]}, {"name": "Evening", "slow": [0.1489, 0.0806], "slowRange": [0.04131, 0.11777], "pods": [109, 88], "born": [342, 254]}],
+  "validation": [{"name": "Morning", "slow": [0.0182, 0.0581], "slowRange": [0.0368, 0.0726], "pods": [49, 51], "born": [169, 177]}, {"name": "Afternoon", "slow": [0.0177, 0.0548], "slowRange": [0.0361, 0.0699], "pods": [49, 51], "born": [166, 177]}, {"name": "Evening", "slow": [0.1489, 0.0949], "slowRange": [0.071, 0.1252], "pods": [109, 103], "born": [342, 328]}, {"name": "Night of 22 December", "slow": [0.0144, 0.0174], "slowRange": [0.0132, 0.021], "pods": [38, 42], "born": [8, 4]}],
   "coverage": {"load": [100, 270], "nodeWaiting": 0.75, "newPods": 25, "podCpu": {}}
 }

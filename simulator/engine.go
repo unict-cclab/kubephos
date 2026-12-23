@@ -147,6 +147,8 @@ type ServiceUse struct {
 
 // Reference is the cluster the model is calibrated on, and how close it gets to it.
 type Reference struct {
+	// Version is that of the model. The numbers of a profile of another version mean something else.
+	Version     int             `json:"version"`
 	Description string          `json:"description"`
 	Hardware    Hardware        `json:"hardware"`
 	Coverage    json.RawMessage `json:"coverage"`

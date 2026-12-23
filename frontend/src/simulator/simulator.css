@@ -32,7 +32,7 @@
 .simulator-knowledge { display: flex; gap: 16px; align-items: center; justify-content: space-between; }
 .simulator-status { --state: var(--muted-foreground); --state-background: var(--muted); display: flex; gap: 12px; align-items: baseline; min-width: 0; }
 .simulator-status.is-calibrated { --state: var(--success-foreground); --state-background: var(--success-background); }
-.simulator-status:is(.is-running, .is-waiting) { --state: var(--amber); --state-background: var(--amber-background); }
+.simulator-status:is(.is-running, .is-waiting, .is-outdated) { --state: var(--amber); --state-background: var(--amber-background); }
 .simulator-status.is-problem { --state: var(--error-foreground); --state-background: var(--error-background); }
 .simulator-status > span { flex: none; padding: 2px 8px; border-radius: var(--radius-sm); background: var(--state-background); color: var(--state); font-size: 12px; font-weight: 500; line-height: 20px; }
 .simulator-status p { margin: 0; color: var(--muted-foreground); font-size: 13px; line-height: 1.5; }

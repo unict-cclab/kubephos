@@ -71,17 +71,22 @@ func (s *Service) status(w http.ResponseWriter, r *http.Request) {
 		fail(w, err, "Could not read the calibrations.")
 		return
 	}
-	for index := range profiles {
-		profiles[index].Profile = summary(profiles[index].Profile)
-	}
 	answer := map[string]any{"available": true, "autoscalers": autoscalers, "applications": applications, "clusters": clusters,
 		"profiles": profiles, "referenceApplication": ReferenceApplication, "calibrationMinutes": calibrationMinutes(), "calibrationRuns": calibrationRuns}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
-	if reference, err := s.engine.Reference(ctx); err == nil {
+	reference, err := s.engine.Reference(ctx)
+	if err == nil {
 		answer["reference"] = reference
 	} else {
 		answer["available"] = false
+	}
+	for index, profile := range profiles {
+		if err == nil && reference.outdates(profile.Profile) {
+			profiles[index].Profile, profiles[index].Outdated = nil, true
+		} else {
+			profiles[index].Profile = summary(profile.Profile)
+		}
 	}
 	reply(w, http.StatusOK, answer)
 }

@@ -126,7 +126,7 @@ func (s *Service) checkSimulation(ctx context.Context, conditions Conditions, cl
 }
 
 // world is what the simulator imitates: the profile of a cluster and an application, or the
-// size of a cluster without runs, for the application it already knows.
+// size of a cluster without runs, or whose profile is outdated, for the application it already knows.
 func (s *Service) world(ctx context.Context, clusterID string, application Entry) (Entry, World, error) {
 	unknown := func(cluster string) error {
 		return Problem{http.StatusConflict, "needs_calibration", fmt.Sprintf("The simulator does not know %s on %s yet. Run a calibration first.", application.Name, cluster)}
@@ -143,12 +143,19 @@ func (s *Service) world(ctx context.Context, clusterID string, application Entry
 	}
 	entry := Entry{ID: cluster.ID, Name: cluster.Name}
 	profile, err := s.store.profile(ctx, clusterID, application.ID)
-	switch {
-	case err != nil:
+	if err != nil {
 		return entry, World{}, err
-	case len(profile.Profile) > 0:
-		return entry, World{Profile: profile.Profile}, nil
-	case application.ID != ReferenceApplication:
+	}
+	if len(profile.Profile) > 0 {
+		reference, err := s.engine.Reference(ctx)
+		if err != nil {
+			return entry, World{}, Problem{http.StatusServiceUnavailable, "simulator_unavailable", err.Error()}
+		}
+		if !reference.outdates(profile.Profile) {
+			return entry, World{Profile: profile.Profile}, nil
+		}
+	}
+	if application.ID != ReferenceApplication {
 		return entry, World{}, unknown(cluster.Name)
 	}
 	return entry, World{Hardware: &cluster.Hardware}, nil

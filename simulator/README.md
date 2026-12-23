@@ -7,7 +7,10 @@ loads as a Kubernetes HPA, several times, and the page tells whether it beats it
 administrators see it. It simulates autoscalers only: schedulers are not supported yet.
 
 It is a beta version: use it to choose between autoscalers and to discard those that do
-badly, and confirm with a real run. Every result says how far to trust it, and why.
+badly, and confirm with a real run. Every result says how far to trust it, and why. Against
+the real runs of the reference cluster it recognizes the best and the worst version of an
+autoscaler, but makes the two in the middle look worse than they were: do not read its
+numbers as exact predictions.
 
 ## The HPA to beat
 
@@ -46,7 +49,9 @@ def decide(services, node, seconds):
 ```
 
 `services` holds, for each service: `replicas`, the pods that are ready; `cpu`, the cores
-a pod uses; `cpu_waiting`, the share of time a pod waits for a CPU, from 0 to 1;
+a pod uses; `cpu_waiting`, the share of time a pod waits for a CPU, from 0 to 1; `latency`, the
+milliseconds the service takes for a request, without those spent waiting for the services
+it calls, or `None` when Istio does not measure it;
 `cpu_request` and `cpu_limit`, in cores, `memory_request` and `memory_limit`, in MiB, of the
 Deployment; `memory`, the MiB its largest pod uses. CPU metrics are late by about a
 minute, as those of Prometheus are. `node` holds `free_cores`, what pods can still
@@ -65,7 +70,9 @@ the `.py` files of the build context are read: up to 500, and 4 MiB in all.
 
 Every cluster performs in its own way, so the simulator keeps a **profile** for each cluster
 and application: how much CPU each service uses at every load, what a new pod costs, how
-work waits as nodes fill up, and how many requests that slows down.
+work waits as nodes fill up, and how many requests that slows down. The latency of the
+services, and how much they suffer from too many requests per pod, are not learned yet: they
+are those of Online Boutique on the reference cluster, and other services have neither.
 
 - **The first calibration is a run made for it.** **Calibrate**, in the **Calibration** tab, says where it runs, over which
   loads and for how long (40 minutes a run, up to three runs), and starts only if you agree. It
@@ -84,6 +91,9 @@ work waits as nodes fill up, and how many requests that slows down.
   sidecar or, in ambient mode, a called one does not use the waypoint.
 - **When a calibration teaches nothing**, the **Calibration** tab says why, such as a metric that
   the cluster does not have. A run that ends while the simulator is stopped is read later.
+- **An update can change what a profile means.** The simulator then makes the profiles again
+  from the saved runs, by itself. Where those runs no longer exist, the **Calibration** tab
+  says **Out of date**: calibrate again. Meanwhile the cluster counts as one without runs.
 - **A cluster without runs** can be simulated with Online Boutique only: the simulator
   adapts the reference cluster (`engine/reference.json`) to the size of its nodes.
 

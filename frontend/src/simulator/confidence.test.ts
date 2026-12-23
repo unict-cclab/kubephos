@@ -21,7 +21,7 @@ it('says what it has not seen, on the weaker side of the comparison', () => {
 })
 
 it('knows when a cluster was never calibrated, or badly', () => {
-  expect(confidence(settings({calibration: null}), [outcome({})])).toMatchObject({level: 'low', reasons: [expect.stringContaining('Lab was never calibrated')]})
+  expect(confidence(settings({calibration: null}), [outcome({})])).toMatchObject({level: 'low', reasons: [expect.stringContaining('Lab had no calibration')]})
   expect(confidence(settings({cluster: {id: '', name: ''}, calibration: null}), [outcome({})])!.level).toBe('medium')
   expect(confidence(settings({calibration: calibration(.08)}), [outcome({})])).toMatchObject({level: 'medium', reasons: [expect.stringContaining('off by 8%')]})
   expect(confidence(settings({calibration: calibration(.2)}), [outcome({})])!.level).toBe('low')

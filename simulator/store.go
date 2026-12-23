@@ -49,6 +49,8 @@ type Profile struct {
 	// ExperimentID is the latest calibration run asked for from the page.
 	ExperimentID     string `json:"experimentId,omitempty"`
 	ExperimentStatus string `json:"experimentStatus,omitempty"`
+	// Outdated tells that an earlier version of the simulator made the profile, which is left out.
+	Outdated bool `json:"outdated,omitempty"`
 	// LastProblem tells why the latest run taught nothing.
 	LastProblem string `json:"lastProblem,omitempty"`
 }

@@ -234,11 +234,11 @@ func TestOldSimulationsMakeRoomUnlessKept(t *testing.T) {
 }
 
 func TestExperimentsRefineTheFirstCalibration(t *testing.T) {
-	calibrated, away := 0, false
+	calibrated, away, version := 0, false, 1
 	host := &kubephos{data: map[string]string{"good": `{"rps":[1]}`, "old": "", "short": `{"rps":[]}`}}
 	s, pool := newService(t, host, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/reference" {
-			_, _ = w.Write([]byte(`{}`))
+			_, _ = fmt.Fprintf(w, `{"version":%d}`, version)
 			return
 		}
 		if away {
@@ -254,7 +254,7 @@ func TestExperimentsRefineTheFirstCalibration(t *testing.T) {
 			_, _ = w.Write([]byte(`{"error":"The run is too short."}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"hardware":{"cores":12},"services":{"secret":1},"coverage":{"load":[1,2]},"calibration":{"runs":1}}`))
+		_, _ = fmt.Fprintf(w, `{"version":%d,"hardware":{"cores":12},"services":{"secret":1},"coverage":{"load":[1,2]},"calibration":{"runs":1}}`, version)
 	})
 	delete(host.data, "old")
 	positions := 0
@@ -335,6 +335,29 @@ func TestExperimentsRefineTheFirstCalibration(t *testing.T) {
 	ended("study", "gone", "succeeded", "2026-12-06")
 	if profile := learn(); profile.LastProblem != "The result could not be read." {
 		t.Fatalf("%+v", profile)
+	}
+	// An update of the simulator leaves the profile behind, until the saved runs renew it.
+	version = 2
+	if w := call(s, "GET", "/status", ""); !strings.Contains(w.Body.String(), `"outdated":true`) || strings.Contains(w.Body.String(), `"coverage":{`) {
+		t.Fatalf("%s", w.Body)
+	}
+	if w := call(s, "POST", "/simulations", body("lab", "shop", `["hpa"]`)); w.Code != 409 || !strings.Contains(w.Body.String(), "needs_calibration") {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	renew := func() error { return s.renewOutdated(context.Background(), Reference{Version: version}) }
+	away = true
+	if err := renew(); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("the profile must be renewed later: %v", err)
+	}
+	away = false
+	if err := renew(); err != nil {
+		t.Fatal(err)
+	}
+	if _, world, err := s.world(context.Background(), "lab", Entry{ID: "shop"}); err != nil || len(world.Profile) == 0 {
+		t.Fatalf("%+v %v", world, err)
+	}
+	if w := call(s, "GET", "/status", ""); strings.Contains(w.Body.String(), "outdated") {
+		t.Fatalf("%s", w.Body)
 	}
 	// However many experiments follow, the calibration stays.
 	if runs, err := s.store.usableRuns(context.Background(), "lab", "shop", 3, 1); err != nil || len(runs) != 2 || runs[0].ArtifactID != "study-2" || runs[1].ArtifactID != "good" {

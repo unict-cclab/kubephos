@@ -1,10 +1,12 @@
 """One simulation: an autoscaler against a model of a Kubernetes cluster running Online Boutique.
 
 The numbers of the model are a profile: that of a cluster and an application, calibrated on their real runs
-(calibrate.py), or reference.json. What the model reproduces, because it decided those runs:
+(calibrate.py), or reference.json. Its version changes with the meaning of the numbers: KubePhos makes the profiles of
+another version again. What the model reproduces, because it decided those runs:
 - nodes that fill up: beyond a point slow requests explode;
 - pods that start: they use extra CPU and slow the requests down;
-- the time services wait for a CPU, which follows how full the nodes are.
+- the time services wait for a CPU, which follows how full the nodes are;
+- services such as cartservice, which slow down when a pod gets too many requests even if CPU is not short.
 
 The autoscaler is an HPA, or the code of a Git repository: its module kubephos_simulation is described in
 simulator/README.md. server.py runs one process per simulation, with the job on standard input."""
@@ -48,7 +50,8 @@ def application():
         'cpu_load': column('cpuLoad'), 'cpu_pod': column('cpuPod'), 'cpu_start': column('cpuStart'),
         'waiting': column('waiting'), 'request': column('request'), 'memory': column('memory'),
         'memory_request': column('memoryRequest'), 'max_cores': column('maxCores'), 'boot': np.ones(N),
-        'outside': np.array(PROFILE['outsideCpu']),
+        'outside': np.array(PROFILE['outsideCpu']), 'overload': column('overload'),
+        'ms': np.array([PROFILE['services'][service]['latency'] or [np.nan, 0] for service in SERVICES], float),   # nan: not measured
     }
 
 
@@ -69,6 +72,8 @@ def random_app(seed):
     app['memory_request'] = app['memory'] * rng.choice([1.2, 2, 3, 5], N)
     app['outside'][1] *= rng.uniform(0.6, 1.1)
     app['max_cores'] = rng.choice([0.5, 1, 1, 4], N)
+    app['overload'] = (rng.random(N) < 0.25) * column('overload').max() * rng.lognormal(0, 0.7, N)   # one service in four
+    app['ms'] = app['ms'] * np.column_stack([rng.lognormal(0, 0.7, N), np.ones(N)])
     return app
 
 
@@ -120,6 +125,8 @@ class Cluster:
         self.more_cpu = np.ones(N)         # services that became heavier halfway
         self.neighbours = 0.0              # cores other workloads use on the same nodes
         self.noise_cpu, self.noise_wait, self.noise_node = np.zeros(N), np.zeros(N), 0.0
+        self.noise_ms = np.zeros(N)
+        self.busy = 0.0                    # how full the nodes are, from 0 to 1
         self.seen, self.log = [], []
         self.services = []                 # pods, CPU request and utilization of each service, step by step
         self.unknown = []                  # whether the load, the nodes, the new pods and each service went beyond the profile
@@ -154,36 +161,44 @@ class Cluster:
         self.noise_wait = 0.95 * self.noise_wait + rng.normal(0, 0.11, N)
         self.noise_node = 0.95 * self.noise_node + rng.normal(0, 0.055)
 
-        # the CPU a pod wants, and what it gets under its limit and the threads it has
+        # the CPU a pod wants, and what it gets under its limit and the threads it has. While pods
+        # start, the same request costs more CPU to the others too
+        newborn = sum(1 for pods in self.pods for born, _ in pods if self.t - born < 60)
         work = (app['cpu_load'][:, 0] * x + app['cpu_load'][:, 1] * x * x) * (1 + self.noise_cpu) * self.more_cpu
+        work = work * (1 + PROFILE['workPerNewPod'] * min(newborn, 20))
         wanted = work / ready + app['cpu_pod']
         top = np.minimum(self.limit, app['max_cores'])
         used = np.minimum(wanted, top)
 
-        # new pods: CPU to start and, in their first minute, more work for the nodes
-        starting, newborn = 0.0, 0
+        # new pods: CPU to start
+        starting = 0.0
         for k, pods in enumerate(self.pods):
             for born, _ in pods:
                 age = self.t - born
                 if age < 180:
                     starting += min(app['cpu_start'][k][int(age // 30)], self.limit[k])
-                if age < 60:
-                    newborn += 1
 
         # how full the nodes are, and so how long everything waits for a CPU
         base, per_rps, per_pod, per_newborn = app['outside']
         outside = max(0.3, base + per_rps * 100 * x + per_pod * count.sum() + per_newborn * newborn)
-        busy = min(0.95, (float((used * ready).sum()) + starting + outside + self.neighbours) / NODES['cores'])
-        a, b, c, d = PROFILE['nodeWaiting']
+        self.busy = busy = min(0.95, (float((used * ready).sum()) + starting + outside + self.neighbours) / NODES['cores'])
+        a, b, b2, c, d = PROFILE['nodeWaiting']
         some = min(newborn, 25)
-        node_waiting = min(0.9, math.exp(a + b * busy + c * some + d * busy * some + self.noise_node))
+        node_waiting = min(0.9, math.exp(a + b * busy + b2 * busy ** 2 + c * some + d * busy * some
+                                         + self.noise_node * max(0.35, 1.9 - 2.8 * busy)))   # full nodes vary less
         by_use, by_busy, by_request = PROFILE['serviceWaiting']
         waiting = np.exp(app['waiting'] + by_use * np.log(used) + by_busy * busy + by_request * np.log(used / self.request)
                          + 5 * np.maximum(0, np.minimum(wanted / self.limit, 1.2) - 0.5) + self.noise_wait)
         waiting = np.minimum(0.95, waiting)
 
-        # requests over half a second: full nodes, pods just born, too few pods
+        # requests over half a second: full nodes, overloaded pods, pods just born, too few pods
         slow = float(np.interp(node_waiting, PROFILE['slow']['waiting'], PROFILE['slow']['share']))
+        self.noise_ms = 0.95 * self.noise_ms + rng.normal(0, 0.08, N)
+        # the slow calls of services that cannot take many requests per pod: they grow with the work of a pod, compared
+        # with that of an HPA at 70%, and more on full nodes
+        slow_calls = app['overload'] * np.maximum(0, used / (0.7 * app['request']) - 0.3) ** 2 * (1 + node_waiting)
+        ms = app['ms'][:, 0] * np.exp(app['ms'][:, 1] * node_waiting + self.noise_ms) + 1033 * slow_calls
+        slow += 1.9 * float((column('requestShare') * slow_calls).sum())
         first, others = PROFILE['slow']['perNewPod']
         slow += first * min(newborn, 4) + others * min(max(0, newborn - 4), 20)
         full = np.clip((np.minimum(wanted / top, 1.2) - 0.6) / 0.4, 0, 1) ** 2
@@ -191,7 +206,7 @@ class Cluster:
         slow = min(1.0, 1 - (1 - min(1, slow)) * (1 - saturated))
 
         born_now = sum(1 for pods in self.pods for born, _ in pods if born == self.t)
-        self.seen = (self.seen + [(used, waiting)])[-24:]
+        self.seen = (self.seen + [(used, waiting, ms)])[-24:]
         self.log.append((slow, float((count * self.request).sum()), float((count * self.memory_request).sum() / 1024),
                          int(count.sum()), x * 100, node_waiting, born_now))
         self.services.append((count, self.request.copy(), used / self.request))
@@ -201,9 +216,9 @@ class Cluster:
         self.t += STEP
 
     def read(self, oldest, newest):
-        """CPU and waiting of a pod as metrics show them, a little late."""
+        """CPU and waiting of a pod, and the milliseconds of a request, as metrics show them, a little late."""
         past = self.seen[-oldest:-newest] or self.seen
-        return np.mean([p[0] for p in past], axis=0), np.mean([p[1] for p in past], axis=0)
+        return [np.mean([seen[i] for seen in past], axis=0) for i in range(3)]
 
 
 class HPA:
@@ -217,7 +232,7 @@ class HPA:
     def act(self, cluster):
         if cluster.t % 15:
             return
-        cpu, _ = cluster.read(9, 3)
+        cpu, _, _ = cluster.read(9, 3)
         ready, count = cluster.ready(), cluster.count()
         for k in range(N):
             now = int(count[k])
@@ -251,11 +266,12 @@ class RepositoryAutoscaler:
         if cluster.t < self.next:
             return
         app = cluster.app
-        cpu, waiting = cluster.read(CPU_SAMPLES, 3)
+        cpu, waiting, ms = cluster.read(CPU_SAMPLES, 3)
         ready, count = cluster.ready(), cluster.count()
         memory = app['memory'] * (1 + 0.05 * cluster.rng.random(N))
         services = {name: {
             'replicas': int(ready[k]), 'cpu': float(cpu[k]), 'cpu_waiting': float(waiting[k]),
+            'latency': None if np.isnan(ms[k]) else float(ms[k]),
             'cpu_request': float(app['request'][k]), 'cpu_limit': float(2 * app['request'][k]),
             'memory': float(memory[k]), 'memory_request': float(app['memory_request'][k]),
             'memory_limit': float(2 * app['memory_request'][k])} for k, name in enumerate(SERVICES)}

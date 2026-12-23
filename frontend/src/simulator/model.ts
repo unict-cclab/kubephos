@@ -32,6 +32,8 @@ export interface Profile {
   calibratedAt?: string
   experimentId?: string
   experimentStatus?: string
+  // An earlier version of the simulator made the profile, which is left out.
+  outdated?: boolean
   lastProblem?: string
 }
 export interface Reference {
@@ -149,9 +151,10 @@ export const calibrating = (profile?: Profile) => ['queued', 'initializing', 'in
 
 export const profileOf = (state: SimulatorState, clusterId: string, applicationId: string) => state.profiles.find(item => item.clusterId === clusterId && item.applicationId === applicationId)
 
-export function calibrationState(profile?: Profile): 'calibrated' | 'running' | 'waiting' | 'problem' | 'none' {
+export function calibrationState(profile?: Profile): 'calibrated' | 'running' | 'outdated' | 'waiting' | 'problem' | 'none' {
   if (calibrating(profile)) return 'running'
   if (profile?.profile) return 'calibrated'
+  if (profile?.outdated) return 'outdated'
   if (profile?.lastProblem || profile?.experimentStatus === 'failed') return 'problem'
   return ['succeeded', 'partial'].includes(profile?.experimentStatus ?? '') ? 'waiting' : 'none'
 }

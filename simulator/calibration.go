@@ -46,7 +46,15 @@ func calibrationMinutes() int {
 func (s *Service) watchRuns(ctx context.Context) {
 	ticker := time.NewTicker(calibrationPoll)
 	defer ticker.Stop()
+	renewed := 0
 	for {
+		if reference, err := s.engine.Reference(ctx); err == nil && reference.Version != renewed {
+			if err := s.renewOutdated(ctx, reference); err == nil {
+				renewed = reference.Version
+			} else if ctx.Err() == nil {
+				slog.Warn("renew the profiles of the simulator", "error", err)
+			}
+		}
 		if err := s.calibrate(ctx); err != nil && ctx.Err() == nil {
 			slog.Warn("calibrate the simulator", "error", err)
 		}
@@ -103,6 +111,36 @@ func (s *Service) calibrate(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// renewOutdated makes again, from the runs KubePhos keeps, the profiles that an update of the
+// simulator left behind. Those whose runs are gone stay outdated, until a new calibration.
+func (s *Service) renewOutdated(ctx context.Context, reference Reference) error {
+	profiles, err := s.store.profiles(ctx)
+	if err != nil {
+		return err
+	}
+	for _, profile := range profiles {
+		if !reference.outdates(profile.Profile) {
+			continue
+		}
+		err := s.renewProfile(ctx, profile.ClusterID, profile.ApplicationID)
+		if errors.Is(err, ErrUnavailable) || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+			return err
+		}
+		if err != nil {
+			slog.Warn("renew a profile of the simulator", "cluster", profile.ClusterID, "application", profile.ApplicationID, "error", err)
+		}
+	}
+	return nil
+}
+
+// outdates tells whether another version of the simulator made the profile.
+func (r Reference) outdates(profile json.RawMessage) bool {
+	var made struct {
+		Version int `json:"version"`
+	}
+	return len(profile) > 0 && (json.Unmarshal(profile, &made) != nil || made.Version != r.Version)
 }
 
 func (s *Service) renewProfile(ctx context.Context, clusterID, applicationID string) error {

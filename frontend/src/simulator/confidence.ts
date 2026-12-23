@@ -23,7 +23,7 @@ export function confidence(settings: SavedSettings, outcomes: Outcome[]): Confid
   const {cluster, calibration} = settings
   const check = calibration?.calibration?.check
   if (!cluster.id) doubt(1, 'It imitates the reference cluster: yours may behave differently.')
-  else if (!calibration) doubt(2, `${cluster.name} was never calibrated: only the size of its nodes is known.`)
+  else if (!calibration) doubt(2, `${cluster.name} had no calibration: only the size of its nodes was known.`)
   else if (check && check.slowError > .05) doubt(check.slowError > .15 ? 2 : 1, `On the real runs of ${cluster.name}, slow requests were off by ${percent(check.slowError, 0)} on average.`)
   if (settings.otherApps) doubt(1, 'The applications were invented.')
 

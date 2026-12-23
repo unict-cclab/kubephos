@@ -31,7 +31,8 @@ def adapted(reference, cores, room_cores, room_memory, speed=1.0):
         service['cpuStart'] = [value / speed for value in service['cpuStart']]
     profile['outsideCpu'] = [value / speed for value in profile['outsideCpu']]
     size = reference['nodes']['cores'] / cores / speed   # a new pod weighs more on small or slow nodes
-    profile['nodeWaiting'] = reference['nodeWaiting'][:2] + [value * size for value in reference['nodeWaiting'][2:]]
+    profile['nodeWaiting'] = reference['nodeWaiting'][:3] + [value * size for value in reference['nodeWaiting'][3:]]
+    profile['workPerNewPod'] = reference['workPerNewPod'] * size
     profile['nodes'] = {'cores': cores, 'reservableCores': room_cores, 'reservableMemoryGiB': room_memory}
     return profile
 
@@ -143,7 +144,8 @@ def unknown_service(reference, samples, k):
     used = np.nan_to_num(samples.cpu[:, k]) * samples.count[:, k]
     return {'cpuLoad': [float(used.sum() / max(samples.rps.sum() / 100, 1e-9)), 0.0], 'cpuPod': 0.002, 'cpuStart': [0.0] * SPREAD,
             'waiting': float(np.mean([service['waiting'] for service in others])), 'request': 0.1, 'memory': 64.0,
-            'memoryRequest': 128.0, 'maxCores': 4, 'requestShare': 0.3, 'startSeconds': [10, 15, 20, 25, 30]}
+            'memoryRequest': 128.0, 'maxCores': 4, 'requestShare': 0.3, 'latency': None, 'overload': 0,
+            'startSeconds': [10, 15, 20, 25, 30]}
 
 
 def held_back(profile, samples):
@@ -151,6 +153,27 @@ def held_back(profile, samples):
     top = np.minimum(samples.limit, [service['maxCores'] for service in profile['services'].values()])
     full = np.clip((np.nan_to_num(samples.cpu) / top - 0.6) / 0.4, 0, 1) ** 2
     return 1 - np.prod(1 - np.array([service['requestShare'] for service in profile['services'].values()]) * 0.8 * full, axis=1)
+
+
+def overloaded(profile, samples, node_waiting):
+    """The share of requests slowed by services whose pods get too many of them, as in cluster.py."""
+    slow = np.zeros(len(samples))
+    for k, service in enumerate(profile['services'].values()):
+        used = np.nan_to_num(samples.cpu[:, k]) / (0.7 * service['request'])   # of the Deployment, not after vertical scaling
+        slow += 1.9 * service['requestShare'] * service['overload'] * np.maximum(0, used - 0.3) ** 2 * (1 + node_waiting)
+    return slow
+
+
+def node_waiting_terms(busy, born):
+    """What the waiting on the nodes depends on, one column for each number of nodeWaiting."""
+    some = np.minimum(born, 25)
+    return np.column_stack([np.ones(len(busy)), busy, busy ** 2, some, busy * some])
+
+
+def work_of(samples, work_per_new_pod):
+    """The terms of cpuLoad: the load and its square, which cost more CPU while pods start."""
+    x, more = samples.rps / 100, 1 + work_per_new_pod * np.minimum(samples.born, 20)
+    return x * more, x * x * more
 
 
 def build(reference, runs, samples):
@@ -162,19 +185,21 @@ def build(reference, runs, samples):
     base = copy.deepcopy(reference)
     base['services'] = {name: base['services'].get(name) or unknown_service(reference, samples, k)
                         for k, name in enumerate(samples.services)}
-    x, calm = samples.rps / 100, samples.node_waiting < 0.4
+    calm = samples.node_waiting < 0.4
     known = [name in reference['services'] for name in samples.services]
     speed = 1.0
     if all(known):   # the same application: how much CPU it uses at the same load tells how fast this CPU is
-        expected = sum(service['cpuLoad'][0] * x + service['cpuLoad'][1] * x * x + service['cpuPod'] * samples.count[:, k]
+        load, square = work_of(samples, reference['workPerNewPod'])
+        expected = sum(service['cpuLoad'][0] * load + service['cpuLoad'][1] * square + service['cpuPod'] * samples.count[:, k]
                        for k, service in enumerate(base['services'].values()))
         speed = float(expected.sum() / samples.app_cpu.sum())
     profile = adapted(base, cores, *room, speed)
     profile['hardware'] = {'nodes': len(nodes), 'cores': cores, 'memoryGiB': round(sum(node['memoryGiB'] for node in nodes), 1)}
 
+    load, square = work_of(samples, profile['workPerNewPod'])
     for k, (name, service) in enumerate(profile['services'].items()):
         cpu, count = samples.cpu[:, k], samples.count[:, k]
-        X = np.column_stack([x, x * x, count])
+        X = np.column_stack([load, square, count])
         ok = np.isfinite(cpu) & calm & (cpu < 0.7 * np.minimum(samples.limit[:, k], service['maxCores']))   # not held back
         if ok.sum() >= MIN_SAMPLES / 2:
             c = fit(X[ok], (cpu * count)[ok], service['cpuLoad'] + [service['cpuPod']], positive=True)
@@ -198,13 +223,14 @@ def build(reference, runs, samples):
         if shares and name not in reference['services']:
             service['requestShare'] = float(min(1, np.mean(shares)))
 
-    outside = np.column_stack([np.ones(len(x)), samples.rps, samples.pods, samples.born])
+    outside = np.column_stack([np.ones(len(samples)), samples.rps, samples.pods, samples.born])
     profile['outsideCpu'] = fit(outside, samples.node_cpu - samples.app_cpu, profile['outsideCpu']).tolist()
 
     # how long work waits for a CPU, on the nodes and in every service
     busy = samples.node_cpu / cores
     waiting = np.maximum(samples.node_waiting, 1e-4)
-    profile['nodeWaiting'] = fit(np.column_stack([np.ones(len(x)), busy, samples.born, busy * samples.born]), np.log(waiting),
+    weight = np.sqrt(waiting)   # the moments of real waiting count more
+    profile['nodeWaiting'] = fit(node_waiting_terms(busy, samples.born) * weight[:, None], np.log(waiting) * weight,
                                  profile['nodeWaiting']).tolist()
     seen = (samples.waiting > 1e-5) & (samples.cpu > 1e-4) & (samples.request > 0)
     t, k = np.nonzero(seen)
@@ -216,7 +242,8 @@ def build(reference, runs, samples):
             service['waiting'] = float(value)
         profile['serviceWaiting'] = c[len(samples.services):].tolist()
 
-    # slow requests: they grow with the waiting on the nodes, never the other way, and with new pods
+    # slow requests: without those of overloaded pods, they grow with the waiting on the nodes, never the
+    # other way, and with new pods
     knots, curve = np.array(reference['slow']['waiting']), np.array(reference['slow']['share'])
     steps = np.tril(np.ones((len(knots), len(knots))))
     near = np.column_stack([np.interp(samples.node_waiting, knots, row) for row in np.eye(len(knots))])
@@ -225,7 +252,7 @@ def build(reference, runs, samples):
     free = held < 0.1
     if free.sum() < MIN_SAMPLES / 2:
         free = np.ones(len(samples), bool)
-    slow = 1 - (1 - np.minimum(samples.slow, 1)) / (1 - np.minimum(held, 0.9))
+    slow = 1 - (1 - np.minimum(samples.slow, 1)) / (1 - np.minimum(held, 0.9)) - overloaded(profile, samples, samples.node_waiting)
     c = fit(X[free], np.maximum(slow, 0)[free], list(np.diff(curve, prepend=0)) + [value / START_SLOW for value in reference['slow']['perNewPod']], positive=True)
     profile['slow'] = {'waiting': knots.tolist(), 'share': (steps @ c[:len(knots)]).tolist(),
                        'perNewPod': (c[len(knots):] * START_SLOW).tolist()}
@@ -238,15 +265,15 @@ def first_number(values):
 
 def predict(profile, samples):
     """Slow requests and use of the nodes the profile expects at the load and with the pods of the samples."""
-    x, cores = samples.rps / 100, profile['nodes']['cores']
-    app = sum(service['cpuLoad'][0] * x + service['cpuLoad'][1] * x * x + service['cpuPod'] * samples.count[:, k]
+    cores = profile['nodes']['cores']
+    load, square = work_of(samples, profile['workPerNewPod'])
+    app = sum(service['cpuLoad'][0] * load + service['cpuLoad'][1] * square + service['cpuPod'] * samples.count[:, k]
               for k, service in enumerate(profile['services'].values()))
-    outside = np.column_stack([np.ones(len(x)), samples.rps, samples.pods, samples.born]) @ profile['outsideCpu']
+    outside = np.column_stack([np.ones(len(samples)), samples.rps, samples.pods, samples.born]) @ profile['outsideCpu']
     busy = np.clip((app + np.maximum(outside, 0)) / cores, 0, 0.95)
-    a, b, c, d = profile['nodeWaiting']
-    waiting = np.minimum(0.9, np.exp(a + b * busy + c * samples.born + d * busy * samples.born))
+    waiting = np.minimum(0.9, np.exp(node_waiting_terms(busy, samples.born) @ profile['nodeWaiting']))
     first, others = np.array(profile['slow']['perNewPod']) / START_SLOW
-    slow = np.interp(waiting, profile['slow']['waiting'], profile['slow']['share'])
+    slow = np.interp(waiting, profile['slow']['waiting'], profile['slow']['share']) + overloaded(profile, samples, waiting)
     slow = np.minimum(1, slow + first * np.minimum(samples.born, 4) + others * np.clip(samples.born - 4, 0, 20))
     return 1 - (1 - slow) * (1 - held_back(profile, samples)), busy
 

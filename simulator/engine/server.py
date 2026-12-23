@@ -162,7 +162,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == '/reference':
             reference = cluster.REFERENCE
-            self.answer(200, {key: reference[key] for key in ('description', 'hardware', 'coverage', 'validation')})
+            self.answer(200, {key: reference[key] for key in ('version', 'description', 'hardware', 'coverage', 'validation')})
         else:
             self.answer(404, {'error': 'not found'})
 
