@@ -166,6 +166,12 @@ func (s *Server) prepareManagedCluster(response http.ResponseWriter, request *ht
 		writeError(response, http.StatusUnprocessableEntity, "invalid_observability", "Select a supported Prometheus scrape interval and retention.")
 		return nil
 	}
+	hostMetricsTargets, err := managedcomponents.HostMetricsTargets(input.HostMetricsTargets)
+	if err != nil {
+		writeError(response, http.StatusUnprocessableEntity, "invalid_host_metrics_targets", "Enter each host metrics target as host or host:port.")
+		return nil
+	}
+	input.HostMetricsTargets = hostMetricsTargets
 	components, err := managedcomponents.ResolveClusterComponents(input.Components, input.Networking)
 	if err != nil {
 		writeError(response, http.StatusUnprocessableEntity, "invalid_components", err.Error())
@@ -314,6 +320,11 @@ func (s *Server) prepareManagedCluster(response http.ResponseWriter, request *ht
 		writeError(response, http.StatusUnprocessableEntity, "invalid_machine_nodes", placementErr.Error())
 		return nil
 	}
+	machineStorages, storageErr := managedClusterMachineStorages(&input)
+	if storageErr != nil {
+		writeError(response, http.StatusUnprocessableEntity, "invalid_machine_storages", storageErr.Error())
+		return nil
+	}
 	machineProfiles := make([]managedMachineCapacity, 0, totalMachines)
 	machineProfiles = appendManagedMachineProfiles(machineProfiles, input.ControlPlanes, input.ControlPlaneCapacity)
 	machineProfiles = appendManagedMachineProfiles(machineProfiles, input.ManagementPool.Count, input.ManagementPool.Capacity)
@@ -321,6 +332,12 @@ func (s *Server) prepareManagedCluster(response http.ResponseWriter, request *ht
 		machineProfiles = appendManagedMachineProfiles(machineProfiles, pool.Count, pool.Capacity)
 	}
 	topologySpec, _ := json.Marshal(map[string]any{"connectionRef": connection.ID, "machineTemplateRef": template.ArtifactID, "node": templateSpec.Node, "templateVMID": templateSpec.VMID, "baseVMID": input.BaseVMID, "addressStart": input.AddressStart, "prefixLength": input.PrefixLength, "gateway": input.Gateway, "dnsServer": input.DNSServer, "namePrefix": input.Name, "machineNames": managedClusterMachineNames(input), "machineNodes": machineNodes, "machineCount": totalMachines, "cores": input.ControlPlaneCapacity.Cores, "memoryMiB": input.ControlPlaneCapacity.MemoryMiB, "diskGiB": input.ControlPlaneCapacity.DiskGiB, "machineProfiles": machineProfiles, "sshUser": templateSpec.SSHUser, "cleanupAfterTest": false})
+	if machineStorages != nil {
+		var spec map[string]any
+		_ = json.Unmarshal(topologySpec, &spec)
+		spec["machineStorages"] = machineStorages
+		topologySpec, _ = json.Marshal(spec)
+	}
 	nodePools := managedClusterNodePools(input)
 	clusterSpec, _ := json.Marshal(map[string]any{"machineSetRef": "", "machineAccessRef": "", "clusterName": input.Name, "controlPlanes": input.ControlPlanes, "controlPlaneZones": input.ControlPlaneZones, "nodePools": nodePools, "registryEndpointRef": harbor.ArtifactID, "registryCredentialRef": registryCredential.ID, "components": input.Components})
 	if input.Networking == "cilium" {
@@ -334,7 +351,11 @@ func (s *Server) prepareManagedCluster(response http.ResponseWriter, request *ht
 	}
 	storageSpec, _ := json.Marshal(map[string]any{"clusterConnectionRef": "", "sharedStorageEndpointRef": nfs.ArtifactID, "storageClassName": "shared-storage"})
 	platformSpec, _ := json.Marshal(map[string]any{"clusterConnectionRef": "", "components": input.Components})
-	observabilitySpec, _ := json.Marshal(map[string]any{"clusterConnectionRef": "", "storageClassCapabilityRef": "", "scrapeInterval": input.ScrapeInterval, "retention": input.Retention})
+	observability := map[string]any{"clusterConnectionRef": "", "storageClassCapabilityRef": "", "scrapeInterval": input.ScrapeInterval, "retention": input.Retention}
+	if len(input.HostMetricsTargets) > 0 {
+		observability["hostMetricsTargets"] = input.HostMetricsTargets
+	}
+	observabilitySpec, _ := json.Marshal(observability)
 	definition := domain.PipelineDefinition{Stages: []domain.PipelineStage{
 		{ID: "machines", PluginID: topologyPlugin.Manifest().ID, Title: "Provision cluster machines", Spec: topologySpec},
 		{ID: "kubernetes", PluginID: clusterPlugin.Manifest().ID, Title: "Bootstrap Kubernetes", Spec: clusterSpec, Bindings: []domain.PipelineBinding{{Path: "/machineSetRef", FromStage: "machines", FromOutput: "machine-set"}, {Path: "/machineAccessRef", FromStage: "machines", FromOutput: "machine-access"}}},
@@ -527,9 +548,9 @@ func (s *Server) recreateKubernetesCluster(response http.ResponseWriter, request
 		s.retryClusterMesh(response, request, resource, sourceRun, sourcePipeline)
 		return
 	}
-	// A failed addition or discard of one member must never recreate the others.
-	if input.Mode == "multi" && recovering && strings.HasPrefix(sourcePipeline.Name, memberDiscardPipelineName) {
-		s.retryMembershipDiscard(response, request, resource, sourceRun, sourcePipeline)
+	// A failed change of some members must never recreate the others.
+	if _, change := membershipRetryPrefix(sourcePipeline.Name); input.Mode == "multi" && recovering && change {
+		s.retryMembershipChange(response, request, resource, sourceRun, sourcePipeline)
 		return
 	}
 	if input.Mode == "multi" && recovering && strings.HasPrefix(sourcePipeline.Name, memberAdditionPipelineName) {
@@ -585,21 +606,24 @@ func (s *Server) recreateKubernetesCluster(response http.ResponseWriter, request
 			writeError(response, http.StatusUnprocessableEntity, "invalid_machine_nodes", err.Error())
 			return
 		}
-		for _, key := range []string{"reconcile", "prune", "previousMachineSetRef", "machineAccessRef", "readyClusterRef", "ownershipMarker", "plannedMachines", "previousMachines"} {
+		storages, err := managedClusterMachineStorages(&machineInput)
+		if err != nil {
+			writeError(response, http.StatusUnprocessableEntity, "invalid_machine_storages", err.Error())
+			return
+		}
+		for _, key := range []string{"reconcile", "prune", "previousMachineSetRef", "machineAccessRef", "readyClusterRef", "ownershipMarker", "plannedMachines", "previousMachines", "machineStorages"} {
 			delete(spec, key)
 		}
 		names := managedClusterMachineNames(machineInput)
-		profiles := appendManagedMachineProfiles(nil, machineInput.ControlPlanes, machineInput.ControlPlaneCapacity)
-		profiles = appendManagedMachineProfiles(profiles, machineInput.ManagementPool.Count, machineInput.ManagementPool.Capacity)
-		for _, pool := range machineInput.ApplicationPools {
-			profiles = appendManagedMachineProfiles(profiles, pool.Count, pool.Capacity)
-		}
 		spec["machineCount"] = len(names)
 		spec["machineNames"] = names
-		spec["machineProfiles"] = profiles
+		spec["machineProfiles"] = managedClusterMachineProfiles(machineInput)
 		spec["baseVMID"] = machineInput.BaseVMID
 		spec["addressStart"] = machineInput.AddressStart
 		spec["machineNodes"] = nodes
+		if storages != nil {
+			spec["machineStorages"] = storages
+		}
 		stage.Spec, _ = json.Marshal(spec)
 	}
 
@@ -625,7 +649,12 @@ func (s *Server) recreateKubernetesCluster(response http.ResponseWriter, request
 	// stages that completed stay as they are. Anything else starts over.
 	resume, resuming := clusterResume{}, false
 	if input.Mode == "multi" && (resource.Status == "failed" || resource.Status == "recreation-failed") {
-		resume, resuming = resumeFailedStages(sourceRun, sourcePipeline.Definition, provisionDefinition)
+		started, err := s.withoutUnstartedOperations(request.Context(), sourceRun)
+		if err != nil {
+			writeError(response, http.StatusConflict, "recreation_unavailable", "A cluster lifecycle stage is unavailable.")
+			return
+		}
+		resume, resuming = resumeFailedStages(started, sourcePipeline.Definition, provisionDefinition)
 	}
 	targets := resume.Cleanup
 	if !resuming {
@@ -680,7 +709,7 @@ func (s *Server) recreateKubernetesCluster(response http.ResponseWriter, request
 func clusterProvisioningStages(source domain.PipelineDefinition) domain.PipelineDefinition {
 	byID := map[string]domain.PipelineStage{}
 	for _, stage := range source.Stages {
-		if !strings.HasPrefix(stage.ID, "cleanup-") && stage.ID != "prune-machines" {
+		if !strings.HasPrefix(stage.ID, "cleanup-") && !isPruneStage(stage.ID) {
 			dependencies := []string{}
 			for _, dependency := range stage.DependsOn {
 				if !strings.HasPrefix(dependency, "cleanup-") {
@@ -775,6 +804,10 @@ func (s *Server) deleteManagedPipelineResource(response http.ResponseWriter, req
 		writeError(response, 409, "cleanup_unavailable", "The original cluster service lifecycle is unavailable.")
 		return
 	}
+	if sourceRun, err = s.unfinishedChangeOwners(request.Context(), resource, sourceRun); err != nil {
+		writeError(response, 409, "cleanup_unavailable", "The clusters before the unfinished change are unavailable.")
+		return
+	}
 	// Recovery runs may reinstall only the service. Resolve its dedicated machine
 	// through the immutable artifact ID rather than the resource's display name.
 	if resource.Kind == "harbor" || resource.Kind == "nfs" {
@@ -817,7 +850,7 @@ func (s *Server) deleteManagedPipelineResource(response http.ResponseWriter, req
 	var sources []domain.Operation
 	for sourcePosition := len(sourceRun.Stages) - 1; sourcePosition >= 0; sourcePosition-- {
 		sourceStage := sourceRun.Stages[sourcePosition]
-		if sourceStage.OperationID == "" || sourceStage.StageID == "prune-machines" {
+		if sourceStage.OperationID == "" || isPruneStage(sourceStage.StageID) {
 			continue
 		}
 		source, err := s.store.GetOperation(request.Context(), sourceStage.OperationID)
@@ -1176,4 +1209,35 @@ func managedClusterMachineNodes(input *managedKubernetesClusterInput, defaultNod
 		nodes[index] = node
 	}
 	return nodes, nil
+}
+
+var machineStoragePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._-]{0,63}$`)
+
+// managedClusterMachineStorages lists each machine's own disk storage, empty for the
+// template's, or nil when no machine has one. It keeps only the named storages in input.
+func managedClusterMachineStorages(input *managedKubernetesClusterInput) ([]string, error) {
+	names := managedClusterMachineNames(*input)
+	named := map[string]string{}
+	for name, storage := range input.MachineStorages {
+		if !slices.Contains(names, name) {
+			return nil, fmt.Errorf("Unknown machine %s in disk storage assignments.", name)
+		}
+		if storage = strings.TrimSpace(storage); storage == "" {
+			continue
+		}
+		if !machineStoragePattern.MatchString(storage) {
+			return nil, fmt.Errorf("Enter a valid Proxmox storage for %s.", name)
+		}
+		named[name] = storage
+	}
+	if len(named) == 0 {
+		input.MachineStorages = nil
+		return nil, nil
+	}
+	input.MachineStorages = named
+	storages := make([]string, len(names))
+	for index, name := range names {
+		storages[index] = named[name]
+	}
+	return storages, nil
 }

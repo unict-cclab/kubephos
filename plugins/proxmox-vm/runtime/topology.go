@@ -41,25 +41,27 @@ type networkSSHAccess struct{}
 
 type TopologySpec struct {
 	ReconcileOptions
-	ConnectionRef      string            `json:"connectionRef"`
-	MachineTemplateRef string            `json:"machineTemplateRef"`
-	Node               string            `json:"node"`
-	TemplateVMID       int               `json:"templateVMID"`
-	BaseVMID           int               `json:"baseVMID"`
-	AddressStart       string            `json:"addressStart"`
-	PrefixLength       int               `json:"prefixLength"`
-	Gateway            string            `json:"gateway"`
-	DNSServer          string            `json:"dnsServer"`
-	NamePrefix         string            `json:"namePrefix"`
-	MachineNodes       []string          `json:"machineNodes,omitempty"`
-	MachineNames       []string          `json:"machineNames,omitempty"`
-	MachineCount       int               `json:"machineCount"`
-	Cores              int               `json:"cores"`
-	MemoryMiB          int               `json:"memoryMiB"`
-	DiskGiB            int               `json:"diskGiB"`
-	MachineProfiles    []machineCapacity `json:"machineProfiles,omitempty"`
-	SSHUser            string            `json:"sshUser"`
-	CleanupAfterTest   bool              `json:"cleanupAfterTest"`
+	ConnectionRef      string   `json:"connectionRef"`
+	MachineTemplateRef string   `json:"machineTemplateRef"`
+	Node               string   `json:"node"`
+	TemplateVMID       int      `json:"templateVMID"`
+	BaseVMID           int      `json:"baseVMID"`
+	AddressStart       string   `json:"addressStart"`
+	PrefixLength       int      `json:"prefixLength"`
+	Gateway            string   `json:"gateway"`
+	DNSServer          string   `json:"dnsServer"`
+	NamePrefix         string   `json:"namePrefix"`
+	MachineNodes       []string `json:"machineNodes,omitempty"`
+	// MachineStorages holds each machine's disk storage; an empty one keeps the template's.
+	MachineStorages  []string          `json:"machineStorages,omitempty"`
+	MachineNames     []string          `json:"machineNames,omitempty"`
+	MachineCount     int               `json:"machineCount"`
+	Cores            int               `json:"cores"`
+	MemoryMiB        int               `json:"memoryMiB"`
+	DiskGiB          int               `json:"diskGiB"`
+	MachineProfiles  []machineCapacity `json:"machineProfiles,omitempty"`
+	SSHUser          string            `json:"sshUser"`
+	CleanupAfterTest bool              `json:"cleanupAfterTest"`
 }
 
 type topologyStepInput struct {
@@ -88,6 +90,7 @@ type plannedMachine struct {
 	Cores     int    `json:"cores,omitempty"`
 	MemoryMiB int    `json:"memoryMiB,omitempty"`
 	DiskGiB   int    `json:"diskGiB,omitempty"`
+	Storage   string `json:"storage,omitempty"`
 }
 
 type machineCapacity struct {
@@ -176,9 +179,9 @@ type guestIPAddress struct {
 
 func (TopologyPlugin) Manifest() plugins.Manifest {
 	return plugins.Manifest{
-		ID: topologyPluginID, Provider: "proxmox", Name: "Proxmox machine topology", Version: "0.3.1",
+		ID: topologyPluginID, Provider: "proxmox", Name: "Proxmox machine topology", Version: "0.3.2",
 		Description:     "Creates a validated group of isolated machines from one Proxmox template.",
-		Schema:          json.RawMessage(`{"type":"object","additionalProperties":false,"required":["connectionRef","node","templateVMID","baseVMID","addressStart","prefixLength","gateway","dnsServer","namePrefix","machineCount","cores","memoryMiB","diskGiB","sshUser","cleanupAfterTest"],"properties":{"connectionRef":{"type":"string","title":"Proxmox connection","format":"kubephos-connection-ref","x-kubephos-provider":"proxmox"},"machineTemplateRef":{"type":"string","title":"Managed machine template","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"MachineTemplate","x-kubephos-artifact-version":"v1alpha1"},"node":{"type":"string","title":"Template Proxmox server","minLength":1,"maxLength":64},"templateVMID":{"type":"integer","title":"Template VMID","minimum":100,"maximum":999999999},"baseVMID":{"type":"integer","title":"First new VMID","minimum":100,"maximum":999999999},"addressStart":{"type":"string","title":"First machine address"},"prefixLength":{"type":"integer","title":"Network prefix length","minimum":8,"maximum":30,"default":24},"gateway":{"type":"string","title":"Network gateway"},"dnsServer":{"type":"string","title":"DNS server"},"machineNodes":{"type":"array","title":"Proxmox server for each machine","minItems":1,"maxItems":12,"items":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,64}$"}},"machineNames":{"type":"array","minItems":1,"maxItems":12,"uniqueItems":true,"items":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,62}$"}},"namePrefix":{"type":"string","title":"Machine group name","pattern":"^[a-z0-9][a-z0-9-]{0,31}$","default":"cluster"},"machineCount":{"type":"integer","title":"Number of machines","minimum":1,"maximum":12,"default":3},"cores":{"type":"integer","title":"Default CPU cores per machine","minimum":1,"maximum":64,"default":2},"memoryMiB":{"type":"integer","title":"Default memory MiB per machine","minimum":512,"maximum":131072,"default":4096},"diskGiB":{"type":"integer","title":"Default disk GiB per machine","minimum":8,"maximum":2048,"default":32},"machineProfiles":{"type":"array","title":"Capacity for each machine","maxItems":12,"items":{"type":"object","additionalProperties":false,"required":["cores","memoryMiB","diskGiB"],"properties":{"cores":{"type":"integer","minimum":1,"maximum":64},"memoryMiB":{"type":"integer","minimum":512,"maximum":131072},"diskGiB":{"type":"integer","minimum":8,"maximum":2048}}}},"sshUser":{"type":"string","title":"SSH user","pattern":"^[a-z_][a-z0-9_-]{0,31}$","default":"ubuntu"},"cleanupAfterTest":{"type":"boolean","title":"Remove machines after validation","default":false},"reconcile":{"type":"boolean"},"prune":{"type":"boolean"},"previousMachineSetRef":{"type":"string","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"MachineSet","x-kubephos-artifact-version":"v1alpha1"},"machineAccessRef":{"type":"string","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"MachineAccess","x-kubephos-artifact-version":"v1alpha1"},"readyClusterRef":{"type":"string","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"ClusterConnection","x-kubephos-artifact-version":"v1alpha1"},"ownershipMarker":{"type":"string","pattern":"^[a-f0-9]{16}$"},"plannedMachines":{"type":"array","minItems":1,"maxItems":12,"items":{"type":"object","additionalProperties":false,"required":["vmid","name","node","address","cores","memoryMiB","diskGiB"],"properties":{"vmid":{"type":"integer","minimum":100,"maximum":999999999},"name":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,62}$"},"node":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,64}$"},"address":{"type":"string"},"cores":{"type":"integer","minimum":1,"maximum":64},"memoryMiB":{"type":"integer","minimum":512,"maximum":131072},"diskGiB":{"type":"integer","minimum":8,"maximum":2048}}}},"previousMachines":{"type":"array","minItems":1,"maxItems":12,"items":{"type":"object","additionalProperties":false,"required":["vmid","name","node","address","cores","memoryMiB","diskGiB"],"properties":{"vmid":{"type":"integer","minimum":100,"maximum":999999999},"name":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,62}$"},"node":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,64}$"},"address":{"type":"string"},"cores":{"type":"integer","minimum":1,"maximum":64},"memoryMiB":{"type":"integer","minimum":512,"maximum":131072},"diskGiB":{"type":"integer","minimum":8,"maximum":2048}}}}}}`),
+		Schema:          json.RawMessage(`{"type":"object","additionalProperties":false,"required":["connectionRef","node","templateVMID","baseVMID","addressStart","prefixLength","gateway","dnsServer","namePrefix","machineCount","cores","memoryMiB","diskGiB","sshUser","cleanupAfterTest"],"properties":{"connectionRef":{"type":"string","title":"Proxmox connection","format":"kubephos-connection-ref","x-kubephos-provider":"proxmox"},"machineTemplateRef":{"type":"string","title":"Managed machine template","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"MachineTemplate","x-kubephos-artifact-version":"v1alpha1"},"node":{"type":"string","title":"Template Proxmox server","minLength":1,"maxLength":64},"templateVMID":{"type":"integer","title":"Template VMID","minimum":100,"maximum":999999999},"baseVMID":{"type":"integer","title":"First new VMID","minimum":100,"maximum":999999999},"addressStart":{"type":"string","title":"First machine address"},"prefixLength":{"type":"integer","title":"Network prefix length","minimum":8,"maximum":30,"default":24},"gateway":{"type":"string","title":"Network gateway"},"dnsServer":{"type":"string","title":"DNS server"},"machineNodes":{"type":"array","title":"Proxmox server for each machine","minItems":1,"maxItems":12,"items":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,64}$"}},"machineStorages":{"type":"array","title":"Disk storage for each machine","minItems":1,"maxItems":12,"items":{"type":"string","pattern":"^([A-Za-z][A-Za-z0-9._-]{0,63})?$"}},"machineNames":{"type":"array","minItems":1,"maxItems":12,"uniqueItems":true,"items":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,62}$"}},"namePrefix":{"type":"string","title":"Machine group name","pattern":"^[a-z0-9][a-z0-9-]{0,31}$","default":"cluster"},"machineCount":{"type":"integer","title":"Number of machines","minimum":1,"maximum":12,"default":3},"cores":{"type":"integer","title":"Default CPU cores per machine","minimum":1,"maximum":64,"default":2},"memoryMiB":{"type":"integer","title":"Default memory MiB per machine","minimum":512,"maximum":131072,"default":4096},"diskGiB":{"type":"integer","title":"Default disk GiB per machine","minimum":8,"maximum":2048,"default":32},"machineProfiles":{"type":"array","title":"Capacity for each machine","maxItems":12,"items":{"type":"object","additionalProperties":false,"required":["cores","memoryMiB","diskGiB"],"properties":{"cores":{"type":"integer","minimum":1,"maximum":64},"memoryMiB":{"type":"integer","minimum":512,"maximum":131072},"diskGiB":{"type":"integer","minimum":8,"maximum":2048}}}},"sshUser":{"type":"string","title":"SSH user","pattern":"^[a-z_][a-z0-9_-]{0,31}$","default":"ubuntu"},"cleanupAfterTest":{"type":"boolean","title":"Remove machines after validation","default":false},"reconcile":{"type":"boolean"},"prune":{"type":"boolean"},"previousMachineSetRef":{"type":"string","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"MachineSet","x-kubephos-artifact-version":"v1alpha1"},"machineAccessRef":{"type":"string","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"MachineAccess","x-kubephos-artifact-version":"v1alpha1"},"readyClusterRef":{"type":"string","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"ClusterConnection","x-kubephos-artifact-version":"v1alpha1"},"ownershipMarker":{"type":"string","pattern":"^[a-f0-9]{16}$"},"plannedMachines":{"type":"array","minItems":1,"maxItems":12,"items":{"type":"object","additionalProperties":false,"required":["vmid","name","node","address","cores","memoryMiB","diskGiB"],"properties":{"vmid":{"type":"integer","minimum":100,"maximum":999999999},"name":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,62}$"},"node":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,64}$"},"address":{"type":"string"},"cores":{"type":"integer","minimum":1,"maximum":64},"memoryMiB":{"type":"integer","minimum":512,"maximum":131072},"diskGiB":{"type":"integer","minimum":8,"maximum":2048},"storage":{"type":"string","pattern":"^[A-Za-z][A-Za-z0-9._-]{0,63}$"}}}},"previousMachines":{"type":"array","minItems":1,"maxItems":12,"items":{"type":"object","additionalProperties":false,"required":["vmid","name","node","address","cores","memoryMiB","diskGiB"],"properties":{"vmid":{"type":"integer","minimum":100,"maximum":999999999},"name":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,62}$"},"node":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,64}$"},"address":{"type":"string"},"cores":{"type":"integer","minimum":1,"maximum":64},"memoryMiB":{"type":"integer","minimum":512,"maximum":131072},"diskGiB":{"type":"integer","minimum":8,"maximum":2048},"storage":{"type":"string","pattern":"^[A-Za-z][A-Za-z0-9._-]{0,63}$"}}}}}}`),
 		ArtifactInputs:  []domain.ArtifactContract{{Type: "MachineTemplate", Version: "v1alpha1"}, {Type: "MachineSet", Version: "v1alpha1"}, {Type: "MachineAccess", Version: "v1alpha1"}, {Type: "ClusterConnection", Version: "v1alpha1"}},
 		ArtifactOutputs: []domain.ArtifactContract{{Type: "MachineSet", Version: "v1alpha1"}, {Type: "MachineAccess", Version: "v1alpha1"}},
 		Capabilities:    []string{"infrastructure.reconfigure", "infrastructure.machine-topology.provision", "infrastructure.provision", "infrastructure.deprovision", "infrastructure.preflight", "lifecycle.cleanup", "lifecycle.cleanup.compatible"},
@@ -247,6 +250,22 @@ func (TopologyPlugin) Validate(ctx context.Context, invocation Invocation) domai
 			return invalidReport(report, path, issue)
 		}
 	}
+	if len(spec.MachineStorages) > 0 {
+		machines := make([]plannedMachine, spec.MachineCount)
+		for index := range machines {
+			machines[index] = plannedMachine{Node: spec.Node, DiskGiB: profiles[index].DiskGiB, Storage: spec.MachineStorages[index]}
+			if len(spec.MachineNodes) > 0 {
+				machines[index].Node = spec.MachineNodes[index]
+			}
+		}
+		warnings, err := connection.checkMachineStorages(ctx, machines)
+		if err != nil {
+			return invalidReport(report, "machineStorages", err.Error())
+		}
+		for _, warning := range warnings {
+			report.Issues = append(report.Issues, domain.ValidationIssue{Level: "warning", Path: "machineStorages", Message: warning})
+		}
+	}
 	permissions, err := connection.permissions(ctx)
 	if err != nil {
 		return invalidReport(report, "connectionRef", fmt.Sprintf("Token permissions cannot be verified: %v", err))
@@ -299,6 +318,9 @@ func (TopologyPlugin) Plan(ctx context.Context, invocation Invocation) (domain.P
 		}
 		if len(spec.MachineNames) > 0 {
 			machines[index].Name = spec.MachineNames[index]
+		}
+		if len(spec.MachineStorages) > 0 {
+			machines[index].Storage = spec.MachineStorages[index]
 		}
 		createEffects[index] = domain.ResourceEffect{Action: "create", ExternalID: externalID(machines[index].VMID), Kind: "virtual-machine", Name: machines[index].Name}
 	}
@@ -407,6 +429,9 @@ func (TopologyPlugin) Precheck(ctx context.Context, step domain.PlanStep, secret
 		if _, err := topologyRootDisk(templateConfiguration); err != nil {
 			return unhealthy("Template root disk is no longer supported", "disk", "changed"), nil
 		}
+		if _, err := connection.checkMachineStorages(ctx, input.Machines); err != nil {
+			return unhealthy(err.Error(), "storage", "blocked"), nil
+		}
 	case "delete":
 		for _, planned := range input.Machines {
 			resource, found := findVM(resources, planned.VMID)
@@ -507,6 +532,9 @@ func (plugin TopologyPlugin) Verify(ctx context.Context, step domain.PlanStep, r
 		if err != nil || !ownedTopology(configuration, input, planned) {
 			return unhealthy(fmt.Sprintf("VM %d ownership could not be verified", planned.VMID), "ownership", "rejected"), nil
 		}
+		if disk, err := topologyRootDisk(configuration); planned.Storage != "" && (err != nil || diskStorage(configuration, disk) != planned.Storage) {
+			return unhealthy(fmt.Sprintf("VM %d disk is not on storage %s", planned.VMID, planned.Storage), "storage", "mismatch"), nil
+		}
 		if !configuredTopologyAccess(configuration, input, planned, result.MachineAccess.Spec.PublicKey) {
 			return unhealthy(fmt.Sprintf("VM %d SSH and network initialization is incomplete", planned.VMID), "access", "rejected"), nil
 		}
@@ -605,6 +633,8 @@ func validateTopologyValues(spec TopologySpec) *domain.ValidationIssue {
 		return &domain.ValidationIssue{Path: "machineProfiles", Message: "Machine profiles must match the requested machine count."}
 	case len(spec.MachineNodes) > 0 && len(spec.MachineNodes) != spec.MachineCount:
 		return &domain.ValidationIssue{Path: "machineNodes", Message: "Machine servers must match the requested machine count."}
+	case len(spec.MachineStorages) > 0 && len(spec.MachineStorages) != spec.MachineCount:
+		return &domain.ValidationIssue{Path: "machineStorages", Message: "Machine storages must match the requested machine count."}
 	case len(spec.MachineNames) > 0 && len(spec.MachineNames) != spec.MachineCount:
 		return &domain.ValidationIssue{Path: "machineNames", Message: "Machine names must match the requested machine count."}
 	case !regexpSSHUser.MatchString(spec.SSHUser):
@@ -613,6 +643,11 @@ func validateTopologyValues(spec TopologySpec) *domain.ValidationIssue {
 	for index, node := range spec.MachineNodes {
 		if !regexpNode.MatchString(node) {
 			return &domain.ValidationIssue{Path: fmt.Sprintf("machineNodes.%d", index), Message: "Proxmox server name is invalid."}
+		}
+	}
+	for index, storage := range spec.MachineStorages {
+		if storage != "" && !regexpStorage.MatchString(storage) {
+			return &domain.ValidationIssue{Path: fmt.Sprintf("machineStorages.%d", index), Message: "Proxmox storage name is invalid."}
 		}
 	}
 	seenNames := map[string]bool{}
@@ -650,6 +685,7 @@ func validMachineCapacity(capacity machineCapacity) bool {
 
 var (
 	regexpNode       = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+	regexpStorage    = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._-]{0,63}$`)
 	regexpNamePrefix = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 	regexpSSHUser    = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 )
@@ -729,6 +765,11 @@ func createTopologyMachine(ctx context.Context, connection *client, input topolo
 		return err
 	}
 	configuration, err := connection.config(ctx, plannedMachineNode(input, planned), planned.VMID)
+	if err != nil {
+		return err
+	}
+	// Move the disk while it is still as small as the template's.
+	configuration, err = moveTopologyDisk(ctx, connection, input, planned, configuration, log)
 	if err != nil {
 		return err
 	}

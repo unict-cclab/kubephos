@@ -80,6 +80,9 @@ type proxmoxStorage struct {
 	Active  int    `json:"active"`
 	Enabled int    `json:"enabled"`
 	Content string `json:"content"`
+	Shared  int    `json:"shared"`
+	// Available is the free space in bytes.
+	Available int64 `json:"avail"`
 }
 
 type storageContent struct {

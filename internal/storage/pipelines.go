@@ -82,7 +82,9 @@ func (s *Store) CreatePipelineExperiment(ctx context.Context, experiment domain.
 	for variantIndex := range experiment.Variants {
 		variant := &experiment.Variants[variantIndex]
 		if variant.Alias == "" {
-			variant.Alias = variant.Name
+			// An alias is shorter than a name can be.
+			name := []rune(variant.Name)
+			variant.Alias = string(name[:min(80, len(name))])
 		}
 		if len(variant.Configuration) == 0 {
 			variant.Configuration = json.RawMessage(`{}`)
@@ -263,6 +265,25 @@ func (s *Store) LatestPipelineStageLog(ctx context.Context, runID, stageID, pref
 		return "", ErrNotFound
 	}
 	return message, err
+}
+
+// GetResultPipeline returns the pipeline and the cluster of the run of an experiment that
+// made a result.
+func (s *Store) GetResultPipeline(ctx context.Context, artifactID string) (domain.PipelineDefinition, string, error) {
+	var definition domain.PipelineDefinition
+	var clusterID string
+	err := s.pool.QueryRow(ctx, `
+		SELECT pipeline.definition, COALESCE(run.cluster_resource_id, '')
+		FROM experiment_trials trial
+		JOIN pipeline_runs run ON run.id = trial.pipeline_run_id
+		JOIN pipelines pipeline ON pipeline.id = run.pipeline_id
+		WHERE trial.result_artifact_id = $1
+		LIMIT 1
+	`, artifactID).Scan(&definition, &clusterID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.PipelineDefinition{}, "", ErrNotFound
+	}
+	return definition, clusterID, err
 }
 
 func (s *Store) GetPipelineRunArtifact(ctx context.Context, runID, outputName string) (domain.Artifact, error) {

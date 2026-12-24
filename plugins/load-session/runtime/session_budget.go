@@ -8,7 +8,7 @@ import (
 const (
 	// sessionRuntimeTimeout mirrors spec.runtime.timeout in plugin.yaml: KubePhos
 	// kills the plugin process running Execute once it elapses, failing the run.
-	sessionRuntimeTimeout = 3 * time.Hour
+	sessionRuntimeTimeout = 8 * time.Hour
 	// sessionSetupReserve covers the untimed work around the timed phases: worker
 	// rollout (up to 10 minutes), the task plan, arming the shared start and the
 	// final Locust summary (up to 3 minutes).

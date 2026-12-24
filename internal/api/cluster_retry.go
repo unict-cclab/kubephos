@@ -16,7 +16,7 @@ func clusterRecreationCleanupTargets(run domain.PipelineRun, definition domain.P
 	// creation order; never attempt to clean up a cleanup operation itself.
 	for i := len(run.Stages) - 1; i >= 0; i-- {
 		stage := run.Stages[i]
-		if strings.HasPrefix(stage.StageID, "cleanup-") || stage.StageID == "prune-machines" || stage.OperationID == "" {
+		if strings.HasPrefix(stage.StageID, "cleanup-") || isPruneStage(stage.StageID) || stage.OperationID == "" {
 			continue
 		}
 		targets = append(targets, clusterCleanupTarget{StageID: "cleanup-" + stage.StageID, Title: "Remove " + strings.ToLower(stage.Title), OperationID: stage.OperationID})

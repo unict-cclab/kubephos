@@ -20,6 +20,9 @@ type meshCluster struct {
 	Name    string `json:"name"`
 	PodCIDR string `json:"podCIDR"`
 }
+// maxMeshClusters follows the largest environment the Cilium mesh plugin connects.
+const maxMeshClusters = 8
+
 type meshPeer struct{ cluster, address string }
 
 func meshClusters(raw string) ([]meshCluster, error) {
@@ -27,8 +30,8 @@ func meshClusters(raw string) ([]meshCluster, error) {
 	if err := json.Unmarshal([]byte(raw), &clusters); err != nil {
 		return nil, err
 	}
-	if len(clusters) < 2 || len(clusters) > 6 {
-		return nil, fmt.Errorf("mesh requires two to six cluster networks")
+	if len(clusters) < 2 || len(clusters) > maxMeshClusters {
+		return nil, fmt.Errorf("mesh requires two to %d cluster networks", maxMeshClusters)
 	}
 	for _, cluster := range clusters {
 		if _, network, err := net.ParseCIDR(cluster.PodCIDR); err != nil || network.IP.To4() == nil || cluster.Name == "" {

@@ -394,33 +394,39 @@ type managedMachineCapacity struct {
 }
 
 type managedKubernetesClusterInput struct {
-	SharedSSHKey         bool                            `json:"sharedSSHKey,omitempty"`
-	Mode                 string                          `json:"mode,omitempty"`
-	Members              []managedKubernetesClusterInput `json:"members,omitempty"`
-	Networking           string                          `json:"networking,omitempty"`
-	ClusterID            int                             `json:"clusterId,omitempty"`
-	PodCIDR              string                          `json:"podCIDR,omitempty"`
-	ServiceCIDR          string                          `json:"serviceCIDR,omitempty"`
-	MachineNodes         map[string]string               `json:"machineNodes"`
-	WorkspaceID          string                          `json:"workspaceId"`
-	ConnectionID         string                          `json:"connectionId"`
-	TemplateID           string                          `json:"templateId"`
-	HarborID             string                          `json:"harborId"`
-	NFSID                string                          `json:"nfsId"`
-	Name                 string                          `json:"name"`
-	BaseVMID             int                             `json:"baseVMID"`
-	AddressStart         string                          `json:"addressStart"`
-	PrefixLength         int                             `json:"prefixLength"`
-	Gateway              string                          `json:"gateway"`
-	DNSServer            string                          `json:"dnsServer"`
-	ControlPlanes        int                             `json:"controlPlanes"`
-	ControlPlaneZones    []string                        `json:"controlPlaneZones"`
-	ControlPlaneCapacity managedMachineCapacity          `json:"controlPlaneCapacity"`
-	ManagementPool       managedNodePoolInput            `json:"managementPool"`
-	ApplicationPools     []managedNodePoolInput          `json:"applicationPools"`
-	ManagedProfile       string                          `json:"managedProfile"`
-	ScrapeInterval       string                          `json:"scrapeInterval"`
-	Retention            string                          `json:"retention"`
+	SharedSSHKey bool                            `json:"sharedSSHKey,omitempty"`
+	Mode         string                          `json:"mode,omitempty"`
+	Members      []managedKubernetesClusterInput `json:"members,omitempty"`
+	Networking   string                          `json:"networking,omitempty"`
+	ClusterID    int                             `json:"clusterId,omitempty"`
+	PodCIDR      string                          `json:"podCIDR,omitempty"`
+	ServiceCIDR  string                          `json:"serviceCIDR,omitempty"`
+	MachineNodes map[string]string               `json:"machineNodes"`
+	// MachineStorages names the disk storage of the VMs that do not use the template's.
+	MachineStorages      map[string]string      `json:"machineStorages,omitempty"`
+	WorkspaceID          string                 `json:"workspaceId"`
+	ConnectionID         string                 `json:"connectionId"`
+	TemplateID           string                 `json:"templateId"`
+	HarborID             string                 `json:"harborId"`
+	NFSID                string                 `json:"nfsId"`
+	Name                 string                 `json:"name"`
+	BaseVMID             int                    `json:"baseVMID"`
+	AddressStart         string                 `json:"addressStart"`
+	PrefixLength         int                    `json:"prefixLength"`
+	Gateway              string                 `json:"gateway"`
+	DNSServer            string                 `json:"dnsServer"`
+	ControlPlanes        int                    `json:"controlPlanes"`
+	ControlPlaneZones    []string               `json:"controlPlaneZones"`
+	ControlPlaneCapacity managedMachineCapacity `json:"controlPlaneCapacity"`
+	ManagementPool       managedNodePoolInput   `json:"managementPool"`
+	ApplicationPools     []managedNodePoolInput `json:"applicationPools"`
+	ManagedProfile       string                 `json:"managedProfile"`
+	ScrapeInterval       string                 `json:"scrapeInterval"`
+	Retention            string                 `json:"retention"`
+	// HostMetricsTargets are exporters outside the clusters, such as the ones on the Proxmox hosts.
+	HostMetricsTargets []string `json:"hostMetricsTargets,omitempty"`
+	// Latency is what a multi cluster environment emulates between its clusters.
+	Latency *environmentLatency `json:"latency,omitempty"`
 	// Components lists the installed cluster components; absent on clusters created before selection existed.
 	Components []string `json:"components,omitempty"`
 }

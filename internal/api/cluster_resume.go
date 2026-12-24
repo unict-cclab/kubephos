@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -13,6 +14,33 @@ import (
 type clusterResume struct {
 	Reused  []string
 	Cleanup []clusterCleanupTarget
+}
+
+// withoutUnstartedOperations forgets the operations that never got past their precheck: they
+// created nothing, so there is nothing of theirs to remove.
+func (s *Server) withoutUnstartedOperations(ctx context.Context, run domain.PipelineRun) (domain.PipelineRun, error) {
+	run.Stages = slices.Clone(run.Stages)
+	for index, stage := range run.Stages {
+		if stage.OperationID == "" || stage.Status == domain.StepSucceeded {
+			continue
+		}
+		operation, err := s.store.GetOperation(ctx, stage.OperationID)
+		if err != nil {
+			return run, err
+		}
+		if !operationStarted(operation) {
+			run.Stages[index].OperationID = ""
+		}
+	}
+	return run, nil
+}
+
+// operationStarted tells whether any step passed its precheck, whose healthy report is
+// saved right before the step runs.
+func operationStarted(operation domain.Operation) bool {
+	return !strings.HasPrefix(operation.Error, "precheck failed:") && slices.ContainsFunc(operation.Steps, func(step domain.OperationStep) bool {
+		return len(step.Health) > 0 && string(step.Health) != "null"
+	})
 }
 
 // resumeFailedStages tells whether a failed multi cluster run can continue from its failed
@@ -43,7 +71,7 @@ func resumeFailedStages(run domain.PipelineRun, definition, provision domain.Pip
 	provisioned := 0
 	for _, stage := range run.Stages {
 		switch {
-		case stage.StageID == "prune-machines":
+		case isPruneStage(stage.StageID):
 			if stage.Status != domain.StepSucceeded {
 				return clusterResume{}, false
 			}
@@ -72,12 +100,15 @@ func resumeFailedStages(run domain.PipelineRun, definition, provision domain.Pip
 	// The mesh runs again as it is, as a mesh retry does; the other unfinished stages
 	// are removed before they run again.
 	for _, stage := range slices.Backward(run.Stages) {
-		if stage.OperationID == "" || stage.StageID == "mesh" || stage.StageID == "prune-machines" || strings.HasPrefix(stage.StageID, "cleanup-") || slices.Contains(resume.Reused, stage.StageID) {
+		if stage.OperationID == "" || stage.StageID == "mesh" || isPruneStage(stage.StageID) || strings.HasPrefix(stage.StageID, "cleanup-") || slices.Contains(resume.Reused, stage.StageID) {
 			continue
 		}
 		target := clusterCleanupTarget{StageID: "cleanup-" + stage.StageID, Title: "Remove " + strings.ToLower(stage.Title), OperationID: stage.OperationID}
-		if slices.ContainsFunc(resume.Cleanup, func(existing clusterCleanupTarget) bool { return existing.StageID == target.StageID }) {
-			return clusterResume{}, false
+		// The stage ran again although its earlier cleanup had not: its precheck found nothing
+		// of the earlier attempt, so only what the last one created is left to remove.
+		if index := slices.IndexFunc(resume.Cleanup, func(existing clusterCleanupTarget) bool { return existing.StageID == target.StageID }); index >= 0 {
+			resume.Cleanup[index].OperationID = target.OperationID
+			continue
 		}
 		resume.Cleanup = append(resume.Cleanup, target)
 	}

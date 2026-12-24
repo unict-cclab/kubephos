@@ -450,3 +450,37 @@ func TestControllerDeploymentRequiresManagementNode(t *testing.T) {
 		t.Fatal("manifest contains no deployment")
 	}
 }
+
+func TestHubbleAndHostExportersAreScraped(t *testing.T) {
+	jobs := func(targets ...string) map[string]map[string]any {
+		raw, err := managedValues(stepInput{Spec: Spec{ScrapeInterval: "15s", Retention: "7d", HostMetricsTargets: targets}}, "shared-storage", "secret")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var values struct {
+			Prometheus struct {
+				PrometheusSpec struct {
+					AdditionalScrapeConfigs []map[string]any `yaml:"additionalScrapeConfigs"`
+				} `yaml:"prometheusSpec"`
+			} `yaml:"prometheus"`
+		}
+		if err := yaml.Unmarshal(raw, &values); err != nil {
+			t.Fatal(err)
+		}
+		result := map[string]map[string]any{}
+		for _, config := range values.Prometheus.PrometheusSpec.AdditionalScrapeConfigs {
+			result[config["job_name"].(string)] = config
+		}
+		return result
+	}
+	if found := jobs(); len(found) != 2 || found["istio-mesh"] == nil || found["hubble-metrics"] == nil {
+		t.Fatalf("jobs without host targets: %v", found)
+	}
+	host := jobs("192.168.1.100", "192.168.175.12:9100")["host-metrics"]
+	if fmt.Sprint(host["static_configs"]) != "[map[targets:[192.168.1.100:9100 192.168.175.12:9100]]]" {
+		t.Fatalf("host targets: %v", host["static_configs"])
+	}
+	if _, err := managedValues(stepInput{Spec: Spec{HostMetricsTargets: []string{"http://host"}}}, "shared-storage", "secret"); err == nil {
+		t.Fatal("an invalid host target was accepted")
+	}
+}

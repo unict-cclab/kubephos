@@ -24,7 +24,7 @@ func (s *Server) verifiedTopology(ctx context.Context, resource domain.ManagedRe
 	failure := func(code, message string) (verifiedTopology, *managedOperationFailure) {
 		return verifiedTopology{}, &managedOperationFailure{status: http.StatusConflict, code: code, message: message}
 	}
-	machineSet, err := s.store.GetPipelineRunArtifact(ctx, resource.PipelineRunID, "machine-set")
+	machineSet, err := s.store.GetPipelineRunArtifactFromStage(ctx, resource.PipelineRunID, stageID, "machine-set")
 	if err != nil {
 		return failure("topology_unavailable", "Verified machines are unavailable.")
 	}
@@ -54,9 +54,9 @@ func (s *Server) verifiedTopology(ctx context.Context, resource domain.ManagedRe
 		if err != nil {
 			return failure("topology_unavailable", "Verified VM identity is invalid.")
 		}
-		topology.machines = append(topology.machines, maintenanceMachine{vmid, m.Name, m.Node, m.Address, m.Cores, m.MemoryMiB, m.DiskGiB})
+		topology.machines = append(topology.machines, maintenanceMachine{VMID: vmid, Name: m.Name, Node: m.Node, Address: m.Address, Cores: m.Cores, MemoryMiB: m.MemoryMiB, DiskGiB: m.DiskGiB})
 	}
-	if topology.access, err = s.store.GetPipelineRunArtifact(ctx, resource.PipelineRunID, "machine-access"); err != nil {
+	if topology.access, err = s.store.GetPipelineRunArtifactFromStage(ctx, resource.PipelineRunID, stageID, "machine-access"); err != nil {
 		return failure("access_unavailable", "Verified machine access is unavailable.")
 	}
 	run, err := s.store.GetPipelineRun(ctx, resource.PipelineRunID)
@@ -95,4 +95,5 @@ func (topology verifiedTopology) reconcile(spec map[string]any, planned []mainte
 	delete(spec, "machineNames")
 	delete(spec, "machineNodes")
 	delete(spec, "machineProfiles")
+	delete(spec, "machineStorages")
 }

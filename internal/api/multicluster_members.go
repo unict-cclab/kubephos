@@ -5,13 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
-	"time"
 
 	"kubephos.dev/kubephos/internal/domain"
 	"kubephos.dev/kubephos/internal/id"
-	"kubephos.dev/kubephos/internal/storage"
 	"kubephos.dev/kubephos/internal/workflows"
 )
 
@@ -19,6 +19,9 @@ const (
 	meshPluginID               = "io.kubephos.cluster.cilium.mesh"
 	memberAdditionPipelineName = "add-member-"
 	memberDiscardPipelineName  = "discard-member-"
+	memberRemovalPipelineName  = "remove-member-"
+	// memberMaintenancePipelineName changes the VMs of some clusters.
+	memberMaintenancePipelineName = "maintain-members-"
 )
 
 var meshMemberBindings = []struct{ field, stage, output string }{
@@ -127,53 +130,28 @@ func (s *Server) discardMultiClusterMemberAddition(w http.ResponseWriter, r *htt
 	}
 	added := len(saved.Members)
 	prefix := fmt.Sprintf("c%d-", added)
-	provision, err := memberRemovalDefinition(failedPipeline.Definition, added)
+	provision, err := memberRemovalDefinition(failedPipeline.Definition, added, added-1)
 	if err != nil {
 		writeError(w, http.StatusConflict, "workflow_unavailable", err.Error())
 		return
 	}
-	definition := domain.PipelineDefinition{}
-	resolution := domain.PipelineResolution{}
-	for position := len(failedRun.Stages) - 1; position >= 0; position-- {
-		stage := failedRun.Stages[position]
-		if stage.OperationID == "" || !strings.HasPrefix(stage.StageID, prefix) {
-			continue
+	removed := []domain.PipelineRunStage{}
+	for _, stage := range slices.Backward(failedRun.Stages) {
+		if strings.HasPrefix(stage.StageID, prefix) {
+			removed = append(removed, stage)
 		}
-		source, err := s.store.GetOperation(r.Context(), stage.OperationID)
-		if err != nil {
-			writeError(w, http.StatusConflict, "cleanup_unavailable", "A stage of the added cluster is unavailable.")
-			return
-		}
-		if _, err := cleanupPlan(source); err != nil {
-			continue
-		}
-		cleanup, failure := s.validatedManagedCleanup(r.Context(), source)
-		if failure != nil {
-			failure.write(w)
-			return
-		}
-		stageID := "cleanup-" + stage.StageID
-		definition.Stages = append(definition.Stages, domain.PipelineStage{ID: stageID, PluginID: cleanup.PluginID, Title: "Remove " + strings.ToLower(stage.Title), Spec: cleanup.Spec})
-		resolution.Stages = append(resolution.Stages, domain.ResolvedPipelineStage{ID: stageID, PluginID: cleanup.PluginID, PluginVersion: cleanup.PluginVersion, PluginDigest: cleanup.PluginDigest, Spec: cleanup.Spec, Plan: cleanup.Plan})
+	}
+	cleanups, failure := s.stageCleanups(r.Context(), removed, false)
+	if failure != nil {
+		failure.write(w)
+		return
 	}
 	pipeline, reused, failure := s.membershipPipeline(r, resource, failedRun, provision, memberDiscardPipelineName)
 	if failure != nil {
 		failure.write(w)
 		return
 	}
-	// Cleanup first, then the reused members and the mesh, one stage at a time.
-	offset := len(definition.Stages)
-	for index := range pipeline.Resolution.Stages {
-		shiftPipelineTokens(&pipeline.Resolution.Stages[index], index+1, offset+index+1)
-	}
-	definition.Stages = append(definition.Stages, pipeline.Definition.Stages...)
-	definition.Result = pipeline.Definition.Result
-	resolution.Stages = append(resolution.Stages, pipeline.Resolution.Stages...)
-	resolution.Result = pipeline.Resolution.Result
-	pipeline.Definition, pipeline.Resolution = definition, resolution
-	pipeline.Validation.CheckedAt = time.Now().UTC()
-	pipeline.Validation.Issues = append(pipeline.Validation.Issues, domain.ValidationIssue{Level: "info", Message: "The added cluster is removed before the mesh is connected again."})
-	if pipeline.Hash, err = workflows.Fingerprint(pipeline.Definition, pipeline.Resolution); err != nil {
+	if pipeline, err = withCleanupsFirst(pipeline, cleanups, "The added cluster is removed before the mesh is connected again."); err != nil {
 		writeError(w, http.StatusInternalServerError, "planning_failed", "Could not fingerprint the discarded addition.")
 		return
 	}
@@ -184,9 +162,20 @@ func (s *Server) discardMultiClusterMemberAddition(w http.ResponseWriter, r *htt
 	s.queueMembershipChange(w, r, resource, resource.RecreationPipelineRunID, previousSpec, pipeline, lifecycle, reused, nil)
 }
 
-// retryMembershipDiscard runs a failed discard again. Completed stages, the
-// removed cluster's cleanups included, are reused; the rest runs again.
-func (s *Server) retryMembershipDiscard(w http.ResponseWriter, r *http.Request, resource domain.ManagedResource, failedRun domain.PipelineRun, failedPipeline domain.Pipeline) {
+// membershipRetryPrefix returns the name prefix of a failed change that a retry continues
+// from its failed stage, so that it never recreates the other clusters.
+func membershipRetryPrefix(pipelineName string) (string, bool) {
+	for _, prefix := range []string{memberDiscardPipelineName, memberRemovalPipelineName, memberMaintenancePipelineName, meshLatencyPipelineName} {
+		if strings.HasPrefix(pipelineName, prefix) {
+			return prefix, true
+		}
+	}
+	return "", false
+}
+
+// retryMembershipChange runs a failed change of an environment again. Completed stages,
+// a removed cluster's cleanups included, are reused; the rest runs again.
+func (s *Server) retryMembershipChange(w http.ResponseWriter, r *http.Request, resource domain.ManagedResource, failedRun domain.PipelineRun, failedPipeline domain.Pipeline) {
 	reused := []string{}
 	for _, stage := range failedRun.Stages {
 		if stage.StageID != "mesh" && stage.Status == domain.StepSucceeded && stage.OperationID != "" {
@@ -195,8 +184,9 @@ func (s *Server) retryMembershipDiscard(w http.ResponseWriter, r *http.Request, 
 	}
 	pipeline := failedPipeline
 	pipeline.ID = id.New("pipe")
-	pipeline.Name = memberDiscardPipelineName + resource.ID + "-" + id.New("change")
-	lifecycle := pipelineRunForManagedPipeline(pipeline, "Maintain "+resource.Name+": retry discard")
+	prefix, _ := membershipRetryPrefix(failedPipeline.Name)
+	pipeline.Name = prefix + resource.ID + "-" + id.New("change")
+	lifecycle := pipelineRunForManagedPipeline(pipeline, strings.TrimSuffix(failedRun.Name, " (retry)")+" (retry)")
 	s.queueMembershipChange(w, r, resource, failedRun.ID, resource.Spec, pipeline, lifecycle, reused, nil)
 }
 
@@ -208,7 +198,7 @@ func (s *Server) readyMultiCluster(w http.ResponseWriter, r *http.Request) (doma
 		return resource, saved, false
 	}
 	if json.Unmarshal(resource.Spec, &saved) != nil || saved.Mode != "multi" {
-		writeError(w, http.StatusConflict, "multi_cluster_required", "Clusters can be added only to a multi cluster environment.")
+		writeError(w, http.StatusConflict, "multi_cluster_required", "Select a multi cluster environment.")
 		return resource, saved, false
 	}
 	if resource.Status != "ready" || resource.PipelineID == "" || resource.PipelineRunID == "" {
@@ -245,20 +235,7 @@ func (s *Server) membershipPipeline(r *http.Request, resource domain.ManagedReso
 
 func (s *Server) queueMembershipChange(w http.ResponseWriter, r *http.Request, resource domain.ManagedResource, expectedRunID string, spec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun, reused []string, dependencies []domain.ManagedResourceDependency) {
 	err := s.store.CreateManagedClusterMemberAddition(r.Context(), resource.ID, expectedRunID, spec, pipeline, run, reused, dependencies)
-	if errors.Is(err, storage.ErrConflict) {
-		writeError(w, http.StatusConflict, "cluster_in_use", "Changing the clusters requires no queued or running experiments or other lifecycle operations.")
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "database_error", "Could not queue the cluster change.")
-		return
-	}
-	updated, err := s.store.GetManagedResource(r.Context(), resource.ID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "database_error", "Could not read the cluster change.")
-		return
-	}
-	writeJSON(w, http.StatusAccepted, updated)
+	s.writeMembershipChange(w, r, resource, err)
 }
 
 // memberAdditionDefinition returns the environment workflow with one more
@@ -298,25 +275,88 @@ func memberAdditionDefinition(source, member domain.PipelineDefinition, input ma
 	return withParallelClusterProvisioning(withSharedMultiClusterSSHKey(definition, index+1), index+1), nil
 }
 
-// memberRemovalDefinition returns the workflow without its last member: the
-// other member stages and the mesh stage restricted to them.
-func memberRemovalDefinition(source domain.PipelineDefinition, members int) (domain.PipelineDefinition, error) {
+// memberRemovalDefinition returns the workflow of an environment with members clusters
+// without the one at index: the other clusters' stages, renumbered after the removed one,
+// and the mesh stage restricted to them.
+func memberRemovalDefinition(source domain.PipelineDefinition, members, index int) (domain.PipelineDefinition, error) {
 	stages, mesh, meshSpec, err := splitMeshStage(source)
 	if err != nil {
 		return domain.PipelineDefinition{}, err
 	}
 	saved, _ := meshSpec["members"].([]any)
-	if len(saved) != members || members < 3 {
+	if len(saved) != members || members < 3 || index < 0 || index >= members {
 		return domain.PipelineDefinition{}, errors.New("the saved mesh does not match the environment's clusters")
 	}
-	prefix := fmt.Sprintf("c%d-", members)
-	stages = slices.DeleteFunc(stages, func(stage domain.PipelineStage) bool { return strings.HasPrefix(stage.ID, prefix) })
-	meshSpec["members"] = saved[:members-1]
-	mesh.Spec = marshalRaw(meshSpec)
-	removed := fmt.Sprintf("/members/%d/", members-1)
-	mesh.Bindings = slices.DeleteFunc(slices.Clone(mesh.Bindings), func(binding domain.PipelineBinding) bool { return strings.HasPrefix(binding.Path, removed) })
-	mesh.DependsOn = slices.DeleteFunc(slices.Clone(mesh.DependsOn), func(dependency string) bool { return strings.HasPrefix(dependency, prefix) })
-	return domain.PipelineDefinition{Stages: append(stages, mesh), Result: source.Result, MaxParallelStages: source.MaxParallelStages}, nil
+	kept := []domain.PipelineStage{}
+	for _, stage := range append(stages, mesh) {
+		id, removed := stageAfterRemoval(stage.ID, index)
+		if removed {
+			continue
+		}
+		stage.ID = id
+		dependencies := []string{}
+		for _, dependency := range stage.DependsOn {
+			if id, removed := stageAfterRemoval(dependency, index); !removed {
+				dependencies = append(dependencies, id)
+			}
+		}
+		stage.DependsOn = dependencies
+		bindings := []domain.PipelineBinding{}
+		for _, binding := range stage.Bindings {
+			from, removed := stageAfterRemoval(binding.FromStage, index)
+			if removed {
+				continue
+			}
+			var member int
+			var field string
+			if _, err := fmt.Sscanf(binding.Path, "/members/%d/%s", &member, &field); err == nil && member > index {
+				binding.Path = fmt.Sprintf("/members/%d/%s", member-1, field)
+			}
+			binding.FromStage = from
+			bindings = append(bindings, binding)
+		}
+		stage.Bindings = bindings
+		kept = append(kept, stage)
+	}
+	removed, _ := saved[index].(map[string]any)
+	if latency, ok := meshSpec["latency"].([]any); ok {
+		meshSpec["latency"] = slices.DeleteFunc(latency, func(item any) bool {
+			link, _ := item.(map[string]any)
+			clusters, _ := link["clusters"].([]any)
+			return slices.Contains(clusters, removed["name"])
+		})
+	}
+	meshSpec["members"] = slices.Delete(slices.Clone(saved), index, index+1)
+	kept[len(kept)-1].Spec = marshalRaw(meshSpec)
+	// Without the first cluster, the next one provides the shared SSH key: it already has it.
+	for position, stage := range kept {
+		var spec map[string]any
+		if stage.ID == "c1-machines" && json.Unmarshal(stage.Spec, &spec) == nil && spec["machineAccessRef"] == "" {
+			delete(spec, "machineAccessRef")
+			kept[position].Spec = marshalRaw(spec)
+		}
+	}
+	definition := domain.PipelineDefinition{Stages: kept, Result: source.Result, MaxParallelStages: source.MaxParallelStages}
+	return withSharedMultiClusterSSHKey(definition, members-1), nil
+}
+
+var memberStagePattern = regexp.MustCompile(`^c([0-9]+)-(.+)$`)
+
+// stageAfterRemoval renumbers a stage ID (c3-machines becomes c2-machines) once the cluster
+// at index is gone, or tells that the stage belongs to that cluster.
+func stageAfterRemoval(id string, index int) (string, bool) {
+	match := memberStagePattern.FindStringSubmatch(id)
+	if match == nil {
+		return id, false
+	}
+	member, _ := strconv.Atoi(match[1])
+	if member == index+1 {
+		return "", true
+	}
+	if member > index+1 {
+		member--
+	}
+	return fmt.Sprintf("c%d-%s", member, match[2]), false
 }
 
 // splitMeshStage returns the provisioning stages without the mesh, the mesh

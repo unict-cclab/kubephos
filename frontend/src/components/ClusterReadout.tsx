@@ -10,7 +10,7 @@ import {clusterComponentTitle, useClusterComponentCatalog} from '../clusterCompo
 type Spec=Record<string,unknown>
 const record=(value:unknown):Spec=>value&&typeof value==='object'&&!Array.isArray(value)?value as Spec:{}
 export function ClusterGeneralReadout({spec,references={}}:{spec:Spec;references?:Record<string,string>}) {
- const grouped=new Set(['machineNodes','controlPlaneZones','controlPlaneCapacity','controlPlanes','managementPool','applicationPools','scrapeInterval','retention','members','sharedSSHKey','managedProfile','components'])
+ const grouped=new Set(['machineNodes','machineStorages','controlPlaneZones','controlPlaneCapacity','controlPlanes','managementPool','applicationPools','scrapeInterval','retention','members','sharedSSHKey','managedProfile','components'])
  const networkKeys=['baseVMID','addressStart','addressPrefix','prefixLength','gateway','dnsServer','networking']
  const fields=Object.fromEntries(Object.entries(spec).filter(([key])=>!grouped.has(key)))
  const generalKeys=['name','connectionId','templateId','harborId','nfsId',...Object.keys(fields).filter(key=>!['name','connectionId','templateId','harborId','nfsId',...networkKeys].includes(key))]
@@ -34,7 +34,9 @@ export function ClusterPoolsReadout({spec,references={},renderPool,actions}:{spe
  return <PoolSections actions={actions} master={pool({name:'control-plane',count:spec.controlPlanes,zones:spec.controlPlaneZones,capacity:spec.controlPlaneCapacity},'control-plane')} management={pool(management,'management')} pools={pools.map((value,index)=>({id:String(index),title:String(value.name??`Pool ${index+1}`),content:renderPool?renderPool(value,index):pool(value,'application')}))}/>
 }
 export function ClusterVMReadout({spec}:{spec:Spec}) {
- return <ReadoutTable label="VM placement" data={{headers:['VM name','Proxmox server'],rows:Object.entries(record(spec.machineNodes)).sort(([a],[b])=>a.localeCompare(b,undefined,{numeric:true})).map(([name,node])=>[name,String(node)])}}/>
+ const storages=record(spec.machineStorages)
+ const placed=Object.keys(storages).length>0
+ return <ReadoutTable label="VM placement" data={{headers:['VM name','Proxmox server',...placed?['Disk storage']:[]],rows:Object.entries(record(spec.machineNodes)).sort(([a],[b])=>a.localeCompare(b,undefined,{numeric:true})).map(([name,node])=>[name,String(node),...placed?[String(storages[name]??'As the template')]:[]])}}/>
 }
 export function ClusterComponentsReadout({spec}:{spec:Spec}) {
  const {catalog}=useClusterComponentCatalog()
