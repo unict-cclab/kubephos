@@ -24,13 +24,13 @@ func TestMultiClusterAcceptsUpToEightMembers(t *testing.T) {
 }
 
 func TestMemberInputKeepsItsOwnConnection(t *testing.T) {
-	environment := managedKubernetesClusterInput{WorkspaceID: "ws", ConnectionID: "minis", TemplateID: "tpl-minis", HarborID: "harbor-minis", NFSID: "nfs-minis", ScrapeInterval: "15s", Retention: "15d", Components: []string{"cilium"}}
+	environment := managedKubernetesClusterInput{WorkspaceID: "ws", ConnectionID: "minis", TemplateID: "tpl-minis", HarborID: "harbor-minis", NFSID: "nfs-minis", ScrapeInterval: "15s", Retention: "15d", HostMetricsTargets: []string{"192.168.1.100:9100"}, Components: []string{"cilium"}}
 	inherited := multiClusterMemberInput(environment, managedKubernetesClusterInput{Name: "edge"})
 	if inherited.ConnectionID != "minis" || inherited.HarborID != "harbor-minis" || inherited.Networking != "cilium" || inherited.ControlPlaneZones[0] != "edge" {
 		t.Fatalf("member did not inherit the environment: %+v", inherited)
 	}
 	own := multiClusterMemberInput(environment, managedKubernetesClusterInput{Name: "cloud", ConnectionID: "pve", TemplateID: "tpl-pve", HarborID: "harbor-pve", NFSID: "nfs-pve"})
-	if own.ConnectionID != "pve" || own.TemplateID != "tpl-pve" || own.HarborID != "harbor-pve" || own.NFSID != "nfs-pve" || own.WorkspaceID != "ws" || own.Retention != "15d" {
+	if own.ConnectionID != "pve" || own.TemplateID != "tpl-pve" || own.HarborID != "harbor-pve" || own.NFSID != "nfs-pve" || own.WorkspaceID != "ws" || own.Retention != "15d" || len(own.HostMetricsTargets) != 1 {
 		t.Fatalf("member lost its own infrastructure: %+v", own)
 	}
 }
@@ -150,7 +150,7 @@ func TestMemberRemovalRestoresThePreviousMesh(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	removed, err := memberRemovalDefinition(added, 3)
+	removed, err := memberRemovalDefinition(added, 3, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestMemberRemovalRestoresThePreviousMesh(t *testing.T) {
 	if mesh.ID != "mesh" || len(mesh.Bindings) != 2*len(meshMemberBindings) || slices.ContainsFunc(mesh.DependsOn, func(dependency string) bool { return strings.HasPrefix(dependency, "c3-") }) {
 		t.Fatalf("mesh still refers to the removed member: %+v %v", mesh.Bindings, mesh.DependsOn)
 	}
-	if _, err := memberRemovalDefinition(source, 2); err == nil {
+	if _, err := memberRemovalDefinition(source, 2, 1); err == nil {
 		t.Fatal("removed a member from a two member environment")
 	}
 }

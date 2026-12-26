@@ -13,7 +13,8 @@ import (
 
 // A profile accepted at configuration time must be able to finish before the
 // runtime timeout kills the plugin process. Previously a 4-hour profile (the
-// timeline allows 24 hours) was accepted and the run was killed after 3 hours.
+// timeline allows 24 hours) was accepted and the run was killed after 3 hours,
+// the timeout of that time.
 func TestValidateRejectsSessionsLongerThanTheRuntimeTimeout(t *testing.T) {
 	spec := func(stepSeconds, warmup int, drain *int, action string) Spec {
 		return Spec{ClusterConnectionRef: "art_cluster", ApplicationDeploymentRef: "art_deployment", LoadScenarioSetRef: "art_scenarios", ScenarioID: "default-load", Action: action, Replicas: 1, WarmupSeconds: warmup, DrainSeconds: drain, Steps: []LoadStep{{Type: "constant", DurationSeconds: stepSeconds, RPS: 10}}}
@@ -25,12 +26,13 @@ func TestValidateRejectsSessionsLongerThanTheRuntimeTimeout(t *testing.T) {
 		spec  Spec
 		valid bool
 	}{
-		{"four hours", spec(4*3600, 0, nil, "start"), false},
+		{"nine hours", spec(9*3600, 0, nil, "start"), false},
+		{"six hours", spec(6*3600, 60, nil, "start"), true},
 		{"fits exactly with default drain", spec(limit-defaultDrainSeconds, 0, nil, "start"), true},
 		{"one second over with default drain", spec(limit-defaultDrainSeconds+1, 0, nil, "start"), false},
 		{"warmup fits without drain", spec(limit-3600, 3600, &zero, "start"), true},
 		{"warmup and drain push it over", spec(limit-3600, 3600, nil, "start"), false},
-		{"resume keeps no timed phases", spec(4*3600, 0, nil, "resume"), true},
+		{"resume keeps no timed phases", spec(9*3600, 0, nil, "resume"), true},
 	} {
 		raw, _ := json.Marshal(tc.spec)
 		report := (Plugin{}).Validate(context.Background(), Invocation{Input: raw})

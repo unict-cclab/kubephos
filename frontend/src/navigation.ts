@@ -5,6 +5,7 @@ export interface NavigationItem {
   label: string
   description: string
   adminOnly?: boolean
+  beta?: boolean
   hash?: string
   // Wording for users who are not administrators, when it differs.
   memberLabel?: string
@@ -22,6 +23,7 @@ const destinations: NavigationItem[] = [
   {view: 'experiments', label: 'Configurations', description: 'Reusable experiment setups'},
   {view: 'results', label: 'Runs', description: 'Configure an experiment, run it and compare the results'},
   {view: 'comparisons', label: 'Comparisons', description: 'Saved comparisons of results'},
+  {view: 'simulator', label: 'Simulator', description: 'Try autoscalers on a simulated cluster', adminOnly: true, beta: true},
   {view: 'users', label: 'Users', description: 'Accounts and cluster access', adminOnly: true},
   {view: 'requests', label: 'Requests', description: 'Messages from users to the administrators', memberLabel: 'Ask an admin', memberDescription: 'Send a message to the administrators'},
   {view: 'notifications', label: 'Notifications', description: 'Telegram bot settings', adminOnly: true},
@@ -48,7 +50,7 @@ export function visibleNavigation(admin: boolean): SidebarSection[] {
     ]:[]),item('kubernetes','Kubernetes clusters')]},
     {id:'deployments',label:'',items:[item('deployments')]},
     {id:'catalog',label:'',items:[item('catalog')]},
-    {id:'experiments',label:'Experiments',items:[item('experiments'),item('results'),item('comparisons')]},
+    {id:'experiments',label:'Experiments',items:[item('experiments'),item('results'),item('comparisons'),...(admin?[item('simulator')]:[])]},
     admin?{id:'administration',label:'Administration',items:[item('users'),item('requests'),item('alert-rules'),item('notifications'),item('assistant'),item('administration')]}:{id:'requests',label:'',items:[item('requests')]}
   ]
 }

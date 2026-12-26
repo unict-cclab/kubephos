@@ -30,8 +30,9 @@ type Member struct {
 	InventoryRef     string `json:"inventoryRef"`
 }
 type Spec struct {
-	Name    string   `json:"name"`
-	Members []Member `json:"members"`
+	Name    string    `json:"name"`
+	Members []Member  `json:"members"`
+	Latency []Latency `json:"latency,omitempty"`
 }
 type Connection struct {
 	APIVersion string `json:"apiVersion"`
@@ -53,10 +54,10 @@ type Runner interface {
 }
 type Plugin struct{ Runner Runner }
 
-var schema = json.RawMessage(`{"type":"object","additionalProperties":false,"required":["name","members"],"properties":{"name":{"type":"string","minLength":1,"maxLength":32},"members":{"type":"array","minItems":2,"maxItems":8,"items":{"type":"object","additionalProperties":false,"required":["name","clusterId","connectionRef","observabilityRef","platformRef","inventoryRef","podCIDR"],"properties":{"name":{"type":"string"},"clusterId":{"type":"integer","minimum":1,"maximum":255},"connectionRef":{"type":"string","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"ClusterConnection","x-kubephos-artifact-version":"v1alpha1"},"observabilityRef":{"type":"string","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"ObservabilityCapability","x-kubephos-artifact-version":"v1alpha1"},"platformRef":{"type":"string","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"ManagedPlatformCapability","x-kubephos-artifact-version":"v1alpha1"},"inventoryRef":{"type":"string","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"ClusterInventory","x-kubephos-artifact-version":"v1alpha1"},"podCIDR":{"type":"string"}}}}}}`)
+var schema = json.RawMessage(`{"type":"object","additionalProperties":false,"required":["name","members"],"properties":{"name":{"type":"string","minLength":1,"maxLength":32},"members":{"type":"array","minItems":2,"maxItems":8,"items":{"type":"object","additionalProperties":false,"required":["name","clusterId","connectionRef","observabilityRef","platformRef","inventoryRef","podCIDR"],"properties":{"name":{"type":"string"},"clusterId":{"type":"integer","minimum":1,"maximum":255},"connectionRef":{"type":"string","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"ClusterConnection","x-kubephos-artifact-version":"v1alpha1"},"observabilityRef":{"type":"string","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"ObservabilityCapability","x-kubephos-artifact-version":"v1alpha1"},"platformRef":{"type":"string","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"ManagedPlatformCapability","x-kubephos-artifact-version":"v1alpha1"},"inventoryRef":{"type":"string","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"ClusterInventory","x-kubephos-artifact-version":"v1alpha1"},"podCIDR":{"type":"string"}}}},"latency":{"type":"array","title":"Added latency between clusters","maxItems":28,"items":{"type":"object","additionalProperties":false,"required":["clusters","delayMilliseconds"],"properties":{"clusters":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"string"}},"delayMilliseconds":{"type":"number","minimum":0,"maximum":5000}}}}}}`)
 
 func (Plugin) Manifest() plugins.Manifest {
-	return plugins.Manifest{ID: pluginID, Name: "Cilium multi cluster environment", Version: "0.1.0", Description: "Connects independently provisioned Kubernetes clusters and verifies their Cilium mesh.", Schema: schema, ArtifactInputs: []domain.ArtifactContract{{Type: "ClusterConnection", Version: "v1alpha1"}, {Type: "ClusterInventory", Version: "v1alpha1"}, {Type: "ObservabilityCapability", Version: "v1alpha1"}, {Type: "ManagedPlatformCapability", Version: "v1alpha1"}}, ArtifactOutputs: []domain.ArtifactContract{{Type: "ClusterEnvironment", Version: "v1alpha1"}}, Capabilities: []string{"cluster.mesh.connect", "cluster.mesh.preflight", "cluster.mesh.cleanup", "lifecycle.cleanup", "lifecycle.cleanup.compatible"}, Permissions: []string{"cluster.admin", "network.http"}}
+	return plugins.Manifest{ID: pluginID, Name: "Cilium multi cluster environment", Version: "0.2.0", Description: "Connects independently provisioned Kubernetes clusters and verifies their Cilium mesh.", Schema: schema, ArtifactInputs: []domain.ArtifactContract{{Type: "ClusterConnection", Version: "v1alpha1"}, {Type: "ClusterInventory", Version: "v1alpha1"}, {Type: "ObservabilityCapability", Version: "v1alpha1"}, {Type: "ManagedPlatformCapability", Version: "v1alpha1"}}, ArtifactOutputs: []domain.ArtifactContract{{Type: "ClusterEnvironment", Version: "v1alpha1"}}, Capabilities: []string{"cluster.mesh.connect", "cluster.mesh.preflight", "cluster.mesh.cleanup", "lifecycle.cleanup", "lifecycle.cleanup.compatible"}, Permissions: []string{"cluster.admin", "network.http"}}
 }
 func (Plugin) Validate(ctx context.Context, invocation Invocation) domain.ValidationReport {
 	report := domain.ValidationReport{Valid: true, Issues: []domain.ValidationIssue{}, CheckedAt: time.Now().UTC()}
@@ -103,7 +104,7 @@ func validateSpec(spec Spec) error {
 			refs[ref] = true
 		}
 	}
-	return nil
+	return validateLatency(spec)
 }
 func (Plugin) Plan(ctx context.Context, raw json.RawMessage) (domain.Plan, error) {
 	var spec Spec
@@ -230,6 +231,14 @@ func (p Plugin) Execute(ctx context.Context, step domain.PlanStep, log plugins.L
 	if err := configureMeshMeasurements(ctx, runner, spec, configs); err != nil {
 		return nil, err
 	}
+	if len(spec.Latency) > 0 {
+		if err := log("info", fmt.Sprintf("Adding latency between %d pairs of clusters", len(spec.Latency))); err != nil {
+			return nil, err
+		}
+	}
+	if err := configureMeshLatency(ctx, runner, spec, configs); err != nil {
+		return nil, err
+	}
 	envelope := func(kind string) map[string]any {
 		return map[string]any{"apiVersion": artifactAPI, "kind": kind, "metadata": map[string]string{"name": spec.Name, "version": "v1alpha1"}, "spec": map[string]any{"mode": "multi", "networking": "cilium", "members": spec.Members}}
 	}
@@ -288,6 +297,11 @@ func (p Plugin) Cleanup(ctx context.Context, step domain.PlanStep, raw json.RawM
 			if _, err := runner.Run(ctx, configs, "clustermesh", "disconnect", "--context", spec.Members[i].Name, "--destination-context", spec.Members[j].Name); err != nil {
 				return err
 			}
+		}
+	}
+	for _, member := range spec.Members {
+		if err := removeMeshLatency(ctx, runner, configs[member.Name]); err != nil {
+			return err
 		}
 	}
 	return persistCurrentMesh(ctx, runner, spec, configs, true)

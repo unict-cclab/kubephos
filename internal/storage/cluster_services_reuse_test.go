@@ -92,3 +92,40 @@ func TestComponentChangeReusesEverythingButThePlatform(t *testing.T) {
 		}
 	}
 }
+
+func TestMemberRemovalTakesOverRenumberedStagesAndDropsUnusedDependencies(t *testing.T) {
+	ctx, store, exec, _ := reuseFixture(t)
+	exec(`UPDATE pipeline_run_stages SET stage_id='c1-machines' WHERE id='old-machines';
+ UPDATE pipeline_run_stages SET stage_id='c2-machines', plugin_id='machines' WHERE id='old-kubernetes';
+ INSERT INTO managed_resources(id,workspace_id,name,kind,provider,plugin_id,plugin_version,spec,operation_id) VALUES('harbor-a','ws_default','a','harbor','proxmox','test','1','{}','owner-storage'),('harbor-b','ws_default','b','harbor','proxmox','test','1','{}','owner-platform');
+ INSERT INTO managed_resource_dependencies(resource_id,depends_on_id,relation) VALUES('cluster','harbor-a','registry'),('cluster','harbor-b','registry');`)
+	lifecycle := func(suffix, plugin string) (domain.Pipeline, domain.PipelineRun) {
+		p := domain.Pipeline{ID: "p-" + suffix, WorkspaceID: "ws_default", Name: suffix, Hash: strings.Repeat("b", 64), Validation: domain.ValidationReport{Valid: true}}
+		r := domain.PipelineRun{ID: "r-" + suffix, PipelineID: p.ID, WorkspaceID: p.WorkspaceID, Name: suffix, PipelineHash: p.Hash, Stages: []domain.PipelineRunStage{
+			{ID: suffix + "1", Position: 1, StageID: "cleanup-c1-machines", PluginID: "machines", Title: "cleanup"},
+			{ID: suffix + "2", Position: 2, StageID: "c1-machines", PluginID: plugin, Title: "machines"},
+		}}
+		return p, r
+	}
+	// The stage that takes over must be of the same kind.
+	p, r := lifecycle("other", "platform")
+	if err := store.CreateManagedClusterMemberRemoval(ctx, "cluster", "provision", json.RawMessage("{}"), p, r, map[string]string{"c1-machines": "c2-machines"}, []string{"harbor-b"}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("reused a stage of another plugin: %v", err)
+	}
+	p, r = lifecycle("removal", "machines")
+	if err := store.CreateManagedClusterMemberRemoval(ctx, "cluster", "provision", json.RawMessage(`{"members":["b"]}`), p, r, map[string]string{"c1-machines": "c2-machines"}, []string{"harbor-b"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.GetPipelineRun(ctx, r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// owner-kubernetes is the operation that ran the former second cluster's stage.
+	if got.Stages[0].OperationID != "" || got.Stages[1].OperationID != "owner-kubernetes" || got.Stages[1].Status != "succeeded" {
+		t.Fatalf("stages %+v", got.Stages)
+	}
+	var dependencies string
+	if err := store.pool.QueryRow(ctx, `SELECT string_agg(depends_on_id, ',') FROM managed_resource_dependencies WHERE resource_id='cluster'`).Scan(&dependencies); err != nil || dependencies != "harbor-b" {
+		t.Fatalf("dependencies %q %v", dependencies, err)
+	}
+}

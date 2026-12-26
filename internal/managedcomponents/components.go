@@ -10,7 +10,7 @@ const (
 	MonAgentName       = "mon-agent"
 	MonAgentVersion    = "v0.0.13"
 	MentatName         = "mentat"
-	MentatVersion      = "v0.3.11"
+	MentatVersion      = "v0.3.12"
 	// node-bench measures the nodes of a cluster for its benchmark.
 	NodeBenchName        = "node-bench"
 	NodeBenchVersion     = "v0.1.2"

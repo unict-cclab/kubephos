@@ -527,7 +527,26 @@ func (s *Store) CreateManagedClusterMemberAddition(ctx context.Context, resource
 	if len(reusedStages) == 0 {
 		return ErrConflict
 	}
-	return s.createManagedResourceRecreationWithDependencies(ctx, clusterKinds, resourceID, expectedRunID, desiredSpec, pipeline, run, false, reusedStages, dependencies)
+	return s.createManagedResourceRecreationWithDependencies(ctx, clusterKinds, resourceID, expectedRunID, desiredSpec, pipeline, run, false, sameStages(reusedStages), dependencies, nil)
+}
+
+// CreateManagedClusterMemberRemoval queues a workflow without one cluster of the environment.
+// reusedStages maps each reused stage of the new workflow to the completed stage it takes
+// over, because the clusters after the removed one are renumbered. The environment then
+// depends only on the resources in dependsOn, which its remaining clusters use.
+func (s *Store) CreateManagedClusterMemberRemoval(ctx context.Context, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun, reusedStages map[string]string, dependsOn []string) error {
+	if len(reusedStages) == 0 || len(dependsOn) == 0 {
+		return ErrConflict
+	}
+	return s.createManagedResourceRecreationWithDependencies(ctx, clusterKinds, resourceID, expectedRunID, desiredSpec, pipeline, run, false, reusedStages, nil, dependsOn)
+}
+
+func sameStages(stages []string) map[string]string {
+	result := make(map[string]string, len(stages))
+	for _, stage := range stages {
+		result[stage] = stage
+	}
+	return result
 }
 
 // clusterBusyQuery tells whether cluster $1 runs a lifecycle operation (queued $2 or
@@ -548,10 +567,10 @@ const clusterBusyQuery = `
 	)`
 
 func (s *Store) createManagedResourceRecreation(ctx context.Context, kinds []string, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun, reuseCompleted bool, reusedStages []string) error {
-	return s.createManagedResourceRecreationWithDependencies(ctx, kinds, resourceID, expectedRunID, desiredSpec, pipeline, run, reuseCompleted, reusedStages, nil)
+	return s.createManagedResourceRecreationWithDependencies(ctx, kinds, resourceID, expectedRunID, desiredSpec, pipeline, run, reuseCompleted, sameStages(reusedStages), nil, nil)
 }
 
-func (s *Store) createManagedResourceRecreationWithDependencies(ctx context.Context, kinds []string, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun, reuseCompleted bool, reusedStages []string, dependencies []domain.ManagedResourceDependency) error {
+func (s *Store) createManagedResourceRecreationWithDependencies(ctx context.Context, kinds []string, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun, reuseCompleted bool, reusedStages map[string]string, dependencies []domain.ManagedResourceDependency, onlyDependsOn []string) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -599,20 +618,25 @@ func (s *Store) createManagedResourceRecreationWithDependencies(ctx context.Cont
 		return err
 	}
 	if len(reusedStages) > 0 {
+		stages, completed := []string{}, []string{}
+		for stage, source := range reusedStages {
+			stages, completed = append(stages, stage), append(completed, source)
+		}
 		command, err := tx.Exec(ctx, `
    UPDATE pipeline_run_stages current SET status=old.status, operation_id=old.operation_id,
      spec=old.spec, started_at=old.started_at, completed_at=old.completed_at
-   FROM pipeline_run_stages old JOIN operations op ON op.id=old.operation_id
-   WHERE current.run_id=$1 AND old.run_id=$2 AND current.stage_id=old.stage_id
-     AND current.stage_id = ANY($4)
+   FROM unnest($4::text[], $5::text[]) AS reuse(stage_id, completed_id)
+   JOIN pipeline_run_stages old ON old.run_id=$2 AND old.stage_id=reuse.completed_id
+   JOIN operations op ON op.id=old.operation_id
+   WHERE current.run_id=$1 AND current.stage_id=reuse.stage_id
      AND current.plugin_id=old.plugin_id AND old.status='succeeded'
      AND op.status='succeeded' AND op.workspace_id=$3
-  `, run.ID, expectedRunID, pipeline.WorkspaceID, reusedStages)
+  `, run.ID, expectedRunID, pipeline.WorkspaceID, stages, completed)
 		if err != nil {
 			return err
 		}
 		var required int64
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM pipeline_run_stages WHERE run_id=$1 AND stage_id = ANY($2)`, run.ID, reusedStages).Scan(&required); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM pipeline_run_stages WHERE run_id=$1 AND stage_id = ANY($2)`, run.ID, stages).Scan(&required); err != nil {
 			return err
 		}
 		if command.RowsAffected() != required {
@@ -656,6 +680,11 @@ func (s *Store) createManagedResourceRecreationWithDependencies(ctx context.Cont
 			INSERT INTO managed_resource_dependencies (resource_id, depends_on_id, relation)
 			VALUES ($1, $2, $3) ON CONFLICT DO NOTHING
 		`, dependency.ResourceID, dependency.DependsOnID, dependency.Relation); err != nil {
+			return err
+		}
+	}
+	if len(onlyDependsOn) > 0 {
+		if _, err := tx.Exec(ctx, `DELETE FROM managed_resource_dependencies WHERE resource_id = $1 AND depends_on_id <> ALL($2)`, resourceID, onlyDependsOn); err != nil {
 			return err
 		}
 	}

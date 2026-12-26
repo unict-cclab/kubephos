@@ -174,7 +174,7 @@ spec:
               x-kubephos-artifact-version: v1alpha1
   runtime:
     executable: load-session-plugin
-    timeout: 3h
+    timeout: 8h
   artifacts:
     inputs:
     - type: ClusterConnection

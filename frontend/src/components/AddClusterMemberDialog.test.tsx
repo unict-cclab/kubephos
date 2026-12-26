@@ -2,7 +2,7 @@ import {request} from '../api'
 import {fireEvent, render, screen, waitFor} from '@testing-library/react'
 import {beforeAll, describe, expect, it, vi} from 'vitest'
 import {ClusterMaintenance} from './ClusterMaintenance'
-import {canAddClusterMember, memberDefaults} from './AddClusterMemberDialog'
+import {AddClusterMemberDialog, canAddClusterMember, memberDefaults} from './AddClusterMemberDialog'
 import type {Connection, ManagedResource, PipelineRun, Session} from '../types'
 beforeAll(() => {HTMLDialogElement.prototype.showModal = function() {this.setAttribute('open', '')}; HTMLDialogElement.prototype.close = function() {this.removeAttribute('open')}})
 vi.mock('../api', () => ({request: vi.fn(() => Promise.resolve({}))}))
@@ -39,6 +39,30 @@ describe('Adding a cluster to a multi cluster environment', () => {
     const body = JSON.parse(String(vi.mocked(request).mock.calls.at(-1)![1]!.body))
     expect(body).toMatchObject({name: 'ms-01-cluster-07', clusterId: 7, podCIDR: '10.70.0.0/16', connectionId: 'pve', templateId: 'tpl-pve', harborId: 'harbor-pve', nfsId: 'nfs-pve', baseVMID: 700, addressStart: '192.168.175.20'})
     expect(body.machineNodes['ms-01-cluster-07-control-plane-1']).toBe('pve3')
+  })
+  it('copies the settings of another cluster and keeps the placement under a new name', async () => {
+    vi.mocked(request).mockClear()
+    const small = {cores: 2, memoryMiB: 4096, diskGiB: 20}
+    const milano = {name: 'ms-01-cloud-it', clusterId: 9, podCIDR: '10.72.0.0/16', serviceCIDR: '10.136.0.0/16', connectionId: 'pve', templateId: 'tpl-pve', controlPlanes: 1, controlPlaneCapacity: small, managementPool: {name: 'management', count: 1, zones: ['ms-01-cloud-it'], capacity: small}, applicationPools: [{name: 'app', count: 1, zones: ['ms-01-cloud-it'], capacity: {cores: 26, memoryMiB: 40960, diskGiB: 100}, labels: {tier: 'cloud'}}], machineNodes: {'ms-01-cloud-it-app-1': 'pve4'}, machineStorages: {'ms-01-cloud-it-app-1': 'fast'}}
+    const withCloud = {...environment, spec: {...environment.spec, members: [...members, milano]}} as unknown as ManagedResource
+    render(<AddClusterMemberDialog resource={withCloud} session={session} connections={connections} resources={resources} onClose={() => {}} onQueued={() => {}} />)
+    fireEvent.change(screen.getByLabelText('Copy settings from'), {target: {value: 'ms-01-cloud-it'}})
+    fireEvent.change(screen.getAllByLabelText('Name')[0], {target: {value: 'ms-01-cloud-se'}})
+    expect(screen.getByLabelText('Proxmox connection')).toHaveValue('pve')
+    fireEvent.click(screen.getByRole('button', {name: 'Continue'}))
+    fireEvent.change(screen.getByLabelText('First VM ID'), {target: {value: '700'}})
+    fireEvent.change(screen.getByLabelText('First node IP'), {target: {value: '192.168.175.20'}})
+    fireEvent.change(screen.getByLabelText('Gateway'), {target: {value: '192.168.175.254'}})
+    for (let step = 0; step < 3; step++) fireEvent.click(screen.getByRole('button', {name: 'Continue'}))
+    fireEvent.click(screen.getByRole('button', {name: 'Add cluster'}))
+    await waitFor(() => expect(request).toHaveBeenCalledWith('/kubernetes-clusters/env/members', expect.anything(), 'token'))
+    const body = JSON.parse(String(vi.mocked(request).mock.calls.at(-1)![1]!.body))
+    expect(body).toMatchObject({name: 'ms-01-cloud-se', connectionId: 'pve', templateId: 'tpl-pve', baseVMID: 700, machineStorages: {'ms-01-cloud-se-app-1': 'fast'}})
+    expect(body.clusterId).not.toBe(9)
+    expect(body.podCIDR).not.toBe('10.72.0.0/16')
+    expect(body.applicationPools).toHaveLength(1)
+    expect(body.applicationPools[0]).toMatchObject({name: 'app', count: 1, capacity: {cores: 26, memoryMiB: 40960, diskGiB: 100}, labels: {tier: 'cloud'}})
+    expect(body.machineNodes).toMatchObject({'ms-01-cloud-se-app-1': 'pve4', 'ms-01-cloud-se-control-plane-1': 'pve3'})
   })
   it('offers to discard only a failed addition', () => {
     const failed = {...environment, status: 'maintenance-failed', recreationPipelineRunId: 'run'} as ManagedResource

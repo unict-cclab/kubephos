@@ -88,6 +88,26 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
+      # The simulator follows the versions of KubePhos, in the same package.
+      - name: Simulator metadata
+        id: simulator
+        uses: docker/metadata-action@v6.2.0
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          flavor: |
+            suffix=-simulator,onlatest=true
+          tags: |
+            type=ref,event=tag
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
+
+      - name: Build and push the simulator
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: simulator/engine
+          push: true
+          tags: ${{ steps.simulator.outputs.tags }}
+          labels: ${{ steps.simulator.outputs.labels }}
+
   build-and-push-components:
     runs-on: ubuntu-latest
     permissions:

@@ -489,3 +489,24 @@ databaseChangeLog:
             path: changes/068-alert-rules.sql
             relativeToChangelogFile: true
             splitStatements: false
+  - changeSet:
+      id: 069-simulations
+      author: kubephos
+      changes:
+        - sqlFile:
+            path: changes/069-simulations.sql
+            relativeToChangelogFile: true
+  - changeSet:
+      id: 070-simulator-profiles
+      author: kubephos
+      changes:
+        - sqlFile:
+            path: changes/070-simulator-profiles.sql
+            relativeToChangelogFile: true
+  - changeSet:
+      id: 071-simulator-calibrations
+      author: kubephos
+      changes:
+        - sqlFile:
+            path: changes/071-simulator-calibrations.sql
+            relativeToChangelogFile: true

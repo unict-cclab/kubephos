@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"net/http"
 	"slices"
@@ -87,52 +88,54 @@ func (s *Server) createExperimentExecution(response http.ResponseWriter, request
 		s.executeExperimentSuite(response, request, experimentSuiteInput{Name: input.Name, Description: configuration.Description, Variants: definition.Variants, Runs: definition.Runs, ScheduledFor: input.ScheduledFor, RestSecondsBetweenTrials: definition.RestSecondsBetweenTrials, FirstTrialPilot: definition.FirstTrialPilot, ManualStartScope: definition.ManualStartScope, trialScheduleInput: input.trialScheduleInput}, configuration)
 		return
 	}
+	created, failure := s.queueExperiment(request.Context(), user, configuration, input)
+	if failure != nil {
+		failure.write(response)
+		return
+	}
+	writeJSON(response, http.StatusCreated, created)
+}
+
+// queueExperiment checks a single configuration again and queues its runs.
+func (s *Server) queueExperiment(ctx context.Context, user domain.User, configuration domain.ExperimentConfiguration, input experimentExecutionInput) (domain.Experiment, *managedOperationFailure) {
 	var definition experimentConfigurationDefinitionInput
 	if err := json.Unmarshal(configuration.Definition, &definition); err != nil {
-		writeError(response, http.StatusConflict, "invalid_snapshot", "The saved experiment configuration is invalid.")
-		return
+		return domain.Experiment{}, &managedOperationFailure{status: http.StatusConflict, code: "invalid_snapshot", message: "The saved experiment configuration is invalid."}
 	}
 	schedule, err := input.trialScheduleInput.resolve(definition.RestSecondsBetweenTrials, definition.FirstTrialPilot, definition.ManualStartScope)
 	if err != nil {
-		writeError(response, http.StatusUnprocessableEntity, "invalid_trial_schedule", err.Error())
-		return
+		return domain.Experiment{}, &managedOperationFailure{status: http.StatusUnprocessableEntity, code: "invalid_trial_schedule", message: err.Error()}
 	}
-	revalidated, failure := s.validatedExperimentConfiguration(request.Context(), experimentConfigurationInput{
+	revalidated, failure := s.validatedExperimentConfiguration(ctx, experimentConfigurationInput{
 		WorkspaceID: configuration.WorkspaceID, ClusterResourceID: configuration.ClusterResourceID,
 		Name: configuration.Name, Description: configuration.Description, ApplicationRef: configuration.ApplicationRef, Definition: definition,
 	})
 	if failure != nil {
-		failure.write(response)
-		return
+		return domain.Experiment{}, failure
 	}
-	configuration, failure = s.persistRevalidatedExperimentConfiguration(request.Context(), configuration, revalidated)
+	configuration, failure = s.persistRevalidatedExperimentConfiguration(ctx, configuration, revalidated)
 	if failure != nil {
-		failure.write(response)
-		return
+		return domain.Experiment{}, failure
 	}
 	if err := json.Unmarshal(configuration.Definition, &definition); err != nil {
-		writeError(response, http.StatusConflict, "invalid_snapshot", "The refreshed experiment configuration is invalid.")
-		return
+		return domain.Experiment{}, &managedOperationFailure{status: http.StatusConflict, code: "invalid_snapshot", message: "The refreshed experiment configuration is invalid."}
 	}
-	pipelineDefinition, failure := s.experimentInstancePipeline(request.Context(), configuration, definition)
+	pipelineDefinition, failure := s.experimentInstancePipeline(ctx, configuration, definition)
 	if failure != nil {
-		failure.write(response)
-		return
+		return domain.Experiment{}, failure
 	}
-	validated, failure := s.validatedManagedPipeline(request.Context(), configuration.WorkspaceID, pipelineDefinition)
+	validated, failure := s.validatedManagedPipeline(ctx, configuration.WorkspaceID, pipelineDefinition)
 	if failure != nil {
-		failure.write(response)
-		return
+		return domain.Experiment{}, failure
 	}
 	instanceID := id.New("exp")
-	pipeline, err := s.store.CreatePipeline(request.Context(), domain.Pipeline{
+	pipeline, err := s.store.CreatePipeline(ctx, domain.Pipeline{
 		ID: id.New("pipe"), WorkspaceID: configuration.WorkspaceID, Name: input.Name + " · " + instanceID,
 		Description: "Immutable execution pipeline for " + configuration.Name,
 		Definition:  validated.Definition, Resolution: validated.Resolution, Validation: validated.Validation, Hash: validated.Hash,
 	})
 	if err != nil {
-		writeError(response, http.StatusInternalServerError, "database_error", "Could not save the validated execution pipeline.")
-		return
+		return domain.Experiment{}, &managedOperationFailure{status: http.StatusInternalServerError, code: "database_error", message: "Could not save the validated execution pipeline."}
 	}
 	variantID := id.New("variant")
 	manualStartScope := effectiveManualStartScope(schedule.ManualStartScope, definition.ManualStartScope)
@@ -166,12 +169,12 @@ func (s *Server) createExperimentExecution(response http.ResponseWriter, request
 		experiment.Variants[0].Trials = append(experiment.Variants[0].Trials, domain.ExperimentTrial{ID: trialID, VariantID: variantID, Position: slot.Position, Pilot: slot.Pilot, Status: domain.OperationQueued, PipelineRunID: run.ID})
 		runs[trialID] = run
 	}
-	created, err := s.store.CreatePipelineExperiment(request.Context(), experiment, runs)
+	created, err := s.store.CreatePipelineExperiment(ctx, experiment, runs)
 	if err != nil {
-		writeError(response, http.StatusInternalServerError, "database_error", "Could not queue the experiment.")
-		return
+		slog.Error("queue experiment", "error", err)
+		return domain.Experiment{}, &managedOperationFailure{status: http.StatusInternalServerError, code: "database_error", message: "Could not queue the experiment."}
 	}
-	writeJSON(response, http.StatusCreated, created)
+	return created, nil
 }
 
 type experimentSuiteInput struct {
@@ -403,6 +406,7 @@ func (s *Server) executeExperimentSuite(response http.ResponseWriter, request *h
 	}
 	created, err := s.store.CreatePipelineExperiment(request.Context(), experiment, runs)
 	if err != nil {
+		slog.Error("queue experiment suite", "error", err)
 		writeError(response, http.StatusInternalServerError, "database_error", "Could not queue the validated experiment suite.")
 		return
 	}

@@ -1612,10 +1612,10 @@ summary { color: var(--muted-foreground); font-size: 13px; font-weight: 500; cur
 .vm-placement-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding-top: 12px; }
 .vm-placement-pool { min-width: 0; margin: 0; border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px 16px; }
 .vm-placement-pool legend { padding: 0 6px; font-size: 14px; font-weight: 600; }
-.vm-placement-columns, .vm-placement-pool .vm-placement-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, min(40%, 220px)); align-items: center; gap: 16px; }
+.vm-placement-columns, .vm-placement-row { display: grid; grid-template-columns: minmax(0, 1fr) repeat(2, minmax(0, min(28%, 200px))); align-items: center; gap: 16px; }
 .vm-placement-columns { margin-bottom: 8px; color: var(--muted-foreground); font-size: 12px; }
 .vm-placement-columns > span { min-width: 0; overflow-wrap: anywhere; }
-.vm-placement-pool .vm-placement-row { min-width: 0; margin: 0; padding: 8px 0; }
+.vm-placement-row { min-width: 0; margin: 0; padding: 8px 0; }
 .vm-placement-row > span { min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
 .vm-placement-row input { min-width: 0; width: 100%; }
 

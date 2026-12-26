@@ -1,0 +1,331 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"net/http"
+	"os"
+	"strings"
+
+	"kubephos.dev/kubephos/internal/autoscalersource"
+	"kubephos.dev/kubephos/internal/catalog"
+	"kubephos.dev/kubephos/internal/domain"
+	"kubephos.dev/kubephos/internal/gitsource"
+	controller "kubephos.dev/kubephos/plugins/autoscalers/controller/runtime"
+	"kubephos.dev/kubephos/simulator"
+)
+
+const (
+	simulatorPath = "/api/v1/administration/simulator/"
+	hpaPluginID   = "io.kubephos.autoscaler.kubernetes.hpa"
+	// The plugins of a calibration run, with the HPA.
+	loadPluginID    = "io.kubephos.load.kubernetes.session"
+	metricsPluginID = "io.kubephos.metrics.prometheus.collect"
+	// workerRPS is what a load worker sends without slowing the requests down: the pages of the
+	// site advise the same (LoadGeneratorAdvice.tsx).
+	workerRPS = 150
+)
+
+// simulatorHandler serves the simulator, a beta, to administrators only.
+func simulatorHandler(handler http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if administrator(w, r) {
+			http.StripPrefix(strings.TrimSuffix(simulatorPath, "/"), handler).ServeHTTP(w, r)
+		}
+	})
+}
+
+// simulatorHost is what KubePhos lends to the simulator.
+type simulatorHost struct{ *Server }
+
+var _ simulator.Host = simulatorHost{}
+
+func (s simulatorHost) User(r *http.Request) string { return requestUser(r).ID }
+
+func (s simulatorHost) Autoscalers(ctx context.Context) ([]simulator.Option, error) {
+	strategies, err := s.store.ListCatalogStrategies(ctx)
+	options := []simulator.Option{}
+	for _, strategy := range strategies {
+		if strategy.Kind != "autoscaler" || strategy.Status != domain.OperationSucceeded {
+			continue
+		}
+		option := simulator.Option{ID: strategy.ID, Name: strategy.Name}
+		switch {
+		case strategy.PluginID == hpaPluginID:
+			option.Type = "Horizontal Pod Autoscaler"
+		case strategy.Source != nil:
+			option.Type = "Git repository"
+		default:
+			option.Type = "Container image"
+			option.Unavailable = "It runs from an image, which needs a real cluster."
+		}
+		options = append(options, option)
+	}
+	return options, err
+}
+
+// Prepare takes the default settings of the entry and, for a repository, the pinned commit
+// or the latest one of the branch.
+func (s simulatorHost) Prepare(ctx context.Context, id string) (autoscaler simulator.Autoscaler, commit string, err error) {
+	strategy, err := s.store.GetCatalogStrategy(ctx, id)
+	if err != nil {
+		return autoscaler, "", errors.New("it is no longer in the Catalog")
+	}
+	if strategy.Source == nil {
+		settings := simulator.HPA{CPUUtilization: 70, MinReplicas: 1, MaxReplicas: 10}
+		if json.Unmarshal(strategy.DefaultConfiguration, &settings) != nil || !settings.Valid() {
+			return autoscaler, "", errors.New("its default settings are invalid")
+		}
+		return simulator.Autoscaler{Name: strategy.Name, HPA: &settings}, "", nil
+	}
+	repository := gitsource.Repository{URL: strategy.Source.RepositoryURL}
+	if strategy.SourceTokenID != "" {
+		token, err := s.strategySourceToken(ctx, strategy)
+		if err != nil {
+			return autoscaler, "", errors.New("its access token could not be read")
+		}
+		repository.Token = token.Token
+	}
+	if commit = strategy.Source.Commit; commit == "" {
+		if commit, err = repository.Resolve(ctx, strategy.Source.Branch); err != nil {
+			return autoscaler, "", err
+		}
+	}
+	directory, err := os.MkdirTemp("", "kubephos-simulation-")
+	if err != nil {
+		return autoscaler, "", err
+	}
+	defer os.RemoveAll(directory)
+	if err := repository.Checkout(ctx, commit, directory); err != nil {
+		return autoscaler, "", err
+	}
+	descriptor, err := autoscalersource.Read(directory)
+	if err != nil {
+		return autoscaler, "", err
+	}
+	files, err := simulator.ReadCode(directory, descriptor.Spec.Build.Context)
+	if err != nil {
+		return autoscaler, "", err
+	}
+	settings := struct {
+		IntervalSeconds int    `json:"intervalSeconds"`
+		MinReplicas     int    `json:"minReplicas"`
+		MaxReplicas     int    `json:"maxReplicas"`
+		Parameters      string `json:"parameters"`
+	}{IntervalSeconds: descriptor.Spec.Defaults.IntervalSeconds}
+	if json.Unmarshal(strategy.DefaultConfiguration, &settings) != nil || settings.IntervalSeconds < 5 {
+		return autoscaler, "", errors.New("its default settings are invalid")
+	}
+	environment, err := controller.Environment(descriptor.ParameterDefaults(), settings.Parameters)
+	if err != nil {
+		return autoscaler, "", err
+	}
+	for name, value := range map[string]int{"KUBEPHOS_MIN_REPLICAS": settings.MinReplicas, "KUBEPHOS_MAX_REPLICAS": settings.MaxReplicas} {
+		if value != 0 {
+			environment[name] = fmt.Sprint(value)
+		}
+	}
+	return simulator.Autoscaler{Name: strategy.Name, Files: files, Environment: environment, Interval: settings.IntervalSeconds}, commit, nil
+}
+
+func (s simulatorHost) Applications(ctx context.Context) ([]simulator.Entry, error) {
+	catalogued, err := s.store.ListCatalogApplications(ctx)
+	applications := []simulator.Entry{}
+	for _, application := range catalogued {
+		if application.Enabled {
+			applications = append(applications, simulator.Entry{ID: application.ID, Name: application.Name, NeedsIstio: needsIstio(application.ID)})
+		}
+	}
+	return applications, err
+}
+
+func (s simulatorHost) Clusters(ctx context.Context) ([]simulator.Cluster, error) {
+	resources, err := s.store.ListManagedResources(ctx, "kubernetes-cluster")
+	clusters := []simulator.Cluster{}
+	for _, resource := range resources {
+		if hardware, ok := simulatorHardware(resource); ok && resource.Status != "deleted" {
+			clusters = append(clusters, simulator.Cluster{ID: resource.ID, Name: resource.Name, Ready: resource.Status == "ready", Hardware: hardware})
+		}
+	}
+	return clusters, err
+}
+
+// simulatorHardware is the size of the application nodes of a cluster. Multi-cluster
+// environments cannot be simulated.
+func simulatorHardware(resource domain.ManagedResource) (simulator.Hardware, bool) {
+	var spec managedKubernetesClusterInput
+	if json.Unmarshal(resource.Spec, &spec) != nil || len(spec.Members) > 0 {
+		return simulator.Hardware{}, false
+	}
+	hardware := simulator.Hardware{}
+	for _, pool := range spec.ApplicationPools {
+		hardware.Nodes += pool.Count
+		hardware.Cores += float64(pool.Count * pool.Capacity.Cores)
+		hardware.MemoryGiB += float64(pool.Count*pool.Capacity.MemoryMiB) / 1024
+	}
+	return hardware, hardware.Cores > 0 && hardware.MemoryGiB > 0
+}
+
+// RunData reads what the metrics collector kept for the simulator in a result.
+func (s simulatorHost) RunData(ctx context.Context, artifactID string) (string, json.RawMessage, error) {
+	artifact, err := s.store.GetArtifact(ctx, artifactID)
+	if err != nil {
+		return "", nil, err
+	}
+	raw, err := s.readArtifactPayload(ctx, artifact)
+	if err != nil {
+		return "", nil, err
+	}
+	var dataset struct {
+		Spec struct {
+			ApplicationRef string          `json:"applicationRef"`
+			Calibration    json.RawMessage `json:"calibration"`
+			Problem        string          `json:"calibrationProblem"`
+		} `json:"spec"`
+	}
+	if err := json.Unmarshal(raw, &dataset); err != nil {
+		return "", nil, err
+	}
+	applicationID, err := catalog.ParseReference(dataset.Spec.ApplicationRef)
+	if err == nil && dataset.Spec.Problem != "" {
+		return applicationID, nil, simulator.Problem{Status: http.StatusUnprocessableEntity, Code: "no_calibration_data", Message: "The metrics collector could not measure it: " + dataset.Spec.Problem + "."}
+	}
+	if err != nil || len(dataset.Spec.Calibration) == 0 || string(dataset.Spec.Calibration) == "null" {
+		return applicationID, nil, nil
+	}
+	if needsIstio(applicationID) {
+		if err := s.checkIstio(ctx, artifactID, applicationID); err != nil {
+			return applicationID, nil, err
+		}
+	}
+	return applicationID, dataset.Spec.Calibration, nil
+}
+
+// StartCalibration runs an experiment made only for the simulator. Its configuration is not
+// saved, so that it does not mix with those of the users.
+func (s simulatorHost) StartCalibration(r *http.Request, run simulator.CalibrationRun) (string, error) {
+	configuration, failure := s.calibrationConfiguration(r.Context(), run)
+	if failure == nil {
+		var experiment domain.Experiment
+		experiment, failure = s.queueExperiment(r.Context(), requestUser(r), configuration, experimentExecutionInput{Name: configuration.Name, Runs: run.Runs})
+		if failure == nil {
+			return experiment.ID, nil
+		}
+	}
+	return "", simulator.Problem{Status: failure.status, Code: failure.code, Message: failure.message}
+}
+
+// calibrationConfiguration deploys the application as its latest configuration does, on the
+// same cluster when there is one, or else with its defaults: its settings change how it
+// performs. The load, the metrics and the autoscaler are those of the calibration.
+func (s simulatorHost) calibrationConfiguration(ctx context.Context, run simulator.CalibrationRun) (domain.ExperimentConfiguration, *managedOperationFailure) {
+	none := domain.ExperimentConfiguration{}
+	cluster, err := s.store.GetManagedResource(ctx, run.Cluster.ID)
+	if err != nil {
+		return none, &managedOperationFailure{status: http.StatusConflict, code: "cluster_not_ready", message: "The cluster must be ready."}
+	}
+	application, err := s.store.GetCatalogApplication(ctx, run.ApplicationID)
+	if err != nil {
+		return none, &managedOperationFailure{status: http.StatusUnprocessableEntity, code: "invalid_application", message: "Select an enabled application from the catalog."}
+	}
+	configurations, err := s.store.ListExperimentConfigurationsVisibleToUser(ctx, "")
+	if err != nil {
+		return none, &managedOperationFailure{status: http.StatusInternalServerError, code: "database_error", message: "Could not read the experiment configurations."}
+	}
+	definition := latestDefinition(configurations, cluster, application.Reference)
+	var descriptor catalog.Descriptor
+	if err := json.Unmarshal(application.Descriptor, &descriptor); err != nil {
+		return none, &managedOperationFailure{status: http.StatusConflict, code: "invalid_application", message: "The description of " + application.Name + " is invalid."}
+	}
+	if needsIstio(application.ID) {
+		if failure := requireIstio(&definition, cluster, descriptor); failure != nil {
+			return none, failure
+		}
+	}
+	if definition.Components, err = calibrationComponents(definition.Components, descriptor, run); err != nil {
+		return none, &managedOperationFailure{status: http.StatusConflict, code: "invalid_application", message: application.Name + " cannot calibrate the simulator: " + err.Error() + "."}
+	}
+	name := []rune("Simulator calibration · " + cluster.Name + " · " + application.Name)
+	configuration, failure := s.validatedExperimentConfiguration(ctx, experimentConfigurationInput{
+		WorkspaceID: cluster.WorkspaceID, ClusterResourceID: cluster.ID, ApplicationRef: application.Reference, Definition: definition,
+		Name:        string(name[:min(120, len(name))]),
+		Description: "Started from the Simulator page, only to calibrate the simulator for this cluster.",
+	})
+	// The configuration is never saved, so its experiment must not refer to it.
+	configuration.ID = ""
+	return configuration, failure
+}
+
+// latestDefinition is how the application was last configured, on the cluster if it was ever
+// used there. It is empty when it never was.
+func latestDefinition(configurations []domain.ExperimentConfiguration, cluster domain.ManagedResource, applicationRef string) experimentConfigurationDefinitionInput {
+	var latest *domain.ExperimentConfiguration
+	var definition experimentConfigurationDefinitionInput
+	for index := range configurations {
+		candidate := &configurations[index]
+		if candidate.Kind == "suite" || candidate.ApplicationRef != applicationRef || candidate.WorkspaceID != cluster.WorkspaceID {
+			continue
+		}
+		here, before := candidate.ClusterResourceID == cluster.ID, latest != nil && latest.ClusterResourceID == cluster.ID
+		if latest != nil && (before && !here || before == here && !candidate.UpdatedAt.After(latest.UpdatedAt)) {
+			continue
+		}
+		var found experimentConfigurationDefinitionInput
+		if json.Unmarshal(candidate.Definition, &found) != nil || found.DestinationMode == "external" {
+			continue
+		}
+		latest, definition = candidate, found
+	}
+	if latest != nil && latest.ClusterResourceID != cluster.ID {
+		definition.ApplicationPlacement = nil // Its nodes are of another cluster.
+	}
+	definition.TwoPhaseStart, definition.ManualStartScope, definition.FirstTrialPilot, definition.RestSecondsBetweenTrials = false, "", false, 0
+	return definition
+}
+
+// calibrationComponents makes the autoscaler, the load and the metrics of a calibration. Of
+// the components of a configuration it keeps the mix of the requests and which services scale.
+func calibrationComponents(components []experimentConfigurationComponentInput, application catalog.Descriptor, run simulator.CalibrationRun) ([]experimentConfigurationComponentInput, error) {
+	if len(application.Spec.Interface.LoadScenarios) == 0 {
+		return nil, errors.New("it has no load scenario")
+	}
+	scaler := experimentConfigurationComponentInput{ID: "calibration-hpa", PluginID: hpaPluginID, Capability: "autoscaler.kubernetes.install",
+		Configuration: marshalRaw(map[string]any{"cpuUtilization": run.HPA.CPUUtilization, "minReplicas": run.HPA.MinReplicas, "maxReplicas": run.HPA.MaxReplicas, "targetOverrides": "{}"})}
+	scenario, weights := application.Spec.Interface.LoadScenarios[0].ID, json.RawMessage(nil)
+	for _, component := range components {
+		switch {
+		case component.Capability == "load.session.control":
+			var used struct {
+				ScenarioID  string          `json:"scenarioId"`
+				TaskWeights json.RawMessage `json:"taskWeights"`
+			}
+			if json.Unmarshal(component.Configuration, &used) == nil && used.ScenarioID != "" {
+				scenario, weights = used.ScenarioID, used.TaskWeights
+			}
+		case strings.HasPrefix(component.Capability, "autoscaler."):
+			scaler.Targets = component.Targets
+		}
+	}
+	high, steps := 0.0, []map[string]any{}
+	for _, phase := range run.Phases {
+		high = max(high, phase.From, phase.To)
+		if phase.From == phase.To {
+			steps = append(steps, map[string]any{"type": "constant", "durationSeconds": 60 * phase.Minutes, "rps": phase.From})
+		} else {
+			steps = append(steps, map[string]any{"type": "exponential", "durationSeconds": 60 * phase.Minutes, "startRps": phase.From, "endRps": phase.To, "curve": 0})
+		}
+	}
+	load := map[string]any{"scenarioId": scenario, "action": "start", "steps": steps, "warmupSeconds": 60, "drainSeconds": 30,
+		"replicas": min(100, int(math.Ceil(high/workerRPS))), "maxUsers": 1000, "spawnRate": 50}
+	if len(weights) > 0 && string(weights) != "null" {
+		load["taskWeights"] = weights
+	}
+	return []experimentConfigurationComponentInput{
+		scaler,
+		{ID: "calibration-load", PluginID: loadPluginID, Capability: "load.session.control", Configuration: marshalRaw(load)},
+		{ID: "calibration-metrics", PluginID: metricsPluginID, Capability: "metrics.timeseries.collect", Configuration: marshalRaw(map[string]any{"window": "1h", "resolution": "30s"})},
+	}, nil
+}

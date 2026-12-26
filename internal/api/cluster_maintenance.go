@@ -4,9 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/netip"
 	"reflect"
+	"slices"
+	"strings"
 	"time"
 
 	"kubephos.dev/kubephos/internal/domain"
@@ -16,13 +19,30 @@ import (
 )
 
 type clusterMaintenanceInput struct {
-	PoolSettings     *[]poolSettingsUpdate  `json:"poolSettings,omitempty"`
-	UpdatedAt        *time.Time             `json:"updatedAt,omitempty"`
-	ApplicationPools []managedNodePoolInput `json:"applicationPools"`
-	MachineNodes     map[string]string      `json:"machineNodes"`
-	NewVMIDStart     int                    `json:"newVMIDStart"`
-	NewAddressStart  string                 `json:"newAddressStart"`
+	PoolSettings *[]poolSettingsUpdate `json:"poolSettings,omitempty"`
+	UpdatedAt    *time.Time            `json:"updatedAt,omitempty"`
+	clusterTopologyChange
+	// Members changes the topology of the named clusters of a multi cluster environment.
+	Members []memberTopologyChange `json:"members,omitempty"`
 }
+
+// clusterTopologyChange is the desired placement and capacity of one cluster's VMs. Omitted
+// capacities and storages stay as they are.
+type clusterTopologyChange struct {
+	ApplicationPools     []managedNodePoolInput  `json:"applicationPools"`
+	ControlPlaneCapacity *managedMachineCapacity `json:"controlPlaneCapacity,omitempty"`
+	ManagementCapacity   *managedMachineCapacity `json:"managementCapacity,omitempty"`
+	MachineNodes         map[string]string       `json:"machineNodes"`
+	MachineStorages      map[string]string       `json:"machineStorages,omitempty"`
+	NewVMIDStart         int                     `json:"newVMIDStart"`
+	NewAddressStart      string                  `json:"newAddressStart"`
+}
+
+type memberTopologyChange struct {
+	Name string `json:"name"`
+	clusterTopologyChange
+}
+
 type maintenanceMachine struct {
 	VMID      int    `json:"vmid"`
 	Name      string `json:"name"`
@@ -31,14 +51,26 @@ type maintenanceMachine struct {
 	Cores     int    `json:"cores"`
 	MemoryMiB int    `json:"memoryMiB"`
 	DiskGiB   int    `json:"diskGiB"`
+	Storage   string `json:"storage,omitempty"`
 }
 
-// Preserve the identity and capacity of retained nodes. Only new application
-// nodes receive an address and VMID from the explicitly selected allocation.
-func maintenanceMachines(saved managedKubernetesClusterInput, input clusterMaintenanceInput, previous []maintenanceMachine, defaultNode string) (managedKubernetesClusterInput, []maintenanceMachine, error) {
+// Preserve the identity of retained nodes: they may change server, storage and capacity,
+// but their disks never shrink. Only new application nodes receive an address and VMID
+// from the explicitly selected allocation.
+func maintenanceMachines(saved managedKubernetesClusterInput, input clusterTopologyChange, previous []maintenanceMachine, defaultNode string) (managedKubernetesClusterInput, []maintenanceMachine, error) {
 	desired := saved
-	desired.ApplicationPools = input.ApplicationPools
-	desired.MachineNodes = input.MachineNodes
+	desired.ApplicationPools = slices.Clone(input.ApplicationPools)
+	if input.ControlPlaneCapacity != nil {
+		desired.ControlPlaneCapacity = *input.ControlPlaneCapacity
+	}
+	if input.ManagementCapacity != nil {
+		desired.ManagementPool.Capacity = *input.ManagementCapacity
+	}
+	for _, protected := range []struct{ saved, desired managedMachineCapacity }{{saved.ControlPlaneCapacity, desired.ControlPlaneCapacity}, {saved.ManagementPool.Capacity, desired.ManagementPool.Capacity}} {
+		if protected.saved != protected.desired && !validManagedCapacity(protected.desired, protected.saved.DiskGiB) {
+			return desired, nil, errChangedCapacity
+		}
+	}
 	seen := map[string]bool{"control-plane": true, saved.ManagementPool.Name: true}
 	oldPools := map[string]managedNodePoolInput{}
 	for _, p := range saved.ApplicationPools {
@@ -54,8 +86,11 @@ func maintenanceMachines(saved managedKubernetesClusterInput, input clusterMaint
 			return desired, nil, errors.New("Application pools require unique names, a positive node count and valid zones.")
 		}
 		if old, ok := oldPools[p.Name]; ok {
-			if old.Capacity != p.Capacity || !reflect.DeepEqual(old.Zones, p.Zones) {
-				return desired, nil, errors.New("Existing pool capacity and zones must remain unchanged during node maintenance.")
+			if !reflect.DeepEqual(old.Zones, p.Zones) {
+				return desired, nil, errors.New("The zones of an existing pool must remain unchanged during node maintenance.")
+			}
+			if old.Capacity != p.Capacity && !validManagedCapacity(p.Capacity, old.Capacity.DiskGiB) {
+				return desired, nil, errChangedCapacity
 			}
 		} else if !validManagedCapacity(p.Capacity, 8) {
 			return desired, nil, errors.New("Select valid capacity for each new application pool.")
@@ -66,9 +101,32 @@ func maintenanceMachines(saved managedKubernetesClusterInput, input clusterMaint
 	if total > 12 {
 		return desired, nil, errors.New("A cluster can contain at most 12 machines.")
 	}
+	names := managedClusterMachineNames(desired)
+	// A retained VM without an explicit server stays where it is.
+	desired.MachineNodes = maps.Clone(input.MachineNodes)
+	if desired.MachineNodes == nil {
+		desired.MachineNodes = map[string]string{}
+	}
+	for _, m := range previous {
+		if _, supplied := desired.MachineNodes[m.Name]; !supplied && slices.Contains(names, m.Name) {
+			desired.MachineNodes[m.Name] = m.Node
+		}
+	}
 	nodes, err := managedClusterMachineNodes(&desired, defaultNode)
 	if err != nil {
 		return desired, nil, err
+	}
+	desired.MachineStorages = maps.Clone(input.MachineStorages)
+	if desired.MachineStorages == nil {
+		desired.MachineStorages = maps.Clone(saved.MachineStorages)
+		maps.DeleteFunc(desired.MachineStorages, func(name, _ string) bool { return !slices.Contains(names, name) })
+	}
+	if _, err := managedClusterMachineStorages(&desired); err != nil {
+		return desired, nil, err
+	}
+	previous = slices.Clone(previous)
+	for index := range previous {
+		previous[index].Storage = saved.MachineStorages[previous[index].Name]
 	}
 	byName := map[string]maintenanceMachine{}
 	usedIDs := map[int]bool{}
@@ -78,11 +136,10 @@ func maintenanceMachines(saved managedKubernetesClusterInput, input clusterMaint
 		usedIDs[m.VMID] = true
 		usedIPs[m.Address] = true
 	}
-	names := managedClusterMachineNames(desired)
-	profiles := appendManagedMachineProfiles(nil, desired.ControlPlanes, desired.ControlPlaneCapacity)
-	profiles = appendManagedMachineProfiles(profiles, desired.ManagementPool.Count, desired.ManagementPool.Capacity)
-	for _, p := range desired.ApplicationPools {
-		profiles = appendManagedMachineProfiles(profiles, p.Count, p.Capacity)
+	profiles := managedClusterMachineProfiles(desired)
+	savedProfiles := map[string]managedMachineCapacity{}
+	for i, profile := range managedClusterMachineProfiles(saved) {
+		savedProfiles[managedClusterMachineNames(saved)[i]] = profile
 	}
 	nextID := input.NewVMIDStart
 	nextIP, _ := netip.ParseAddr(input.NewAddressStart)
@@ -105,7 +162,12 @@ func maintenanceMachines(saved managedKubernetesClusterInput, input clusterMaint
 			nextID++
 			nextIP = nextIP.Next()
 		}
+		// Older clusters may not have saved the capacity of every pool: change only what was asked.
+		if profiles[i] != savedProfiles[name] {
+			m.Cores, m.MemoryMiB, m.DiskGiB = profiles[i].Cores, profiles[i].MemoryMiB, profiles[i].DiskGiB
+		}
 		m.Node = nodes[i]
+		m.Storage = desired.MachineStorages[name]
 		result = append(result, m)
 	}
 	if reflect.DeepEqual(saved.ApplicationPools, desired.ApplicationPools) && reflect.DeepEqual(previous, result) {
@@ -139,7 +201,7 @@ func (s *Server) reconfigureKubernetesCluster(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if saved.Mode == "multi" {
-		writeError(w, 409, "multi_cluster_maintenance_unavailable", "Node maintenance is not available for multi cluster environments.")
+		s.reconfigureMultiCluster(w, r, resource, saved, input.Members)
 		return
 	}
 
@@ -149,65 +211,20 @@ func (s *Server) reconfigureKubernetesCluster(w http.ResponseWriter, r *http.Req
 		return
 	}
 	definition := clusterProvisioningStages(source.Definition)
-	var machineStage *domain.PipelineStage
-	for i := range definition.Stages {
-		if definition.Stages[i].ID == "machines" {
-			machineStage = &definition.Stages[i]
-		}
-	}
-	if machineStage == nil {
-		writeError(w, 409, "workflow_unavailable", "Machine workflow is unavailable.")
-		return
-	}
-	var topology map[string]any
-	if json.Unmarshal(machineStage.Spec, &topology) != nil {
-		writeError(w, 409, "workflow_unavailable", "Machine configuration is invalid.")
-		return
-	}
 	verified, failure := s.verifiedTopology(r.Context(), resource, "machines")
 	if failure != nil {
 		failure.write(w)
 		return
 	}
-	previous := verified.machines
-	node, _ := topology["node"].(string)
-	desired, machines, err := maintenanceMachines(saved, input, previous, node)
+	desired, machines, err := maintenanceMachines(saved, input.clusterTopologyChange, verified.machines, stageMachineNode(definition, "machines"))
 	if err != nil {
 		writeError(w, 422, "invalid_maintenance", err.Error())
 		return
 	}
-	verified.reconcile(topology, machines)
-	machineStage.Spec, _ = json.Marshal(topology)
-	machineStage.Title = "Reconcile VM placement and capacity"
-	pools := managedClusterNodePools(desired)
-	for i := range definition.Stages {
-		if definition.Stages[i].ID == "kubernetes" {
-			stage := &definition.Stages[i]
-			var spec map[string]any
-			if err := json.Unmarshal(stage.Spec, &spec); err != nil || spec == nil {
-				writeError(w, 409, "workflow_unavailable", "Kubernetes configuration is invalid.")
-				return
-			}
-			spec["reconcile"] = true
-			spec["previousMachineSetRef"] = verified.machineSet.ID
-			spec["nodePools"] = pools
-			spec["previousNodeSettings"] = managedApplicationNodeSettings(saved)
-			stage.Spec, _ = json.Marshal(spec)
-			stage.Title = "Reconcile Kubernetes nodes"
-		}
+	if definition, err = withTopologyMaintenance(definition, "", verified, saved, desired, machines, true); err != nil {
+		writeError(w, 409, "workflow_unavailable", err.Error())
+		return
 	}
-	prune := domain.PipelineStage{ID: "prune-machines", PluginID: machineStage.PluginID, Title: "Remove drained virtual machines", Bindings: []domain.PipelineBinding{{Path: "/readyClusterRef", FromStage: "kubernetes", FromOutput: "cluster-connection"}}}
-	topology["prune"] = true
-	topology["readyClusterRef"] = ""
-	prune.Spec, _ = json.Marshal(topology)
-	stages := []domain.PipelineStage{}
-	for _, stage := range definition.Stages {
-		stages = append(stages, stage)
-		if stage.ID == "kubernetes" {
-			stages = append(stages, prune)
-		}
-	}
-	definition.Stages = stages
 	validated, failure := s.validatedManagedPipeline(r.Context(), resource.WorkspaceID, definition)
 	if failure != nil {
 		failure.write(w)
@@ -230,6 +247,96 @@ func (s *Server) reconfigureKubernetesCluster(w http.ResponseWriter, r *http.Req
 		return
 	}
 	writeJSON(w, 202, updated)
+}
+
+// managedClusterMachineProfiles lists the capacity of each machine, in the order of its names.
+func managedClusterMachineProfiles(cluster managedKubernetesClusterInput) []managedMachineCapacity {
+	profiles := appendManagedMachineProfiles(nil, cluster.ControlPlanes, cluster.ControlPlaneCapacity)
+	profiles = appendManagedMachineProfiles(profiles, cluster.ManagementPool.Count, cluster.ManagementPool.Capacity)
+	for _, pool := range cluster.ApplicationPools {
+		profiles = appendManagedMachineProfiles(profiles, pool.Count, pool.Capacity)
+	}
+	return profiles
+}
+
+var errChangedCapacity = errors.New("Changed capacity must be within the supported range, and disks cannot shrink.")
+
+const pruneStage = "prune-machines"
+
+// isPruneStage tells the stage that removes drained VMs, of a cluster or of a member (c2-...).
+func isPruneStage(id string) bool {
+	return id == pruneStage || strings.HasSuffix(id, "-"+pruneStage)
+}
+
+// stageMachineNode is the template's Proxmox server in a machine stage.
+func stageMachineNode(definition domain.PipelineDefinition, stageID string) string {
+	var spec struct {
+		Node string `json:"node"`
+	}
+	for _, stage := range definition.Stages {
+		if stage.ID == stageID {
+			_ = json.Unmarshal(stage.Spec, &spec)
+		}
+	}
+	return spec.Node
+}
+
+// withTopologyMaintenance turns the machine and Kubernetes stages of one cluster, whose
+// stage IDs start with prefix, into ones that bring its verified VMs to the planned ones.
+// With prune, a stage after them removes the VMs that are no longer planned.
+func withTopologyMaintenance(definition domain.PipelineDefinition, prefix string, verified verifiedTopology, saved, desired managedKubernetesClusterInput, machines []maintenanceMachine, prune bool) (domain.PipelineDefinition, error) {
+	stages := []domain.PipelineStage{}
+	var topology map[string]any
+	var machinePlugin string
+	reconciled := false
+	for _, stage := range definition.Stages {
+		switch stage.ID {
+		case prefix + "machines":
+			if json.Unmarshal(stage.Spec, &topology) != nil || topology == nil {
+				return definition, errors.New("Machine configuration is invalid.")
+			}
+			verified.reconcile(topology, machines)
+			machinePlugin = stage.PluginID
+			stage.Spec, _ = json.Marshal(topology)
+			stage.Title = maintenanceTitle(saved, prefix, "Reconcile VM placement and capacity")
+			// The VMs keep the access they were created with.
+			stage.Bindings = slices.DeleteFunc(slices.Clone(stage.Bindings), func(binding domain.PipelineBinding) bool { return binding.Path == "/machineAccessRef" })
+			stages = append(stages, stage)
+		case prefix + "kubernetes":
+			var spec map[string]any
+			if topology == nil || json.Unmarshal(stage.Spec, &spec) != nil || spec == nil {
+				return definition, errors.New("Kubernetes configuration is invalid.")
+			}
+			spec["reconcile"] = true
+			spec["previousMachineSetRef"] = verified.machineSet.ID
+			spec["nodePools"] = managedClusterNodePools(desired)
+			spec["previousNodeSettings"] = managedApplicationNodeSettings(saved)
+			stage.Spec, _ = json.Marshal(spec)
+			stage.Title = maintenanceTitle(saved, prefix, "Reconcile Kubernetes nodes")
+			stages = append(stages, stage)
+			reconciled = true
+			if prune {
+				topology["prune"] = true
+				topology["readyClusterRef"] = ""
+				raw, _ := json.Marshal(topology)
+				stages = append(stages, domain.PipelineStage{ID: prefix + pruneStage, PluginID: machinePlugin, Title: maintenanceTitle(saved, prefix, "Remove drained virtual machines"), Spec: raw, Bindings: []domain.PipelineBinding{{Path: "/readyClusterRef", FromStage: stage.ID, FromOutput: "cluster-connection"}}})
+			}
+		default:
+			stages = append(stages, stage)
+		}
+	}
+	if !reconciled {
+		return definition, errors.New("Machine workflow is unavailable.")
+	}
+	definition.Stages = stages
+	return definition, nil
+}
+
+func maintenanceTitle(cluster managedKubernetesClusterInput, prefix, title string) string {
+	if prefix == "" {
+		return title
+	}
+	return cluster.Name + " · " + title
 }
 
 func managedApplicationNodeSettings(input managedKubernetesClusterInput) map[string]placement.PoolSettings {

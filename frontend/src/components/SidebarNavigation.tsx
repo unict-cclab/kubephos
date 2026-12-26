@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react'
 import type {SidebarSection} from '../navigation'
 import type {View} from '../types'
+import {BetaBadge} from '../simulator/BetaBadge'
 
 // Counts attention items per view, such as open requests for administrators.
 function Badge({count}: {count?: number}) {
@@ -28,7 +29,7 @@ export function SidebarNavigation({sections, view, navigate, badges = {}, collap
   const toggle=()=>{if(collapsed){expandSidebar?.();setExpanded(previous=>({...previous,[section.id]:true}))}else setExpanded(previous=>({...previous,[section.id]:!open}))}
   return <div className={`app-nav-section${current?' is-open':''}${grouped&&current&&collapsed?' is-current':''}`} key={section.id}>
    <button type="button" title={collapsed?label:undefined} className={`app-nav-link app-nav-section-link${!grouped&&current?' active':''}`} aria-expanded={grouped?open:undefined} aria-controls={grouped&&!collapsed?`nav-${section.id}`:undefined} aria-current={!grouped&&current?'page':undefined} onClick={()=>grouped?toggle():navigate(first.view)}><NavigationIcon view={iconView}/><span>{label}</span>{(!grouped||!open)&&<Badge count={section.items.reduce((total,item)=>total+(badges[item.view]??0),0)}/>}{grouped&&<svg className={`app-nav-chevron${open?' expanded':''}`} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>}</button>
-   {grouped&&<div id={`nav-${section.id}`} className="app-nav-pages" hidden={!open}>{section.items.map(item=>{const active=view===item.view&&(!item.hash||hash===item.hash||hash==='infrastructure'&&item.hash==='infrastructure/connections');return <button type="button" key={item.hash??item.view} className={`app-nav-link${active?' active':''}`} aria-current={active?'page':undefined} onClick={()=>item.hash?navigate(item.view,item.hash):navigate(item.view)}><span>{item.label}</span><Badge count={badges[item.view]}/></button>})}</div>}
+   {grouped&&<div id={`nav-${section.id}`} className="app-nav-pages" hidden={!open}>{section.items.map(item=>{const active=view===item.view&&(!item.hash||hash===item.hash||hash==='infrastructure'&&item.hash==='infrastructure/connections');return <button type="button" key={item.hash??item.view} className={`app-nav-link${active?' active':''}`} aria-current={active?'page':undefined} onClick={()=>item.hash?navigate(item.view,item.hash):navigate(item.view)}><span>{item.label}</span>{item.beta&&<BetaBadge/>}<Badge count={badges[item.view]}/></button>})}</div>}
   </div>
  })}</nav>
 }

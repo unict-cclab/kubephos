@@ -143,3 +143,19 @@ func TestTheServersBetweenClustersListenUntilEveryPairIsMeasured(t *testing.T) {
 		t.Fatalf("lifetime = %s, want %s", got, 6*phaseTimeout)
 	}
 }
+
+// A pair over a slow network takes tens of seconds: with eight clusters the servers must
+// not die at the deadline of an ordinary benchmark pod, or the last pairs have no route.
+func TestLinkServersOutliveEveryPair(t *testing.T) {
+	list, clusters := members(8, "10.1.0.9:5201", "10.2.0.9:5201", "10.3.0.9:5201", "10.4.0.9:5201", "10.5.0.9:5201", "10.6.0.9:5201", "10.7.0.9:5201")
+	links, err := MeasureLinks(t.Context(), list, func(int, string) {})
+	if err != nil || len(links) != 28 {
+		t.Fatalf("links=%d err=%v", len(links), err)
+	}
+	for _, cluster := range clusters {
+		deadline := cluster.pods[linkRole]["spec"].(map[string]any)["activeDeadlineSeconds"].(float64)
+		if want := linkLifetime(len(list)).Seconds(); deadline != want {
+			t.Fatalf("cluster %d: the server dies after %v s, want %v", cluster.index, deadline, want)
+		}
+	}
+}

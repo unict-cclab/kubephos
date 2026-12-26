@@ -445,8 +445,29 @@ func newTopologyServer(t *testing.T, failVMID int) (*httptest.Server, *topologyS
 				http.Error(response, "unexpected disk", http.StatusBadRequest)
 				return
 			}
-			state.machines[id].disk = "local-lvm:vm-disk,size=" + request.Form.Get("size")
+			storage, _, _ := strings.Cut(state.machines[id].disk, ":")
+			state.machines[id].disk = storage + ":vm-disk,size=" + request.Form.Get("size")
 			_, _ = response.Write([]byte(`{"data":"UPID:pve:resize"}`))
+		case request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/move_disk"):
+			_ = request.ParseForm()
+			if request.Form.Get("disk") != "scsi0" || request.Form.Get("delete") != "1" {
+				t.Error("the original disk must be removed after the move")
+			}
+			machine := state.machines[topologyRequestVMID(request.URL.Path)]
+			_, volume, _ := strings.Cut(machine.disk, ":")
+			machine.disk = request.Form.Get("storage") + ":" + volume
+			_, _ = response.Write([]byte(`{"data":"UPID:pve:move"}`))
+		case request.Method == http.MethodGet && strings.HasSuffix(request.URL.Path, "/storage"):
+			items := []map[string]any{
+				{"storage": "local-lvm", "active": 1, "enabled": 1, "content": "images,rootdir", "avail": int64(500) << 30},
+				{"storage": "host-disk", "active": 1, "enabled": 1, "content": "images", "avail": int64(40) << 30},
+				{"storage": "backups", "active": 1, "enabled": 1, "content": "backup,iso", "avail": int64(500) << 30},
+			}
+			if request.URL.Path == "/api2/json/nodes/pve-3/storage" {
+				items = items[:1]
+			}
+			value, _ := json.Marshal(map[string]any{"data": items})
+			_, _ = response.Write(value)
 		case request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/status/start"):
 			id := topologyRequestVMID(request.URL.Path)
 			state.machines[id].status = "running"

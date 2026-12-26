@@ -93,6 +93,56 @@ Choose **Edit** on a VM, Harbor, NFS or AI server to change the CPU cores and
 memory of its VM. Proxmox applies them when the VM restarts, so it reboots once;
 its disk, address and access stay the same. A failed change can be tried again.
 
+### Disk storage of the cluster VMs
+
+VMs are cloned from the template and keep their disk on its storage. Under **VM
+placement**, **Disk storage** names another Proxmox storage for a VM: its disk moves
+there before the VM starts. The storage must be active on that VM's server and accept
+VM disks. On a storage local to the server, the disk does not depend on Ceph or NFS;
+to migrate the VM later, the destination needs a storage with the same name.
+
+CPU affinity can be set only by `root@pam`, not by an API token. A VM inherits it from
+its template: set it once with `qm set <template> --affinity <cores>` and choose that
+template for the clusters that must run on those cores.
+
+### Package updates of the cluster nodes
+
+Cluster nodes do not update their packages by themselves: the daily updates of Ubuntu are
+turned off before Kubernetes is installed, because at the first boot they would slow every
+disk, and later they would change the measures of a running experiment. To update the
+nodes, build a new VM template and create the cluster from it. Harbor, NFS and standalone
+VMs keep their automatic updates.
+
+### Clusters that already exist
+
+**Edit** on a ready cluster changes the CPU, memory, disk, server and disk storage of its
+VMs, and the nodes of its application pools. A running VM migrates live; it restarts only
+when its resources change, one VM at a time, and disks can only grow. A single
+application node means that its pods stop while it restarts. In a multi cluster
+environment one cluster changes at a time, then the mesh is connected and verified again.
+
+An environment also offers:
+
+- **Add cluster**; **Copy settings from** takes the connection, template, resources and
+  placement of another cluster. The name of a cluster is part of its VMs, nodes and Cilium
+  identity and cannot change: to correct it, remove the cluster and add it again;
+- **Remove cluster**, with at least three clusters: the mesh is disconnected, the VMs of
+  that cluster are deleted and the mesh is connected again without it;
+- **Latency**, the round trip time pods of different clusters see. Each side delays half
+  of it, on the interface of its nodes and only for the packets of the Cilium tunnel, so
+  the Kubernetes API, monitoring and SSH keep the real network. The real round trip time
+  between clusters on different Proxmox connections is subtracted.
+
+When one of these changes fails, **Retry** continues from the step that failed and never
+replaces the other clusters.
+
+## Metrics of the Proxmox hosts
+
+Under **Monitoring**, **Host metrics targets** lists exporters outside the clusters, such
+as node exporters on the Proxmox hosts, one `host` or `host:port` each (port 9100 by
+default). The Prometheus of every cluster reads them as the job `host-metrics`, without
+the standard `node_*` series, which would mix with those of the cluster nodes.
+
 ## Resource connectivity
 
 KubePhos checks Proxmox, Kubernetes APIs, NFSv4, Harbor and standalone VM SSH

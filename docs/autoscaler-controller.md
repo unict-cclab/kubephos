@@ -130,6 +130,9 @@ Saving the Catalog entry approves the permissions the descriptor asks for at tha
 moment. A later commit that asks for more stops its run, until the entry is saved again
 and the new permissions approved.
 
+**Try it first.** With a small `kubephos_simulation.py` in the build context, [the simulator](../simulator/README.md)
+simulates the autoscaler in seconds, before a run takes a cluster.
+
 **Private repositories.** Create a token on GitHub: **Settings → Developer settings →
 Personal access tokens → Fine-grained tokens → Generate new token**. Under **Repository
 access** choose **Only select repositories** and the repository; under **Permissions**

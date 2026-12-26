@@ -28,6 +28,7 @@ import {UsersView} from '../users/UsersView'
 import {RequestsView} from './RequestsView'
 const TelegramAdministration = lazy(() => import('./TelegramSettings').then(module => ({default: module.TelegramAdministration})))
 const AlertRulesView = lazy(() => import('./AlertRulesView').then(module => ({default: module.AlertRulesView})))
+const SimulatorView = lazy(() => import('../simulator/SimulatorView').then(module => ({default: module.SimulatorView})))
 const AssistantSettings = lazy(() => import('../assistant/AssistantSettings').then(module => ({default: module.AssistantSettings})))
 import {AdministrationView} from './AdministrationView'
 
@@ -103,6 +104,7 @@ export function Views(props: ViewProps) {
     </section>}
     {props.view === 'notifications' && props.isAdmin && <section className="view active"><Suspense fallback={<p role="status">Loading notifications…</p>}><TelegramAdministration session={props.session}/></Suspense></section>}
     {props.view === 'alert-rules' && props.isAdmin && <section className="view active"><Suspense fallback={<p role="status">Loading alert rules…</p>}><AlertRulesView session={props.session}/></Suspense></section>}
+    {props.view === 'simulator' && props.isAdmin && <section className="view active"><Suspense fallback={<p role="status">Loading the simulator…</p>}><SimulatorView session={props.session}/></Suspense></section>}
     {props.view === 'assistant' && props.isAdmin && <section className="view active"><Suspense fallback={<p role="status">Loading assistant settings…</p>}><AssistantSettings session={props.session} connections={props.connections} templates={props.machineTemplates} users={props.users}/></Suspense></section>}
     {props.view === 'administration' && props.isAdmin && <section className="view active"><AdministrationView session={props.session} changed={props.changed} /></section>}
     {props.view === 'requests' && <section className="view active"><RequestsView requests={props.adminRequests} isAdmin={props.isAdmin} session={props.session} changed={props.changed} /></section>}

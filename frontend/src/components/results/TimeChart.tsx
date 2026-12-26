@@ -127,7 +127,7 @@ export function LegendKey({color, dashed}: {color: string; dashed?: boolean}) {
   return <svg className="legend-key" width="16" height="8" aria-hidden="true"><line x1="1" x2="15" y1="4" y2="4" style={{stroke: color}} strokeWidth="2" strokeLinecap="round" strokeDasharray={dashed ? '3 3' : undefined} /></svg>
 }
 
-export function TimeChart({panels, ariaLabel, panelHeight = 168, compact = false, durationLabel, panelTitles = true}: {panels: ChartPanel[]; ariaLabel: string; panelHeight?: number; compact?: boolean; durationLabel?: string; panelTitles?: boolean}) {
+export function TimeChart({panels, ariaLabel, panelHeight = 168, compact = false, durationLabel, panelTitles = true, axisLabel = 'Minutes since the measured window began'}: {axisLabel?: string; panels: ChartPanel[]; ariaLabel: string; panelHeight?: number; compact?: boolean; durationLabel?: string; panelTitles?: boolean}) {
   const [container, width] = useWidth()
   const [hover, setHover] = useState<number | undefined>()
   const [table, setTable] = useState(false)
@@ -227,7 +227,7 @@ export function TimeChart({panels, ariaLabel, panelHeight = 168, compact = false
     </div>
     <p id={`${id}-readout`} className="visually-hidden" aria-live="polite">{hoverTime === undefined ? 'Use the left and right arrow keys to read values.' : `${formatClock((hoverTime - tMin) / 1000)}: ${readout.flatMap(({panel, rows}) => rows.map(({series, value}) => `${panel.title} ${series.label} ${displayValue(value!.v, panel.unit).text}`)).join('; ')}`}</p>
     {!compact && <div className="time-chart-foot">
-      <span className="time-chart-axis-label">Minutes since the measured window began</span>
+      <span className="time-chart-axis-label">{axisLabel}</span>
       <button type="button" className="link-button" aria-expanded={table} onClick={() => setTable(value => !value)}>{table ? 'Hide data table' : 'View as table'}</button>
     </div>}
     {table && <ChartTable panels={visible} times={times} step={step} label={ariaLabel} />}

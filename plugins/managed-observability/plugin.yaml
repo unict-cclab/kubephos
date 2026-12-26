@@ -3,7 +3,7 @@ kind: Plugin
 metadata:
   id: io.kubephos.observability.managed
   name: Managed observability
-  version: 0.2.7
+  version: 0.2.8
   description: Installs the release-managed metrics and dashboard profile on a Kubernetes cluster.
 spec:
   protocol: v1alpha1
@@ -55,6 +55,12 @@ spec:
           - 7d
           - 15d
         default: 7d
+      hostMetricsTargets:
+        type: array
+        title: Host metrics targets
+        maxItems: 64
+        items:
+          type: string
   runtime:
     executable: managed-observability-plugin
     timeout: 25m

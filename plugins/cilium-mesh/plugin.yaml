@@ -3,7 +3,7 @@ kind: Plugin
 metadata:
   id: io.kubephos.cluster.cilium.mesh
   name: Cilium multi cluster environment
-  version: 0.1.0
+  version: 0.2.0
   description: Connects independently provisioned Kubernetes clusters and verifies
     their Cilium mesh.
 spec:
@@ -73,6 +73,27 @@ spec:
               x-kubephos-artifact-version: v1alpha1
             podCIDR:
               type: string
+      latency:
+        type: array
+        title: Added latency between clusters
+        maxItems: 28
+        items:
+          type: object
+          additionalProperties: false
+          required:
+          - clusters
+          - delayMilliseconds
+          properties:
+            clusters:
+              type: array
+              minItems: 2
+              maxItems: 2
+              items:
+                type: string
+            delayMilliseconds:
+              type: number
+              minimum: 0
+              maximum: 5000
   runtime:
     executable: cilium-mesh-plugin
     timeout: 60m

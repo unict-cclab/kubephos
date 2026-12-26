@@ -158,6 +158,7 @@ services:
       - "${KUBEPHOS_PORT:-8080}:8080"
     volumes:
       - platform-data:/var/lib/kubephos
+      - simulator-socket:/run/simulator:ro
     restart: unless-stopped
 
   worker:
@@ -179,11 +180,36 @@ services:
       - platform-data:/var/lib/kubephos
     restart: unless-stopped
 
+  # The simulator runs the code of the autoscalers it simulates, so it gets nothing else: no
+  # network, no credentials, nothing to write but /tmp. The app reaches it by its socket.
+  simulator:
+    image: ${KUBEPHOS_IMAGE:-ghcr.io/unict-cclab/kubephos}:${KUBEPHOS_VERSION:-latest}-simulator
+    init: true
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 2g
+    pids_limit: 256
+    cpu_shares: 256
+    volumes:
+      - simulator-socket:/run/simulator
+    restart: unless-stopped
+
 volumes:
   postgres-data:
   seaweed-data:
   platform-data:
   migration-data:
+  # Holds only the socket of the simulator, whose autoscalers could fill a disk.
+  simulator-socket:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=1m,uid=65532,gid=65532,mode=0755
 
 configs:
   keycloak-realm:

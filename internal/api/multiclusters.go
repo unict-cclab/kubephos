@@ -94,17 +94,24 @@ func (s *Server) createMultiCluster(response http.ResponseWriter, request *http.
 		return
 	}
 	defer release()
-	definition.Stages = append(definition.Stages, domain.PipelineStage{ID: "mesh", PluginID: meshPlugin.Manifest().ID, Title: "Connect and verify Cilium ClusterMesh", Spec: marshalRaw(map[string]any{"name": input.Name, "members": meshMembers}), Bindings: bindings})
+	meshSpec := map[string]any{"name": input.Name, "members": meshMembers}
+	delays, err := meshLatency(input.Latency, memberInputs(preparedMembers))
+	if err != nil {
+		writeError(response, http.StatusUnprocessableEntity, "invalid_latency", err.Error())
+		return
+	}
+	if len(delays) > 0 {
+		meshSpec["latency"] = delays
+	}
+	definition.Stages = append(definition.Stages, domain.PipelineStage{ID: "mesh", PluginID: meshPlugin.Manifest().ID, Title: "Connect and verify Cilium ClusterMesh", Spec: marshalRaw(meshSpec), Bindings: bindings})
 	definition.Result = domain.PipelineOutput{Stage: "mesh", Output: "cluster-environment"}
 	definition = withParallelClusterProvisioning(withSharedMultiClusterSSHKey(definition, len(input.Members)), len(input.Members))
 	input.SharedSSHKey = true
 	input.Networking = "cilium"
 	input.ManagedProfile = "2026.10.multicluster"
-	input.Members = nil
+	input.Members = memberInputs(preparedMembers)
 	input.Components = preparedMembers[0].Input.Components
-	for _, prepared := range preparedMembers {
-		input.Members = append(input.Members, prepared.Input)
-	}
+	input.HostMetricsTargets = preparedMembers[0].Input.HostMetricsTargets
 	prepared := *preparedMembers[0]
 	prepared.Input = input
 	prepared.Definition = definition
@@ -124,15 +131,24 @@ func multiClusterMemberInput(environment, member managedKubernetesClusterInput) 
 		member.ConnectionID, member.TemplateID, member.HarborID, member.NFSID = environment.ConnectionID, environment.TemplateID, environment.HarborID, environment.NFSID
 	}
 	member.ScrapeInterval, member.Retention = environment.ScrapeInterval, environment.Retention
+	member.HostMetricsTargets = environment.HostMetricsTargets
 	member.Components = environment.Components
 	member.Mode, member.Networking = "single", "cilium"
-	member.Members = nil
+	member.Members, member.Latency = nil, nil
 	member.ControlPlaneZones = []string{member.Name}
 	member.ManagementPool.Zones = []string{member.Name}
 	for i := range member.ApplicationPools {
 		member.ApplicationPools[i].Zones = []string{member.Name}
 	}
 	return member
+}
+
+func memberInputs(prepared []*preparedManagedCluster) []managedKubernetesClusterInput {
+	members := make([]managedKubernetesClusterInput, len(prepared))
+	for index, member := range prepared {
+		members[index] = member.Input
+	}
+	return members
 }
 
 // validateMemberAllocations locks every Proxmox connection the new members use,

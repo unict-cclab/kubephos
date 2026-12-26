@@ -18,6 +18,7 @@ import {WizardForm, WizardStep, WizardReview} from './WizardForm'
 import {FormTabs} from './FormTabs'
 import {ClusterComponentsFields} from './ClusterComponentsFields'
 import {ProxmoxNodeSelect} from './ProxmoxNodeSelect'
+import {VMPlacementHeader, VMPlacementRow, chosenStorages} from './VMPlacementRow'
 
 export interface CommonProps {
   session: Session
@@ -262,6 +263,7 @@ export function KubernetesClusterDialog({open, close, workspaces, templates, ser
   const [controlPlaneZones,setControlPlaneZones]=useState('zone-a')
   const [managementZones,setManagementZones]=useState('zone-a')
   const [machineNodes, setMachineNodes] = useState<Record<string, string>>({})
+  const [machineStorages, setMachineStorages] = useState<Record<string, string>>({})
   const [applicationPools, setApplicationPools] = useState<ClusterPoolDraft[]>([applicationPoolDefaults()])
   const [error, setError] = useErrorState()
   const [pending, setPending] = useState(false)
@@ -276,6 +278,7 @@ export function KubernetesClusterDialog({open, close, workspaces, templates, ser
     setControlPlaneZones('zone-a')
     setManagementZones('zone-a')
     setMachineNodes({})
+    setMachineStorages({})
     setError('')
   }, [open, defaultWorkspaceID, defaultConnectionID])
   const compatible = (item: ManagedResource) => item.status === 'ready' && item.connectionId === connectionID
@@ -299,6 +302,7 @@ export function KubernetesClusterDialog({open, close, workspaces, templates, ser
         connectionId: connectionID,
         templateId: selectedTemplate?.id,
         machineNodes: Object.fromEntries(machineNames.map(name => [name, machineNodes[name] ?? templateNode])),
+        machineStorages: chosenStorages(machineNames, machineStorages),
         harborId: values.get('harborId'),
         nfsId: values.get('nfsId'),
         name: values.get('name'),
@@ -309,6 +313,7 @@ export function KubernetesClusterDialog({open, close, workspaces, templates, ser
         dnsServer: values.get('dnsServer'),
         scrapeInterval: values.get('scrapeInterval'),
  retention: values.get('retention'),
+        hostMetricsTargets: String(values.get('hostMetricsTargets') ?? '').split(','),
         components: values.has('components') ? values.getAll('components') : undefined,
  controlPlanes: Number(values.get('controlPlanes')),
         controlPlaneZones: parseZones(String(values.get('controlPlaneZones') ?? '')),
@@ -354,10 +359,11 @@ export function KubernetesClusterDialog({open, close, workspaces, templates, ser
       <div className="field-row field-row-network"><label>Gateway<ValidatedInput aria-label="Gateway" name="gateway" {...allocation.field('gateway')} placeholder="192.168.1.1" required /></label><label>DNS server<ValidatedInput aria-label="DNS server" name="dnsServer" {...allocation.field('dnsServer', '1.1.1.1')} required /></label></div>
       <details className="schema-advanced"><summary>Monitoring</summary>
       <div className="field-row"><label>Scraping period<select name="scrapeInterval" defaultValue="15s">{['5s', '10s', '15s', '30s'].map(value => <option key={value} value={value}>{value}</option>)}</select></label><label>Metrics retention<select name="retention" defaultValue="7d">{['1d', '7d', '15d'].map(value => <option key={value} value={value}>{value}</option>)}</select></label></div>
+      <label>Host metrics targets<input name="hostMetricsTargets" placeholder="192.168.1.100, 192.168.1.101:9100" /></label>
       </details>
       </WizardStep>
       <WizardStep title="VM placement">
-      <div className="vm-placement-grid">{placementPools.map(pool => <fieldset className="vm-placement-pool" key={pool.name}><legend>{pool.label}</legend><div className="vm-placement-columns" aria-hidden="true"><span>Node</span><span>Proxmox server</span></div>{pool.machines.map((name, index) => <label className="vm-placement-row" key={name}><span>{clusterName ? name : '—'}</span><ValidatedInput aria-label={clusterName ? `${name} · Proxmox server` : `${pool.label} · Node ${index + 1} · Proxmox server`} value={machineNodes[name] ?? templateNode} onChange={event => setMachineNodes(nodes => ({...nodes, [name]: event.target.value}))} pattern="[A-Za-z0-9._-]{1,64}" maxLength={64} placeholder="pve" required /></label>)}</fieldset>)}</div>
+      <div className="vm-placement-grid">{placementPools.map(pool => <fieldset className="vm-placement-pool" key={pool.name}><legend>{pool.label}</legend><VMPlacementHeader />{pool.machines.map((name, index) => <VMPlacementRow key={name} name={name} label={clusterName ? name : '—'} nodeLabel={clusterName ? `${name} · Proxmox server` : `${pool.label} · Node ${index + 1} · Proxmox server`} node={machineNodes[name] ?? templateNode} storage={machineStorages[name] ?? ''} onNode={value => setMachineNodes(nodes => ({...nodes, [name]: value}))} onStorage={value => setMachineStorages(items => ({...items, [name]: value}))} />)}</fieldset>)}</div>
       </WizardStep>
       <WizardStep title="Components"><ClusterComponentsFields networking="flannel" /></WizardStep>
       <WizardStep title="Review"><WizardReview /></WizardStep>

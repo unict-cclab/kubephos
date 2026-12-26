@@ -93,3 +93,12 @@ func TestMultiClusterParallelismUsesPlacementWithBoundedWorkerSlots(t *testing.T
 		})
 	}
 }
+
+func TestNoStageOfAResumedClusterOvertakesTheCleanups(t *testing.T) {
+	def := domain.PipelineDefinition{Stages: []domain.PipelineStage{{ID: "cleanup-c2-machines"}, {ID: "cleanup-c1-observability"}, {ID: "c1-machines"}, {ID: "c1-observability"}, {ID: "c2-machines"}, {ID: "c2-observability"}, {ID: "mesh"}}}
+	for _, stage := range withParallelClusterProvisioning(def, 2).Stages[2:6] {
+		if !slices.Contains(stage.DependsOn, "cleanup-c1-observability") {
+			t.Errorf("%s does not wait for the last cleanup: %v", stage.ID, stage.DependsOn)
+		}
+	}
+}

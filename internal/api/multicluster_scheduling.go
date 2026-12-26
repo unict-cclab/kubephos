@@ -62,10 +62,12 @@ func withParallelClusterProvisioning(def domain.PipelineDefinition, members int)
 			if !strings.HasPrefix(stage.ID, fmt.Sprintf("c%d-", member)) {
 				continue
 			}
+			// Every stage waits for the cleanups, not only the machines: a resumed creation reuses
+			// the machines and would install again what a cleanup is still removing.
+			add(cleanupTail)
 			add(previous[member])
 			previous[member] = stage.ID
 			if stage.ID == fmt.Sprintf("c%d-machines", member) {
-				add(cleanupTail)
 				if member > 1 {
 					add(fmt.Sprintf("c%d-machines", member-1))
 				}

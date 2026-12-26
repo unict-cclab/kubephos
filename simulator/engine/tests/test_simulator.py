@@ -1,0 +1,226 @@
+"""Run in the simulator image, or wherever its requirements are installed: python -m unittest."""
+import copy
+import http.client
+import json
+import os
+import socket
+import tempfile
+import threading
+import time
+import unittest
+
+import numpy as np
+
+import calibrate
+import cluster
+import server
+from tests import recorder
+
+WAVE = {'shape': 'wave', 'low': 100, 'high': 270, 'period': 20, 'spike': 8}
+HPA = {'cpuUtilization': 70, 'minReplicas': 1, 'maxReplicas': 10}
+FIXED = '''
+import os
+WARMUP_SECONDS = 3600
+def decide(services, node, seconds):
+    print('what an autoscaler prints is not its result')
+    assert os.environ['KUBEPHOS_INTERVAL_SECONDS'] == '30' and os.environ['PODS'] and node['free_cores'] >= 0
+    assert set(os.environ['KUBEPHOS_TARGETS'].split(',')) == set(services)
+    assert services['frontend']['latency'] is None and services['cartservice']['latency'] > 0
+    assert services['frontend']['slow_calls'] is None and services['currencyservice']['slow_calls'] == 0
+    assert services['cartservice']['slow_calls'] >= 0
+    if seconds < WARMUP_SECONDS:
+        return {}
+    return {name: {'replicas': int(os.environ['PODS']), 'cpu_request': 0.2} for name in services}
+'''
+
+
+def code(source, **environment):
+    return {'name': 'mine', 'files': {'kubephos_simulation.py': source}, 'interval': 30, 'environment': environment}
+
+
+def request(*autoscalers, **conditions):
+    return {'load': WAVE, 'hours': 1, 'trials': 2, 'hpa': HPA, **conditions,
+            'autoscalers': [{'name': 'HPA', 'hpa': HPA}, *autoscalers]}
+
+
+class ClusterTests(unittest.TestCase):
+    def test_every_load_and_condition_gives_a_repeatable_result(self):
+        for load in [{**WAVE, 'shape': shape} for shape in (*cluster.SHAPES, 'mixed')]:
+            job = {'seed': 1, 'hours': 1.5, 'load': load, 'hpa': HPA, 'app': 2, 'appChanges': True, 'sharedNodes': True}
+            first = cluster.simulate(job)
+            self.assertEqual(first, cluster.simulate(job), load)
+            self.assertTrue(0 < first['slow'] < 1 and first['pods'] >= cluster.N and len(first['series']['slow']) == 90, load)
+
+    def test_an_hpa_keeps_its_bounds_and_follows_its_target(self):
+        few, many = (cluster.simulate({'seed': 1, 'hours': 2, 'load': WAVE, 'hpa': {**HPA, 'cpuUtilization': target}})
+                     for target in (90, 40))
+        self.assertLess(few['pods'], many['pods'])
+        fixed = cluster.simulate({'seed': 1, 'hours': 2, 'load': WAVE, 'hpa': {**HPA, 'minReplicas': 2, 'maxReplicas': 2}})
+        self.assertEqual({service['pods'] for service in fixed['services']}, {2})
+
+    def test_an_invalid_decision_is_refused(self):
+        for key, value in (('replicas', -1), ('cpu_request', float('nan')), ('cpu_limit', '1'), ('speed', 1)):
+            with self.assertRaises(ValueError):
+                cluster.positive(value, key, 'frontend')
+
+    def test_the_numbers_are_those_of_the_validated_model(self):
+        result = cluster.simulate({'seed': 100, 'hours': 4, 'load': WAVE, 'hpa': HPA})
+        self.assertEqual((result['slow'], result['cost']), (0.01203, 5.2382))
+
+    def test_too_many_requests_for_a_pod_of_cartservice_slow_it_down(self):
+        cart = cluster.SERVICES.index('cartservice')
+
+        def steady(pods):
+            sim = cluster.Cluster(cluster.application(), np.full(360, 250.0), np.random.default_rng(1))
+            for k in range(cluster.N):
+                sim.scale(k, pods if k == cart else 10)
+            latency, slow_calls = [], []
+            while sim.t < 1800:
+                sim.step()
+                latency.append(sim.seen[-1][2][cart])
+                slow_calls.append(sim.seen[-1][3][cart])
+            return np.mean(latency[120:]), np.mean(slow_calls[120:]), np.mean([row[0] for row in sim.log[120:]])
+
+        for few, some, many in zip(*(steady(pods) for pods in (2, 3, 4))):
+            self.assertTrue(few > some > many, (few, some, many))
+
+    def test_a_load_keeps_its_range_and_its_period(self):
+        minutes = np.arange(0, 120, .5)
+        for shape in ('wave', 'steps', 'spikes', 'ramp'):
+            rps = cluster.shape(shape, minutes, 40, 400, 30, 5)
+            self.assertAlmostEqual(rps.min(), 40, delta=6, msg=shape)
+            self.assertAlmostEqual(rps.max(), 400, delta=7, msg=shape)
+            np.testing.assert_allclose(rps[:60], rps[60:120], atol=1e-6)
+        self.assertEqual(np.sum(cluster.shape('spikes', minutes, 40, 400, 30, 5) == 400), 4 * 10)
+
+    def test_a_simulation_tells_when_it_goes_beyond_its_data(self):
+        job = {'seed': 1, 'hours': 2, 'hpa': HPA}
+        self.assertEqual(cluster.simulate({**job, 'load': WAVE})['unknown'], {'load': 0, 'nodes': 0, 'newPods': 0, 'services': {}})
+        self.assertGreater(cluster.simulate({**job, 'load': {**WAVE, 'high': 500}})['unknown']['load'], .3)
+
+
+class CalibrationTests(unittest.TestCase):
+    """A made-up cluster, whose truth is known, is learned from runs on it."""
+
+    def means(self, profile, load):
+        runs = [cluster.simulate({'profile': profile, 'seed': 50 + seed, 'hours': 2.5, 'load': load, 'hpa': HPA}) for seed in range(3)]
+        cluster.use(cluster.REFERENCE)
+        return [float(np.mean([run[key] for run in runs])) for key in ('slow', 'pods')]
+
+    def test_a_profile_predicts_a_cluster_far_better_than_the_reference(self):
+        truth = recorder.world(cores=12, memory=24, speed=1.6, crowding=.9)
+        run = recorder.record(truth, recorder.plan_load(100, 300))
+        profile = json.loads(json.dumps(calibrate.calibrate(cluster.REFERENCE, [run])))
+        load = {**WAVE, 'high': 300}
+        (slow, pods), (known_slow, known_pods), (blind_slow, _) = (self.means(p, load) for p in (
+            truth, profile, calibrate.for_hardware(cluster.REFERENCE, {'cores': 12, 'memoryGiB': 24})))
+        self.assertLess(abs(known_slow - slow), .03)
+        self.assertGreater(abs(blind_slow - slow), .2)
+        self.assertLess(abs(known_pods / pods - 1), .1)
+        self.assertEqual((profile['hardware']['cores'], profile['calibration']['runs']), (12, 1))
+        np.testing.assert_allclose(profile['coverage']['load'], [100, 300], atol=6)
+
+    def test_another_application_is_learned_from_nothing_but_its_runs(self):
+        truth = recorder.world(cores=16, memory=32, speed=1, crowding=1)
+        truth['services'] = {f'shop-{index}': service for index, service in enumerate(list(truth['services'].values())[:4])}
+        profile = calibrate.calibrate(cluster.REFERENCE, [recorder.record(truth, recorder.plan_load(80, 260), seed) for seed in (1, 2)])
+        self.assertEqual(list(profile['services']), ['shop-0', 'shop-1', 'shop-2', 'shop-3'])
+        self.assertLess(abs(self.means(profile, WAVE)[1] / self.means(truth, WAVE)[1] - 1), .15)
+
+    def test_the_slow_requests_of_overloaded_pods_are_not_counted_twice(self):
+        reference = copy.deepcopy(cluster.REFERENCE)
+        reference['services']['cartservice']['overload'] *= 5
+        truth = recorder.world(cores=16, memory=32, speed=1, crowding=.6)   # its nodes never fill up
+        truth['services'] = copy.deepcopy(reference['services'])
+        profile = calibrate.calibrate(reference, [recorder.record(truth, recorder.plan_load(100, 270))])
+        real, expected = profile['calibration']['check']['slow']
+        self.assertGreater(real, .02)
+        self.assertLess(abs(expected / real - 1), .15)
+        self.assertLess(profile['slow']['share'][1], .005)   # the nodes are not to blame
+
+    def test_runs_that_teach_nothing_are_refused(self):
+        truth = recorder.world()
+        run = recorder.record(truth, recorder.plan_load(100, 200)[:180])
+        with self.assertRaisesRegex(calibrate.NotEnough, 'too short'):
+            calibrate.calibrate(cluster.REFERENCE, [run])
+        with self.assertRaises(calibrate.NotEnough):
+            calibrate.calibrate(cluster.REFERENCE, [{**run, 'pods': []}])
+        # Runs from before the cluster changed its nodes are left out.
+        long = recorder.record(truth, recorder.plan_load(100, 200))
+        other = {**long, 'nodes': [{'cores': 99, 'memoryGiB': 1}]}
+        self.assertEqual(calibrate.calibrate(cluster.REFERENCE, [long, other])['calibration']['runs'], 1)
+
+
+class SimulationTests(unittest.TestCase):
+    def test_a_repository_autoscaler_runs_beside_the_hpa(self):
+        steps = []
+        result = server.simulate(request(code(FIXED, PODS='3')), lambda *step: steps.append(step))
+        self.assertEqual((steps[0], steps[-1]), ((0, 4), (4, 4)))
+        hpa, mine = result['autoscalers']
+        self.assertEqual([mine['name'], len(mine['trials']), len(result['load'])], ['mine', 2, 120])
+        self.assertTrue(all(service['pods'] > 2.9 and service['cpuRequest'] == 0.2 for service in mine['services'][:3]))
+        # the first hour belongs to the HPA for both
+        pods = mine['series']['pods']['middle']
+        self.assertGreater(len(set(pods[5:60])), 5)
+        self.assertEqual(set(pods[70:]), {3 * cluster.N})
+        self.assertNotEqual(hpa['series']['pods'], mine['series']['pods'])
+        self.assertLess(len(json.dumps(result)), 200_000)
+
+    def test_errors_of_the_code_are_reported_with_its_name(self):
+        for source, message in (('def decide(services, node, seconds): return missing', "mine stopped with an error: NameError"),
+                                ('def decide(services, node, seconds): return {"frontend": {"replicas": -2}}', 'invalid replicas for frontend'),
+                                ('X = 1', "no attribute 'decide'")):
+            with self.assertRaisesRegex(server.Failure, message):
+                server.simulate(request(code(source)), lambda *_: None)
+        with self.assertRaisesRegex(server.Failure, 'invalid path'):
+            server.simulate(request({**code(''), 'files': {'../outside.py': ''}}), lambda *_: None)
+
+
+class SocketTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = os.path.join(folder.name, 's.sock')
+        service = server.serve(self.path)
+        threading.Thread(target=service.serve_forever, daemon=True).start()
+        self.addCleanup(service.server_close)
+        self.addCleanup(service.shutdown)
+
+    def call(self, method, path, body=None):
+        connection = http.client.HTTPConnection('simulator')
+        connection.sock = socket.socket(socket.AF_UNIX)
+        connection.sock.connect(self.path)
+        connection.request(method, path, json.dumps(body) if body else None)
+        return connection.getresponse()
+
+    def test_the_reference_and_a_simulation_are_served(self):
+        reference = json.load(self.call('GET', '/reference'))
+        self.assertEqual((reference['hardware']['cores'], len(reference['validation'])), (16, 7))
+        lines = [json.loads(line) for line in self.call('POST', '/simulations', request())]
+        self.assertEqual(lines[0], {'done': 0, 'total': 2})
+        self.assertIn('result', lines[-1])
+        runs = [recorder.record(recorder.world(), recorder.plan_load(100, 200))]
+        profile = json.load(self.call('POST', '/calibrations', {'runs': runs}))
+        self.assertEqual((profile['hardware']['cores'], profile['version']), (24, reference['version']))
+        self.assertEqual(self.call('POST', '/calibrations', {'runs': [{**runs[0], 'nodes': []}]}).status, 422)
+        self.assertEqual(self.call('POST', '/calibrations', {'runs': [{**runs[0], 'rps': None}]}).status, 500)
+        for world in ({'profile': profile}, {'hardware': {'nodes': 2, 'cores': 8, 'memoryGiB': 16}}):
+            lines = [json.loads(line) for line in self.call('POST', '/simulations', {**request(), **world})]
+            self.assertEqual(set(lines[-1]['result']['autoscalers'][0]['unknown']), {'load', 'nodes', 'newPods', 'services'})
+        lines = [json.loads(line) for line in self.call('POST', '/simulations', request(code('boom')))]
+        self.assertIn("name 'boom' is not defined", lines[-1]['error'])
+
+    def test_a_simulation_ends_when_nobody_listens_and_only_one_runs(self):
+        endless = request(code('import time\ndef decide(*_): time.sleep(60)'))
+        response = self.call('POST', '/simulations', endless)
+        response.readline()
+        self.assertEqual(self.call('POST', '/simulations', request()).status, 409)
+        response.close()
+        deadline = time.monotonic() + 10
+        while server.Handler.busy.locked() and time.monotonic() < deadline:
+            time.sleep(.1)
+        self.assertFalse(server.Handler.busy.locked())
+
+
+if __name__ == '__main__':
+    unittest.main()

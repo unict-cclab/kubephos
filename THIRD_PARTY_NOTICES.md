@@ -11,6 +11,8 @@ licenses of dependencies, research artifacts, models or container images.
   packages they ship, and of kubectl, Helm and the Docker CLI, under
   `/usr/share/doc/`. Alpine packages in them, such as Git (GPL-2.0), are unmodified;
   their sources are available from [Alpine Linux](https://pkgs.alpinelinux.org/).
+- The simulator image carries the licenses of Python, NumPy and Vowpal Wabbit beside their
+  code, and those of its Debian packages under `/usr/share/doc/`.
 - Go and npm dependencies are recorded in `go.mod`, `go.sum` and the component
   modules, and in `frontend/package.json` and `frontend/package-lock.json`.
 - Catalog applications refer to upstream manifests and images. These applications

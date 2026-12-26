@@ -245,6 +245,24 @@ func parameterVariables(raw string) ([]map[string]string, error) {
 	return variables, nil
 }
 
+// Environment returns the configured parameters over the defaults, as the environment
+// variables the autoscaler gets.
+func Environment(defaults, configured string) (map[string]string, error) {
+	merged, err := mergeParameters(defaults, configured)
+	if err != nil {
+		return nil, err
+	}
+	variables, err := parameterVariables(merged)
+	if err != nil {
+		return nil, err
+	}
+	environment := make(map[string]string, len(variables))
+	for _, variable := range variables {
+		environment[variable["name"]] = variable["value"]
+	}
+	return environment, nil
+}
+
 // mergeParameters returns the configured parameters over the defaults of a built image.
 func mergeParameters(defaults, configured string) (string, error) {
 	merged := map[string]json.RawMessage{}

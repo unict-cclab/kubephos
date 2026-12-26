@@ -67,6 +67,8 @@ type Spec struct {
 	StorageClassCapabilityRef string `json:"storageClassCapabilityRef"`
 	ScrapeInterval            string `json:"scrapeInterval"`
 	Retention                 string `json:"retention"`
+	// HostMetricsTargets are exporters outside the cluster, such as the ones on the Proxmox hosts.
+	HostMetricsTargets []string `json:"hostMetricsTargets,omitempty"`
 }
 
 type stepInput struct {
@@ -222,9 +224,9 @@ type chartFetcher interface {
 
 func (Plugin) Manifest() plugins.Manifest {
 	return plugins.Manifest{
-		ID: pluginID, Name: "Managed observability", Version: "0.2.7",
+		ID: pluginID, Name: "Managed observability", Version: "0.2.8",
 		Description:     "Installs the release-managed metrics and dashboard profile on a Kubernetes cluster.",
-		Schema:          json.RawMessage(`{"type":"object","additionalProperties":false,"required":["clusterConnectionRef","storageClassCapabilityRef","scrapeInterval","retention"],"properties":{"clusterConnectionRef":{"type":"string","title":"Kubernetes cluster","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"ClusterConnection","x-kubephos-artifact-version":"v1alpha1"},"storageClassCapabilityRef":{"type":"string","title":"Persistent storage","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"StorageClassCapability","x-kubephos-artifact-version":"v1alpha1"},"scrapeInterval":{"type":"string","title":"Metrics interval","enum":["5s","10s","15s","30s"],"default":"15s"},"retention":{"type":"string","title":"Metrics retention","enum":["1d","7d","15d"],"default":"7d"}}}`),
+		Schema:          json.RawMessage(`{"type":"object","additionalProperties":false,"required":["clusterConnectionRef","storageClassCapabilityRef","scrapeInterval","retention"],"properties":{"clusterConnectionRef":{"type":"string","title":"Kubernetes cluster","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"ClusterConnection","x-kubephos-artifact-version":"v1alpha1"},"storageClassCapabilityRef":{"type":"string","title":"Persistent storage","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"StorageClassCapability","x-kubephos-artifact-version":"v1alpha1"},"scrapeInterval":{"type":"string","title":"Metrics interval","enum":["5s","10s","15s","30s"],"default":"15s"},"retention":{"type":"string","title":"Metrics retention","enum":["1d","7d","15d"],"default":"7d"},"hostMetricsTargets":{"type":"array","title":"Host metrics targets","maxItems":64,"items":{"type":"string"}}}}`),
 		ArtifactInputs:  []domain.ArtifactContract{{Type: "ClusterConnection", Version: "v1alpha1"}, {Type: "StorageClassCapability", Version: "v1alpha1"}},
 		ArtifactOutputs: []domain.ArtifactContract{{Type: "ObservabilityCapability", Version: "v1alpha1"}, {Type: "ServiceCredential", Version: "v1alpha1"}},
 		Capabilities:    []string{"observability.metrics.install", "observability.dashboards.install", "observability.preflight", "observability.cleanup", "lifecycle.cleanup", "lifecycle.cleanup.compatible"},
@@ -252,6 +254,9 @@ func (Plugin) Validate(ctx context.Context, invocation Invocation) domain.Valida
 	}
 	if !oneOf(spec.Retention, "1d", "7d", "15d") {
 		return invalid(report, "retention", "Select a supported metrics retention.")
+	}
+	if _, err := managedcomponents.HostMetricsTargets(spec.HostMetricsTargets); err != nil {
+		return invalid(report, "hostMetricsTargets", "Enter each host metrics target as host or host:port.")
 	}
 	report.Issues = append(report.Issues, domain.ValidationIssue{Level: "info", Message: fmt.Sprintf("KubePhos will install managed observability chart %s with persistent storage.", chartVersion)})
 	return report
@@ -524,6 +529,10 @@ func validateKubeconfig(value, server string) error {
 }
 
 func managedValues(input stepInput, storageClass, password string) ([]byte, error) {
+	extraScrapes, err := extraScrapeConfigs(input)
+	if err != nil {
+		return nil, err
+	}
 	values := map[string]any{
 		"alertmanager":          map[string]any{"enabled": false, "alertmanagerSpec": map[string]any{"nodeSelector": map[string]string{"kubephos.dev/role": "management"}}},
 		"prometheusOperator":    map[string]any{"nodeSelector": map[string]string{"kubephos.dev/role": "management"}, "admissionWebhooks": map[string]any{"patch": map[string]any{"nodeSelector": map[string]string{"kubephos.dev/role": "management"}}, "deployment": map[string]any{"nodeSelector": map[string]string{"kubephos.dev/role": "management"}}}},
@@ -549,7 +558,7 @@ func managedValues(input stepInput, storageClass, password string) ([]byte, erro
 			"prometheusSpec": map[string]any{
 				"nodeSelector":   map[string]string{"kubephos.dev/role": "management"},
 				"scrapeInterval": input.ScrapeInterval, "scrapeTimeout": prometheusScrapeTimeout(input.ScrapeInterval), "evaluationInterval": input.ScrapeInterval, "retention": input.Retention,
-				"additionalScrapeConfigs": []any{map[string]any{
+				"additionalScrapeConfigs": append([]any{map[string]any{
 					"job_name":              "istio-mesh",
 					"kubernetes_sd_configs": []any{map[string]any{"role": "pod"}},
 					"relabel_configs": []any{
@@ -560,12 +569,38 @@ func managedValues(input stepInput, storageClass, password string) ([]byte, erro
 						map[string]any{"action": "replace", "source_labels": []string{"__meta_kubernetes_namespace"}, "target_label": "namespace"},
 						map[string]any{"action": "replace", "source_labels": []string{"__meta_kubernetes_pod_name"}, "target_label": "pod"},
 					},
-				}},
+				}}, extraScrapes...),
 				"storageSpec": map[string]any{"volumeClaimTemplate": map[string]any{"spec": map[string]any{"storageClassName": storageClass, "accessModes": []string{"ReadWriteOnce"}, "resources": map[string]any{"requests": map[string]string{"storage": "10Gi"}}}}},
 			},
 		},
 	}
 	return yaml.Marshal(values)
+}
+
+// extraScrapeConfigs reads the flows Hubble counts on every node (no target without
+// Cilium) and the exporters outside the cluster the user listed.
+func extraScrapeConfigs(input stepInput) ([]any, error) {
+	configs := []any{map[string]any{
+		"job_name":              "hubble-metrics",
+		"honor_labels":          true,
+		"kubernetes_sd_configs": []any{map[string]any{"role": "pod", "namespaces": map[string]any{"names": []string{"kube-system"}}}},
+		"relabel_configs": []any{
+			map[string]any{"action": "keep", "source_labels": []string{"__meta_kubernetes_pod_container_port_name"}, "regex": "hubble-metrics"},
+			map[string]any{"action": "replace", "source_labels": []string{"__meta_kubernetes_namespace"}, "target_label": "namespace"},
+			map[string]any{"action": "replace", "source_labels": []string{"__meta_kubernetes_pod_name"}, "target_label": "pod"},
+			map[string]any{"action": "replace", "source_labels": []string{"__meta_kubernetes_pod_node_name"}, "target_label": "node"},
+		},
+	}}
+	targets, err := managedcomponents.HostMetricsTargets(input.HostMetricsTargets)
+	if err != nil || len(targets) == 0 {
+		return configs, err
+	}
+	return append(configs, map[string]any{
+		"job_name":       "host-metrics",
+		"static_configs": []any{map[string]any{"targets": targets}},
+		// The hosts are not nodes of the cluster: their node exporter series would mix with the nodes' in the dashboards.
+		"metric_relabel_configs": []any{map[string]any{"action": "drop", "source_labels": []string{"__name__"}, "regex": "(node|go|process|promhttp)_.*"}},
+	}), nil
 }
 
 func monAgentManifest(marker string, prometheus serviceEndpoint, registryHost string, projects ...string) ([]byte, error) {
