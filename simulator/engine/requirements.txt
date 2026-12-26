@@ -1,2 +1,2 @@
 numpy==2.4.4
-vowpalwabbit==9.11.2
+vowpalwabbit==9.11.9
