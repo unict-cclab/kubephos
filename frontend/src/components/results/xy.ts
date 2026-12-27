@@ -1,3 +1,4 @@
+import {epoch} from '../../datasetText'
 import type {AggregateSeries} from '../../resultsData'
 import {tCritical} from '../../statistics'
 import type {MetricPoint} from '../../types'
@@ -33,7 +34,7 @@ export interface XYData {x: XYAxis; y: XYAxis; series: XYSeries[]; level: XYSour
 export interface XYOptions {path: boolean; fit: boolean; logX: boolean; logY: boolean}
 export const defaultXYOptions: XYOptions = {path: false, fit: true, logX: false, logY: false}
 
-const time = (point: MetricPoint) => Date.parse(point.timestamp)
+const time = (point: MetricPoint) => epoch(point.timestamp)
 
 // Pairs samples with the same timestamp; non-finite values are dropped. Sorted by time.
 export function alignByTimestamp(x: MetricPoint[], y: MetricPoint[]): XYPoint[] {

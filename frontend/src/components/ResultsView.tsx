@@ -1,8 +1,9 @@
+import {shareRepeated} from '../datasetText'
 import {SectionsMenu} from './results/SectionsMenu'
 import {useReferencedArtifacts} from '../hooks/useReferencedArtifacts'
 import {unpackSeries} from '../comparisonPreparation'
 import {usePreparedComparison} from '../usePreparedComparison'
-import {responseTimeSLO, addDerivedMetrics, aggregateMetric, aggregatePlotMetric, isControlMetric, comparisonCSV, compareRunValues, runLevelValues, serviceMetricStatistics, serviceStatisticsMetrics, serviceStatisticsRows, statisticsCSV, validateDataset, type AggregateSeries, type LoadedDataset, type RunLevelMetric, type VariantComparison} from '../resultsData'
+import {responseTimeSLO, workloadWindow, addDerivedMetrics, aggregateMetric, aggregatePlotMetric, isControlMetric, comparisonCSV, compareRunValues, runLevelValues, serviceMetricStatistics, serviceStatisticsMetrics, serviceStatisticsRows, statisticsCSV, validateDataset, type AggregateSeries, type LoadedDataset, type RunLevelMetric, type VariantComparison} from '../resultsData'
 export {serviceMetricStatistics, aggregateMetric, aggregatePlotMetric, summarize, statisticsCSV, podSchedulingStatistics, variantStatistics, cohenD} from '../resultsData'
 export type {LoadedDataset, AggregateSeries} from '../resultsData'
 import {PlacementReplay} from './PlacementReplay'
@@ -40,7 +41,10 @@ import {CallChainPanel, hasCallChainData} from './results/CallChainPanel'
 import {formatDuration, metricTitle} from './results/format'
 import {runInsights, type Insight, type ServiceHealth} from './results/insights'
 import {comparisonVerdict, kpiCards, overviewGroups, overviewMetrics, paletteColor, primaryPanels, timelineSubtitle, rankServiceSummaries, serviceCurve, serviceDetailMetrics, type OverviewGroup} from './results/overview'
-import {KpiCards, PrimaryChart, QualityLine, ServicesTable, VerdictStrip, type InsightTarget, type ServiceDetail} from './results/Overview'
+import {IntervalBar, KpiCards, PrimaryChart, QualityLine, ServicesTable, VerdictStrip, type InsightTarget, type ServiceDetail} from './results/Overview'
+import {during, fitInterval, useInterval, useService, type Interval} from './results/interval'
+import {findingsFor, usePublishPage, type PageContext} from '../assistant/openPage'
+import {PodSizesChart, type PodRun} from './results/PodSizesChart'
 import {HeaderMenu} from './results/HeaderMenu'
 import {anchorAtButton, ContextMenu, type MenuAnchor} from './results/kubestudio/ContextMenu'
 import {VisibilityDialog, VisibilityMenuItem, type Sharing} from './results/Visibility'
@@ -237,13 +241,43 @@ interface OverviewModel {
   comparisonVerdict?: boolean
   // Scaling, CPU, memory and restarts per group (absent in older comparison payloads).
   resources?: ResourceSummary[]
+  // Every execution with its raw samples (a saved comparison has none).
+  runs?: PodRun[]
+}
+
+// The part of the run selected on the main chart, and the same model measured only there.
+interface IntervalSelection {interval?: Interval; model: OverviewModel; select: (interval?: Interval) => void}
+
+// Tells Angelo what is on show. The findings go as the page words them: their rules are here.
+function useAboutPage(about: PageContext | undefined, model: OverviewModel, insights: Insight[], interval: Interval | undefined, onNavigate: (target: InsightTarget) => void) {
+  const [service] = useService()
+  const {experiment, comparison, run} = about ?? {}
+  // The charts an answer can lead to, and what they can show.
+  const charts = useMemo(() => ({
+    services: model.services(undefined).map(item => item.service),
+    length: model.runs && Math.max(0, ...model.runs.map(({item}) => {const {start, end} = workloadWindow(item.dataset); return (end - start) / 1000}))
+  }), [model])
+  const navigate = useRef(onNavigate)
+  navigate.current = onNavigate
+  usePublishPage(useMemo(() => experiment || comparison ? {
+    ...charts, several: model.groups.length > 1,
+    context: {experiment, comparison, run, service, ...interval && {from: Math.round(interval.from / 1000), to: Math.round(interval.to / 1000)},
+      findings: findingsFor([...insights.map(item => item.detail ? `${item.title}: ${item.detail}` : item.title), ...model.notices.map(item => item.text)])},
+    reveal: part => {
+      navigate.current('latency')
+      if (part === 'pods') requestAnimationFrame(() => document.getElementById('results-pods')?.scrollIntoView?.({block: 'start'}))
+    }
+  } : undefined, [experiment, comparison, run, service, interval, insights, model, charts]))
 }
 
 // Verdict and KPI cards, the primary chart and the services table, each shown once the user adds it.
 // single: one execution — no summary paragraph, only the measurement warnings that matter.
 // brief: the summary's findings without their explanations until asked (saved comparisons).
-function ResultsOverview({model, onNavigate, show, single = false, brief = false}: {model: OverviewModel; onNavigate: (target: InsightTarget) => void; show: (part: PageSection) => boolean; single?: boolean; brief?: boolean}) {
-  const cards = useMemo(() => kpiCards({runLevel: model.runLevel, comparisons: model.comparisons, baseline: model.baseline, slo: model.slo}), [model.runLevel, model.comparisons, model.baseline, model.slo])
+// The main chart always shows the whole run; everything else follows the selected interval.
+function ResultsOverview({model: whole, selection, onNavigate, show, about, single = false, brief = false}: {model: OverviewModel; about?: PageContext; selection?: IntervalSelection; onNavigate: (target: InsightTarget) => void; show: (part: PageSection) => boolean; single?: boolean; brief?: boolean}) {
+  const interval = selection?.interval
+  const model = selection?.model ?? whole
+  const cards = useMemo(() => kpiCards({runLevel: model.runLevel, comparisons: model.comparisons, baseline: model.baseline, slo: model.slo, plot: model.plot}), [model.runLevel, model.comparisons, model.baseline, model.slo, model.plot])
   const resources = useMemo(() => resourceCards(model.groups, model.resources), [model.groups, model.resources])
   // Several variants: the strongest significant difference sits right after the first finding.
   const insights = useMemo(() => {
@@ -251,18 +285,27 @@ function ResultsOverview({model, onNavigate, show, single = false, brief = false
     const differences = comparisonVerdict(cards, []).filter(item => item.id !== 'no-difference')
     return [...model.insights.slice(0, 1), ...differences.slice(0, 1), ...model.insights.slice(1), ...differences.slice(1)]
   }, [model.insights, model.comparisonVerdict, model.groups.length, cards])
-  const panels = useMemo(() => primaryPanels({groups: model.groups, plot: model.plot, slo: model.slo}), [model.groups, model.plot, model.slo])
+  const panels = useMemo(() => primaryPanels({groups: whole.groups, plot: whole.plot, slo: whole.slo}), [whole.groups, whole.plot, whole.slo])
   const [group, setGroup] = useState<string | undefined>(model.groups[0]?.id)
   const activeGroup = model.groups.some(item => item.id === group) ? group : model.groups[0]?.id
   const services = useMemo(() => model.services(model.groups.length > 1 ? activeGroup : undefined), [model, activeGroup])
   const scope = model.groups.length > 1 ? activeGroup : undefined
+  useAboutPage(about, whole, insights, interval, onNavigate)
+  const bar = interval && selection && <IntervalBar interval={interval} clear={() => selection.select()} />
   return <>
     {show('summary') && <>
-      {single ? <QualityLine notices={model.notices} /> : <VerdictStrip insights={insights} notices={model.notices} onNavigate={onNavigate} brief={brief} />}
-      <KpiCards cards={cards} provenance={model.provenance} resources={resources} />
+      {single && <QualityLine notices={whole.notices} />}
+      {bar}
+      {!single && <VerdictStrip insights={insights} notices={whole.notices} onNavigate={onNavigate} brief={brief} />}
+      <KpiCards cards={cards} provenance={model.provenance} resources={resources} interval={interval} />
     </>}
-    {show('timeline') && <PrimaryChart panels={panels} subtitle={model.subtitle} />}
-    {show('services') && (services.length > 0 || model.groups.length > 1) && <ServicesTable services={services} groups={model.groups} group={activeGroup} onGroup={setGroup} note={model.servicesNote}
+    {show('timeline') && <>
+      <PrimaryChart panels={panels} subtitle={whole.subtitle} interval={interval} onSelect={selection?.select} />
+      {bar}
+      {whole.runs && <PodSizesChart runs={whole.runs} groups={whole.groups} interval={interval} />}
+    </>}
+    {show('services') && bar}
+    {show('services') && (services.length > 0 || model.groups.length > 1) && <ServicesTable services={services} groups={model.groups} group={activeGroup} onGroup={setGroup} note={model.servicesNote} interval={interval}
       trend={model.serviceTrend ? service => model.serviceTrend!(scope, service) : undefined}
       detail={model.serviceDetail ? service => model.serviceDetail!(scope, service) : undefined} />}
   </>
@@ -356,6 +399,7 @@ function ExperimentResultsView({artifacts, experiments, operations, workspaces, 
         if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError')
         addDerivedMetrics(dataset, slo)
         validateDataset(dataset)
+        shareRepeated(dataset)
         // Keep memory bounded when navigating between many runs.
         if (datasetCache.current.size >= 20) datasetCache.current.delete(datasetCache.current.keys().next().value!)
         datasetCache.current.set(cacheKey, dataset)
@@ -392,7 +436,7 @@ function ExperimentResultsView({artifacts, experiments, operations, workspaces, 
     for (const variant of experiment?.variants ?? []) for (const trial of variant.trials) if (trial.resultArtifactId) presentation.set(trial.resultArtifactId, {label: experiment?.kind === 'comparison' ? variant.alias || variant.name : `${variant.alias || variant.name} · ${trialLabel(trial)}`, color: variant.color})
     return presentation
   }, [experiment])
-  const displayed = useMemo(() => loaded.filter(item => activeRun || !pilots.has(item.artifact.id)).map(item => ({...item, label: experimentPresentation.get(item.artifact.id)?.label ?? datasetLabel(item.artifact, operations), color: experimentPresentation.get(item.artifact.id)?.color})), [loaded, experimentPresentation, operations, activeRun?.trial.id, [...pilots].join('|')])
+  const displayed = useMemo(() => loaded.filter(item => activeRun || !pilots.has(item.artifact.id)).map(item => ({...item, label: experimentPresentation.get(item.artifact.id)?.label ?? datasetLabel(item.artifact, operations), color: experimentPresentation.get(item.artifact.id)?.color, aggregateCache: new Map()})), [loaded, experimentPresentation, operations, activeRun?.trial.id, [...pilots].join('|')])
   const metrics = useMemo(() => [...new Set(displayed.flatMap(item => [...item.dataset.spec.series.map(series => series.metric), ...(item.dataset.spec.controlMetrics ?? []).filter(summary => summary.status !== 'not_configured').map(summary => summary.metric)]))].filter(metric => !comparison || comparisonMetricCompatible(displayed, metric)).sort(), [displayed, Boolean(comparison)])
   const statisticsMetrics = useMemo(() => [...new Set([...metrics, ...displayed.flatMap(item => item.dataset.spec.controlMetrics?.map(summary => summary.metric) ?? [])])].filter(metric => metric !== 'redis.operation_p95_response_time'), [metrics, displayed])
   const warnings = useMemo(() => comparison ? comparisonWarnings(displayed, comparison.sourceConfigurations) : [], [displayed, comparison?.sourceConfigurations])
@@ -416,7 +460,7 @@ function ExperimentResultsView({artifacts, experiments, operations, workspaces, 
     return {id: 'selection', kind: 'comparison', name: 'Selection', description: '', status: 'succeeded', resultType: '', resultVersion: '', workspaceId: '', createdAt: '', updatedAt: '', variants: displayed.map(item => ({id: item.artifact.id, name: item.label, configuration: {}, trials: [{id: item.artifact.id, position: 1, status: 'succeeded', resultArtifactId: item.artifact.id}]}))} as unknown as Experiment
   }, [displayed, activeRun?.trial.id, statsExperiment, experiment])
   const plot = usePlots(displayed, overviewExperiment)
-  const overview = useMemo((): OverviewModel | undefined => {
+  const overviewOf = useCallback((displayed: LoadedDataset[], plot: OverviewModel['plot'], comparisonRows: VariantComparison[]): OverviewModel | undefined => {
     if (!overviewExperiment || !displayed.length) return undefined
     const kpiRunLevel = runLevelValues(overviewExperiment, displayed, overviewMetrics.filter(metric => metrics.includes(metric)))
     const groups = withDisplayColors(overviewExperiment.variants.map((variant, index) => ({id: variant.id, label: variant.alias || variant.name, color: variant.color || paletteColor(index), present: variant.trials.some(trial => displayed.some(item => item.artifact.id === trial.resultArtifactId))})).filter(group => group.present).map(({present: _, ...group}) => group), chartMode)
@@ -437,6 +481,7 @@ function ExperimentResultsView({artifacts, experiments, operations, workspaces, 
     const resources = groups.map(group => resourceSummary(group.id, datasetsOf(group.id), hasAutoscaler(overviewExperiment.variants.find(variant => variant.id === group.id)?.configuration as Record<string, unknown> | undefined)))
     return {
       groups, insights: all.insights, notices, runLevel: kpiRunLevel, resources,
+      runs: overviewExperiment.variants.flatMap(variant => variant.trials.flatMap(trial => displayed.filter(item => item.artifact.id === trial.resultArtifactId).map(item => ({group: variant.id, label: trialLabel(trial), item})))),
       comparisons: comparisonRows, baseline: comparisonOptions.baseline,
       slo: slos.size === 1 ? [...slos][0] : undefined,
       plot, provenance: metric => metrics.includes(metric) ? provenance(metric) : undefined,
@@ -449,7 +494,14 @@ function ExperimentResultsView({artifacts, experiments, operations, workspaces, 
       serviceDetail: (group, service) => serviceDetailMetrics.map(item => ({title: item.title, unit: item.unit, series: curve(group, item.metric, service)})),
       subtitle: timelineSubtitle(groups.length, runs)
     }
-  }, [overviewExperiment, displayed, metrics, notices, comparisonRows, comparisonOptions.baseline, plot, provenance, chartMode])
+  }, [overviewExperiment, metrics, notices, comparisonOptions.baseline, provenance, chartMode])
+  const overview = useMemo(() => overviewOf(displayed, plot, comparisonRows), [overviewOf, displayed, plot, comparisonRows])
+  // The interval selected on the main chart. Tests between repetitions stay on the whole run.
+  const [chosen, selectInterval] = useInterval()
+  const interval = useMemo(() => fitInterval(chosen, displayed), [chosen, displayed])
+  const intervalDatasets = useMemo(() => interval ? displayed.map(item => during(item, interval)) : displayed, [displayed, interval])
+  const intervalPlot = usePlots(intervalDatasets, overviewExperiment)
+  const intervalOverview = useMemo(() => interval ? overviewOf(intervalDatasets, intervalPlot, []) : overview, [interval, overviewOf, intervalDatasets, intervalPlot, overview])
   // X–Y relationship: one point per sampling window of each run, paired by timestamp.
   const xySource = useMemo((): XYSource | undefined => {
     if (!displayed.length) return undefined
@@ -661,7 +713,7 @@ function ExperimentResultsView({artifacts, experiments, operations, workspaces, 
           <ResultSectionTabs links={page.links} active={page.active} select={page.select} />
           <div id="results-overview" className="section-anchor" />
           {singleRun && page.show('summary') && <RunFacts item={singleRun.item} name={singleRun.name} />}
-          {overview && <ResultsOverview key={activeRun?.trial.id ?? 'all'} model={overview} onNavigate={page.navigate} show={page.show} single={Boolean(singleRun)} />}
+          {overview && <ResultsOverview key={activeRun?.trial.id ?? 'all'} model={overview} selection={{interval, model: intervalOverview ?? overview, select: selectInterval}} about={focusedExperiment && {experiment: focusedExperiment.id, run: activeRun?.trial.id}} onNavigate={page.navigate} show={page.show} single={Boolean(singleRun)} />}
           {overview && page.charts && <ResultCharts items={charts.items} data={studioData} groups={groupsForStudio} settings={figureSettings} loading={charts.loading} error={charts.error}
             onChange={charts.change} onEdit={item => setStudio({figure: item})} />}
 
@@ -1092,7 +1144,7 @@ function ComparisonResults({artifacts, experiment, comparison, onBack, session}:
     <ResultSectionTabs links={page.links} active={page.active} select={page.select} />
     {state.error ? <div className="results-placeholder"><button className="button secondary" onClick={() => setRevision(value => value + 1)}>Retry loading results</button></div> : !data ? <div className="results-placeholder" role="status"><span className="results-spinner" /><strong>{state.progress}</strong></div> : <div className="results-content">
       <div id="results-overview" className="section-anchor" />
-      {overview && <ResultsOverview model={overview} onNavigate={page.navigate} show={page.show} brief />}
+      {overview && <ResultsOverview model={overview} about={{comparison: experiment.id}} onNavigate={page.navigate} show={page.show} brief />}
       {overview && page.charts && (data.complete ? <ResultCharts items={charts.items} data={studioData} groups={overview.groups} settings={figureSettings} loading={charts.loading} error={charts.error}
         onChange={charts.change} onEdit={item => setStudio({figure: item})} /> : <div className="results-placeholder" role="status"><span className="results-spinner" /><strong>{state.progress ?? 'Preparing plots…'}</strong></div>)}
     </div>}

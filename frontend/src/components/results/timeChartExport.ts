@@ -91,7 +91,10 @@ export function flattenTimeChart(chart: HTMLElement, id: string, title?: string)
     const group = document.createElementNS(svgNS, 'g')
     group.setAttribute('transform', `translate(0 ${y})`)
     const clone = plot.cloneNode(true) as SVGSVGElement
+    // The figure is of the whole run, whatever interval is selected on the page.
+    const dimmed = clone.querySelector('.chart-outside')
     inlineStyles(plot, clone)
+    dimmed?.remove()
     group.append(...clone.childNodes)
     root.appendChild(group)
     y += height

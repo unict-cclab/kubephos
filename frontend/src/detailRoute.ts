@@ -7,9 +7,12 @@ export interface DetailRoute {
   id: string
 }
 
+// The address of a page may end with its own settings ("?from=…").
+const page = (hash: string) => hash.replace(/^#/, '').split('?')[0]
+
 // The views are the navigation's destinations, so a new page is reachable by address too.
 export function hashView(hash: string): View {
-  const view = hash.replace(/^#/, '').split('/')[0]
+  const view = page(hash).split('/')[0]
   if (view === 'suites') return 'results'
   return isNavigableView(view) ? view : 'overview'
 }
@@ -22,7 +25,7 @@ export function isNewExperimentRoute(hash: string): boolean {
 }
 
 export function parseDetailRoute(hash: string, view: View): DetailRoute | null {
-  const [section, kind, rawID, ...extra] = hash.replace(/^#/, '').split('/')
+  const [section, kind, rawID, ...extra] = page(hash).split('/')
   if (section !== view || !kind || !rawID || extra.length) return null
   try {
     return {kind, id: decodeURIComponent(rawID)}

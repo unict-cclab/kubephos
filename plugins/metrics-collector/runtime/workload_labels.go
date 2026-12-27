@@ -16,7 +16,7 @@ type podWorkload struct {
 // name prefixes misattributes pods (StatefulSet "cart-db-0" is not part of
 // Deployment "cart") and loses DaemonSet pods, so ownership is read from
 // kube_pod_owner and kube_replicaset_owner and joined here, in Go.
-var podScopedMetrics = map[string]bool{"cpu.cores": true, "cpu.limit_cores": true, "cpu.request_cores": true, "memory.working_set": true, "pod.restarts": true}
+var podScopedMetrics = map[string]bool{"cpu.cores": true, "cpu.limit_cores": true, "cpu.request_cores": true, "memory.working_set": true, "memory.limit_bytes": true, "memory.request_bytes": true, "pod.restarts": true}
 
 // readyReplicaKinds maps the grouping label of ready-replica metrics to its kind.
 var readyReplicaKinds = []struct{ label, kind string }{{"deployment", "Deployment"}, {"statefulset", "StatefulSet"}, {"daemonset", "DaemonSet"}}

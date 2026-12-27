@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"kubephos.dev/kubephos/internal/angelo/mcp"
 	"kubephos.dev/kubephos/internal/artifacts"
 
 	"kubephos.dev/kubephos/internal/domain"
@@ -48,23 +49,25 @@ type Server struct {
 	modelServer    modelai.Client
 	// The users Angelo is answering now: one answer at a time each.
 	assistantAnswers sync.Map
-	store            *storage.Store
-	registry         *plugins.Registry
-	artifacts        *artifacts.Client
-	vault            *secrets.Vault
-	runtime          plugins.ContainerRunner
-	loadPlugin       func([]byte) (plugins.Plugin, error)
-	version          string
-	transferMu       sync.Mutex
-	pluginMu         sync.Mutex
-	previewMu        sync.Mutex
-	previewFlights   map[string]*applicationPreviewFlight
-	terminalMu       sync.Mutex
-	terminals        map[string]terminalTicket
-	terminalActive   map[string]int
-	terminalSSH      *pluginssh.Client
-	identity         *keycloak.Client
-	applicationURL   string
+	// The runs Angelo read last, for the questions that follow.
+	assistantRecordings mcp.Recordings
+	store               *storage.Store
+	registry            *plugins.Registry
+	artifacts           *artifacts.Client
+	vault               *secrets.Vault
+	runtime             plugins.ContainerRunner
+	loadPlugin          func([]byte) (plugins.Plugin, error)
+	version             string
+	transferMu          sync.Mutex
+	pluginMu            sync.Mutex
+	previewMu           sync.Mutex
+	previewFlights      map[string]*applicationPreviewFlight
+	terminalMu          sync.Mutex
+	terminals           map[string]terminalTicket
+	terminalActive      map[string]int
+	terminalSSH         *pluginssh.Client
+	identity            *keycloak.Client
+	applicationURL      string
 }
 
 type runtimeConfigurator interface {

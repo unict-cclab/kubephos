@@ -28,6 +28,9 @@ export function displayValue(value: number | undefined, unit: string, axis = fal
       return make(Math.abs(value) > 0 && Math.abs(value) < .1 ? trim(value, 3) : trim(value, Math.abs(value) >= 10 ? 0 : 1), '%')
     case 'cores':
       return Math.abs(value) < 1 && !axis ? make(trim(value * 1000, 0), 'mCPU') : make(trim(value, 2), axis ? '' : 'cores')
+    // Cores, always written as thousandths: sizes of pods on one scale.
+    case 'millicores':
+      return make(trim(value * 1000, 0), axis ? '' : 'mCPU')
     case 'bytes': {
       const mib = value / 1024 ** 2
       return mib >= 1024 ? make(trim(mib / 1024, 2), 'GiB') : make(trim(mib, mib >= 100 ? 0 : 1), 'MiB')

@@ -13,6 +13,8 @@ import {LegendKey, Sparkline, TimeChart, type ChartPanel} from './TimeChart'
 import type {ChartExportFormat} from '../../charts'
 import {DownloadMenu} from './DownloadMenu'
 import {downloadTimeChart} from './timeChartExport'
+import {AskAngelo} from '../../assistant/AskAngelo'
+import {formatInterval, type Interval} from './interval'
 
 export type InsightTarget = NonNullable<Insight['target']>
 
@@ -36,7 +38,7 @@ export function VerdictStrip({insights, notices, onNavigate, empty, brief = fals
     <div className="summary-head"><h3 className="visually-hidden">Summary</h3>{brief && more && <button type="button" className="link-button" aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? 'Hide details' : 'Show details'}</button>}</div>
     {insights.length ? <ul className="summary-list">{insights.map(insight => <li key={insight.id} className={`summary-item ${insight.severity}`}>
       <p><span className="visually-hidden">{severityLabel[insight.severity]}: </span><strong>{sentence(insight.title)}</strong>
-        {insight.target && <>{' '}<button type="button" className="link-button" aria-label={`Go to ${reference[insight.target]}`} onClick={() => onNavigate(insight.target!)}>{reference[insight.target]}</button></>}</p>
+        {insight.target && <>{' '}<button type="button" className="link-button" aria-label={`Go to ${reference[insight.target]}`} onClick={() => onNavigate(insight.target!)}>{reference[insight.target]}</button></>}<AskAngelo question={`Explain this finding: ${sentence(insight.title)}`} /></p>
       {open && insight.detail && <p className="summary-detail">{insight.detail}</p>}
     </li>)}</ul> : <p>{sentence(empty ?? 'No issues detected')}</p>}
     {open && notices.map(notice => <div key={notice.text} className={`validation-item ${notice.kind === 'warning' ? 'warning' : 'note'}`}>{notice.text}</div>)}
@@ -56,7 +58,13 @@ export function QualityLine({notices}: {notices: QualityNotice[]}) {
       <span><span className="quality-line-label">Measurement {warnings.length === 1 ? 'note' : 'notes'}:</span> {short.join(' · ')}</span>
     </summary>
     <ul>{warnings.map(text => <li key={text}>{text}.</li>)}</ul>
+    <AskAngelo question="How far can I trust these measurements?" />
   </details>
+}
+
+// Says that what follows describes a part of the run, and goes back to all of it.
+export function IntervalBar({interval, clear}: {interval: Interval; clear: () => void}) {
+  return <p className="interval-bar" role="status"><span>Only <strong>{formatInterval(interval)}</strong></span><button type="button" className="link-button" onClick={clear}>Whole run</button><AskAngelo question={`What happened in ${formatInterval(interval)}?`} /></p>
 }
 
 // --- key figures ---
@@ -110,7 +118,7 @@ function ResourceRow({cards}: {cards: ResourceCard[]}) {
   })}</div>
 }
 
-export function KpiCards({cards, provenance, resources = []}: {cards: KpiCard[]; provenance: (metric: string) => ResolvedProvenance | undefined; resources?: ResourceCard[]}) {
+export function KpiCards({cards, provenance, resources = [], interval}: {interval?: Interval; cards: KpiCard[]; provenance: (metric: string) => ResolvedProvenance | undefined; resources?: ResourceCard[]}) {
   if (!cards.length && !resources.length) return null
   const sources = cards.map(card => provenance(card.metric))
   const labels = [...new Set(sources.filter((item): item is ResolvedProvenance => Boolean(item)).map(item => provenanceLabel(item)))]
@@ -147,8 +155,8 @@ export function KpiCards({cards, provenance, resources = []}: {cards: KpiCard[];
       {marked ? 'Sources: ' : 'Source: '}{labels.map((label, index) => {
         const item = sources.find(source => source && provenanceLabel(source) === label)!
         return <Fragment key={label}>{index > 0 && '; '}<Source provenance={item} mark={marked ? index + 1 : undefined} /></Fragment>
-      })}{repetitions > 1 ? `. Means of ${repetitions} repetitions over the measured window.` : '. Means over the measured window.'}
-      {resources.length > 0 && ' Resources: application workloads only (load generator excluded), from cAdvisor and kube-state-metrics.'}
+      })}{`. Means ${repetitions > 1 ? `of ${repetitions} repetitions ` : ''}over ${interval ? formatInterval(interval) : 'the measured window'}.`}
+      {resources.length > 0 && ' Resources exclude the load generator.'}
     </p>}
   </div>
 }
@@ -157,7 +165,7 @@ export function KpiCards({cards, provenance, resources = []}: {cards: KpiCard[];
 
 const primaryTitle = 'Load and latency over time'
 
-export function PrimaryChart({panels, subtitle}: {panels: ChartPanel[]; subtitle: string}) {
+export function PrimaryChart({panels, subtitle, interval, onSelect}: {panels: ChartPanel[]; subtitle: string; interval?: Interval; onSelect?: (interval: Interval) => void}) {
   const chart = useRef<HTMLDivElement>(null)
   if (!panels.length) return null
   const download = async (format: ChartExportFormat) => {
@@ -169,18 +177,22 @@ export function PrimaryChart({panels, subtitle}: {panels: ChartPanel[]; subtitle
     <header className="report-head report-head-actions">
       <h3 className="visually-hidden" id="results-timeline-title">{primaryTitle}</h3>
       <p className="report-sub">{subtitle}</p>
-      <div className="report-actions"><DownloadMenu download={download} /></div>
+      <div className="report-actions"><AskAngelo question={`What stands out in load and latency${interval ? ` in ${formatInterval(interval)}` : ' over time'}?`} /><DownloadMenu download={download} /></div>
     </header>
-    <div ref={chart}><TimeChart panels={panels} ariaLabel={`Request rate, ready pods and client latency over the measured window: ${panels.map(panel => panel.series.map(series => series.label).join(', ')).join('; ')}`} /></div>
+    <div ref={chart}><TimeChart panels={panels} selected={interval} onSelect={onSelect} ariaLabel={`Request rate, ready pods and client latency over the measured window: ${panels.map(panel => panel.series.map(series => series.label).join(', ')).join('; ')}`} /></div>
   </section>
 }
 
 // --- services table ---
 
+const usedShare = (row: ServiceHealth) => row.cpuCores !== undefined && row.cpuRequestCores ? row.cpuCores / row.cpuRequestCores * 100 : undefined
+
 const serviceColumns = [
   {key: 'rps', label: 'Req/s', title: 'Mean request rate reaching the service (server side)', value: (row: ServiceHealth) => row.rps},
   {key: 'p95', label: 'Server P95 (ms)', title: 'Mean of the window P95 latency at the service (mesh proxy, server side)', value: (row: ServiceHealth) => row.p95Ms},
   {key: 'cpu', label: 'CPU (cores)', title: 'Mean CPU usage of all pods (cores); share of the CPU limit when recorded', value: (row: ServiceHealth) => row.cpuCores},
+  {key: 'reserved', label: 'Reserved CPU (cores)', title: 'Mean CPU requested by all pods (cores)', value: (row: ServiceHealth) => row.cpuRequestCores},
+  {key: 'share', label: 'Used / reserved', title: 'CPU used, as a share of the CPU requested', value: (row: ServiceHealth) => usedShare(row)},
   {key: 'replicas', label: 'Replicas', title: 'Mean ready replicas', value: (row: ServiceHealth) => row.replicas},
   {key: 'restarts', label: 'Restarts', title: 'Container restarts during the run', value: (row: ServiceHealth) => row.restarts}
 ] as const
@@ -188,12 +200,15 @@ const serviceAccessors: Record<string, (row: ServiceHealth) => number | string |
 
 export interface ServiceDetail {title: string; unit: string; series: AggregateSeries[]}
 
-export function ServicesTable({services, groups, group, onGroup, trend, detail, note}: {services: ServiceHealth[]; groups?: OverviewGroup[]; group?: string; onGroup?: (id: string) => void; trend?: (service: string) => AggregateSeries | undefined; detail?: (service: string) => ServiceDetail[]; note?: string}) {
+export function ServicesTable({services, groups, group, onGroup, trend, detail, note, interval}: {interval?: Interval; services: ServiceHealth[]; groups?: OverviewGroup[]; group?: string; onGroup?: (id: string) => void; trend?: (service: string) => AggregateSeries | undefined; detail?: (service: string) => ServiceDetail[]; note?: string}) {
   const [open, setOpen] = useState<string | undefined>()
   const ranked = services
   const {sorted, sort, toggle} = useSort(ranked, serviceAccessors)
   const shown = sorted
-  const columns = 2 + serviceColumns.length + (trend ? 1 : 0)
+  // Runs collected before the requests were recorded have no column for them.
+  const reserved = services.some(row => row.cpuRequestCores !== undefined)
+  const shownColumns = serviceColumns.filter(column => reserved || column.key !== 'reserved' && column.key !== 'share')
+  const columns = 1 + shownColumns.length + (trend ? 1 : 0)
   return <section className="report-figure services-card" id="results-services" aria-labelledby="results-services-title">
     <header className="report-head">
       <h3 className="visually-hidden" id="results-services-title">Services</h3>
@@ -201,10 +216,11 @@ export function ServicesTable({services, groups, group, onGroup, trend, detail, 
       {groups && groups.length > 1 && onGroup && <div className="variant-tabs" role="group" aria-label="Variant">{groups.map(item => <button key={item.id} type="button" aria-pressed={item.id === group} onClick={() => onGroup(item.id)}><LegendKey color={item.color} />{item.label}</button>)}</div>}
     </header>
     {!ranked.length ? <p className="empty-inline">No per-service metrics were collected for these runs.</p> : <TableScroll label="Services, scrollable" className="services-table-wrap"><PaginatedTable className="services-table sticky-first" aria-label="Services ranked by bottleneck score">
-      <thead><tr><SortHeader id="service" label="Service" sort={sort} onSort={toggle} />{serviceColumns.map(column => <SortHeader key={column.key} id={column.key} label={column.label} title={column.title} numeric className={`col-${column.key}`} sort={sort} onSort={toggle} />)}{trend && <th scope="col" className="trend-cell">P95 over time</th>}</tr></thead>
+      <thead><tr><SortHeader id="service" label="Service" sort={sort} onSort={toggle} />{shownColumns.map(column => <SortHeader key={column.key} id={column.key} label={column.label} title={column.title} numeric className={`col-${column.key}`} sort={sort} onSort={toggle} />)}{trend && <th scope="col" className="trend-cell">P95 over time</th>}</tr></thead>
       {shown.map(row => {
         const expanded = open === row.service
         const cpu = row.cpuCores === undefined ? '—' : `${row.cpuCores.toFixed(2)}${row.cpuLimitCores ? ` (${Math.round(row.cpuCores / row.cpuLimitCores * 100)} %)` : ''}`
+        const share = usedShare(row)
         const points = trend?.(row.service)
         return <tbody key={row.service}>
           <tr className={`${row.bottleneck ? 'bottleneck' : ''} ${expanded ? 'expanded' : ''}`}>
@@ -215,11 +231,12 @@ export function ServicesTable({services, groups, group, onGroup, trend, detail, 
             <td className="numeric">{formatSignificant(row.rps)}</td>
             <td className="numeric">{formatSignificant(row.p95Ms)}</td>
             <td className="numeric" title={row.cpuLimitCores ? `${row.cpuCores?.toFixed(3)} of ${row.cpuLimitCores} cores limit` : 'cores; no CPU limit recorded'}>{cpu}</td>
+            {reserved && <><td className="numeric">{row.cpuRequestCores === undefined ? '—' : row.cpuRequestCores.toFixed(2)}</td><td className="numeric">{share === undefined ? '—' : `${Math.round(share)} %`}</td></>}
             <td className="numeric col-replicas">{formatSignificant(row.replicas)}</td>
             <td className="numeric col-restarts">{formatCount(row.restarts)}</td>
             {trend && <td className="trend-cell">{points ? <Sparkline points={toChartPoints(points)} color={row.bottleneck ? 'var(--chart-1)' : 'var(--chart-quiet)'} width={88} height={20} /> : null}</td>}
           </tr>
-          {expanded && detail && <tr className="service-detail-row"><td colSpan={columns}><ServiceDetailCharts service={row.service} reasons={row.reasons} charts={detail(row.service)} /></td></tr>}
+          {expanded && detail && <tr className="service-detail-row"><td colSpan={columns}><ServiceDetailCharts service={row.service} reasons={row.reasons} charts={detail(row.service)} interval={interval} /></td></tr>}
         </tbody>
       })}
     </PaginatedTable></TableScroll>}
@@ -227,13 +244,14 @@ export function ServicesTable({services, groups, group, onGroup, trend, detail, 
   </section>
 }
 
-function ServiceDetailCharts({service, reasons, charts}: {service: string; reasons: string[]; charts: ServiceDetail[]}) {
+function ServiceDetailCharts({service, reasons, charts, interval}: {interval?: Interval; service: string; reasons: string[]; charts: ServiceDetail[]}) {
   const visible = charts.filter(chart => chart.series.length)
   return <div className="service-detail">
+    <AskAngelo question={`Is ${service} slowing the application down, and why?`} />
     {reasons.length > 0 && <p className="service-detail-reasons">{sentence(reasons.join('; ').replace(/^./, letter => letter.toUpperCase()))}</p>}
     {visible.length ? <div className="service-detail-grid">{visible.map(chart => <div key={chart.title} className="service-detail-chart">
       <span className="time-chart-panel-title">{chart.title}</span>
-      <TimeChart compact panelHeight={88} ariaLabel={`${service}: ${chart.title} over time`} panels={[{id: chart.title, title: chart.title, unit: chart.unit, series: chart.series.map((series, index) => chartSeries(series, `${index}`, series.label, index ? `var(--chart-${index % 8 + 1})` : 'var(--chart-1)'))}]} />
+      <TimeChart compact panelHeight={88} range={interval} ariaLabel={`${service}: ${chart.title} over time`} panels={[{id: chart.title, title: chart.title, unit: chart.unit, series: chart.series.map((series, index) => chartSeries(series, `${index}`, series.label, index ? `var(--chart-${index % 8 + 1})` : 'var(--chart-1)'))}]} />
     </div>)}</div> : <p className="empty-inline">No time series recorded for {service}.</p>}
   </div>
 }

@@ -1,4 +1,5 @@
-import {analysisSeries, knownWorkloads, resolveWorkload, responseTimeSLO, type LoadedDataset} from '../../resultsData'
+import {epoch} from '../../datasetText'
+import {analysisSeries, isLoadGeneratorSeries, knownWorkloads, resolveWorkload, responseTimeSLO, type LoadedDataset} from '../../resultsData'
 import type {Experiment, LocustEndpointSummary, MetricSeries} from '../../types'
 import {exactFailurePercent} from './locust'
 import {loadFidelity, type LoadFidelity} from './loadFidelity'
@@ -23,6 +24,7 @@ export interface ServiceHealth {
   p95Ms?: number
   cpuCores?: number
   cpuLimitCores?: number
+  cpuRequestCores?: number
   replicas?: number
   restarts?: number
   score: number
@@ -75,7 +77,7 @@ const cpuLimitWeight = 1.5
 const replicasAtMaxWeight = 1.25
 
 // Mesh/ingress infrastructure is listed but never named the bottleneck.
-const isInfrastructure = (service: string) => service === 'node-proxy' || service === 'waypoint' || service === 'ztunnel' || service.startsWith('gateway-') || service.startsWith('istio-')
+export const isInfrastructure = (service: string) => service === 'node-proxy' || service === 'waypoint' || service === 'ztunnel' || service.startsWith('gateway-') || service.startsWith('istio-')
 
 const average = (values: Array<number | undefined>): number | undefined => {
   const finite = values.filter((value): value is number => value !== undefined && Number.isFinite(value))
@@ -126,7 +128,7 @@ interface RunFacts {
   endpoints: LocustEndpointSummary[]
 }
 
-const timestamps = (series: MetricSeries) => series.points.map(point => Date.parse(point.timestamp))
+const timestamps = (series: MetricSeries) => series.points.map(point => epoch(point.timestamp))
 
 // Per-timestamp combination of series, then mean over time.
 function timeMean(series: MetricSeries[], combine: 'sum' | 'mean'): number | undefined {
@@ -140,12 +142,11 @@ function timeMean(series: MetricSeries[], combine: 'sum' | 'mean'): number | und
   return average([...values.values()].map(group => combine === 'sum' ? group.reduce((sum, value) => sum + value, 0) : average(group)))
 }
 
-function byWorkload(item: LoadedDataset, metric: string): Map<string, {kind?: string; series: MetricSeries[]}> {
+export function byWorkload(item: LoadedDataset, metric: string): Map<string, {kind?: string; series: MetricSeries[]}> {
   const known = knownWorkloads(item.dataset)
   const result = new Map<string, {kind?: string; series: MetricSeries[]}>()
   for (const series of analysisSeries(item.dataset, metric)) {
-    // cpu.limit_cores / cpu.request_cores are not filtered by analysisSeries.
-    if (!series.points.length || series.labels['app.kubernetes.io/name'] === 'kubephos-load' || ['deployment', 'pod', 'destination_workload', 'workload'].some(label => series.labels[label]?.startsWith('kubephos-load-'))) continue
+    if (!series.points.length || isLoadGeneratorSeries(series)) continue
     const workload = resolveWorkload(series, known)
     if (!workload) continue
     const entry = result.get(workload.name) ?? {kind: workload.kind, series: []}
@@ -344,7 +345,7 @@ export function rankServices(group: Pick<GroupFacts, 'services' | 'clientRps'>):
     if (atMax) reasons.push(`ready replicas at their maximum (${Math.round(facts.replicasMax!)}) for ${formatPercent(100 * facts.replicasAtMaxShare!)} of the window`)
     if (facts.restarts) reasons.push(`${Math.round(facts.restarts)} restart${Math.round(facts.restarts) === 1 ? '' : 's'}`)
     if (isInfrastructure(service)) reasons.push('mesh/ingress infrastructure, not ranked')
-    return {service, ...(facts.kind ? {kind: facts.kind} : {}), rps: facts.rps, p95Ms: facts.p95Ms, cpuCores: facts.cpuCores, cpuLimitCores: facts.cpuLimitCores, replicas: facts.replicas, restarts: facts.restarts,
+    return {service, ...(facts.kind ? {kind: facts.kind} : {}), rps: facts.rps, p95Ms: facts.p95Ms, cpuCores: facts.cpuCores, cpuLimitCores: facts.cpuLimitCores, cpuRequestCores: facts.cpuRequestCores, replicas: facts.replicas, restarts: facts.restarts,
       score: Math.round(score * 10) / 10, bottleneck: false, reasons}
   }).sort((a, b) => b.score - a.score || (b.cpuCores ?? 0) - (a.cpuCores ?? 0) || a.service.localeCompare(b.service))
   const [top, second] = rows
@@ -357,6 +358,9 @@ export function rankServices(group: Pick<GroupFacts, 'services' | 'clientRps'>):
 
 // --- rules ---
 interface Candidate extends Insight {priority: number; badness: number}
+
+// The first three, and how many more.
+const some = (items: string[]) => items.length > 3 ? `${items.slice(0, 3).join(', ')} and ${items.length - 3} more` : list(items)
 
 const severityRank: Record<InsightSeverity, number> = {critical: 0, warning: 1, info: 2, ok: 3}
 
@@ -373,25 +377,19 @@ function groupInsights(group: GroupFacts, services: ServiceHealth[]): Candidate[
     const numbersOf = `${formatRps(group.achieved)} of the ${formatRps(group.offered)} req/s ${target} (${formatPercent(group.ratio * 100)})`
     if (group.ratio < insightThresholds.sustained) {
       const saturated = highLatency || group.clientP95Rising
-      const late = group.lateShare !== undefined && group.lateShare >= .01 ? ` ${formatPercent(group.lateShare * 100)} of requests left later than scheduled (coordinated omission).` : ''
+      const late = group.lateShare !== undefined && group.lateShare >= .01 ? ` ${formatPercent(group.lateShare * 100)} of requests left late.` : ''
       add(0, 1 - group.ratio, {id: 'target-not-sustained', severity: saturated || group.ratio < insightThresholds.criticalShortfall ? 'critical' : 'warning',
         title: `The system handled only ${numbersOf}`,
-        detail: `${saturated
-          ? `With ${latencyEvidence}, the system was saturated: Locust users waited on slow responses instead of sending new requests${bottleneck ? `, mostly because of ${bottleneck.service}` : ''}.`
-          : 'Latency stayed low, so the load generator (workers, CPU, users) is the first suspect, not the system.'}${late} Read every other number as the system at ${formatRps(group.achieved)} req/s, not at the configured load. Threshold: ${formatPercent(insightThresholds.sustained * 100)} of target.`,
+        detail: `${saturated ? `Saturated: ${latencyEvidence}${bottleneck ? `, mostly because of ${bottleneck.service}` : ''}.` : 'Latency stayed low: check the load generator first.'}${late} Every other number is at ${formatRps(group.achieved)} req/s.`,
         evidence: {metric: 'load.achieved_rps', value: group.ratio * 100, unit: 'percent'}, target: 'throughput'})
     } else if (group.ratio > insightThresholds.overDelivery) {
       add(0, group.ratio - 1, {id: 'target-exceeded', severity: group.legacy ? 'critical' : 'warning',
-        title: group.legacy
-          ? `The generator sent more than asked: ${formatRps(group.achieved)} against ${formatRps(group.offered)} req/s (${formatPercent(group.ratio * 100)}), a legacy generator bug, so the data are not comparable`
-          : `The generator sent more than asked: ${formatRps(group.achieved)} against ${formatRps(group.offered)} req/s (${formatPercent(group.ratio * 100)})`,
-        detail: group.legacy
-          ? `Before the load fixes, every worker sent the full target instead of its share. Latency, CPU and scaling here describe a load the experiment never specified; compare this run only with other legacy runs.`
-          : `Above the ${formatPercent(insightThresholds.overDelivery * 100)} threshold. Look for a concurrent generator or a misconfigured profile before reading the latency.`,
+        title: `The generator sent more than asked: ${formatRps(group.achieved)} against ${formatRps(group.offered)} req/s (${formatPercent(group.ratio * 100)})`,
+        detail: group.legacy ? 'A bug of old generators: compare it only with other old runs.' : 'Check for another generator or a wrong load profile.',
         evidence: {metric: 'load.achieved_rps', value: group.ratio * 100, unit: 'percent'}, target: 'throughput'})
     } else {
       add(0, 0, {id: 'target-sustained', severity: 'ok', title: `The system kept up with the load: ${numbersOf}`,
-        detail: `Achieved and ${target} rates stayed within ${formatPercent((1 - insightThresholds.sustained) * 100)} of each other over the measured window.`,
+        detail: '',
         evidence: {metric: 'load.achieved_rps', value: group.ratio * 100, unit: 'percent'}, target: 'throughput'})
     }
   }
@@ -404,21 +402,15 @@ function groupInsights(group: GroupFacts, services: ServiceHealth[]): Candidate[
     const throttled = limit !== undefined && limit > 0 && cpu !== undefined && cpu >= insightThresholds.cpuAtLimit * limit
     const atMax = bottleneck.reasons.some(reason => reason.startsWith('ready replicas at their maximum'))
     const p95 = formatMs(bottleneck.p95Ms!)
-    const cpuText = cpu === undefined ? 'CPU not measured' : limit ? `${formatCores(cpu)} of ${formatCores(limit)} cores limit` : `${formatCores(cpu)} cores, no CPU limit`
-    const title = throttled
-      ? `${bottleneck.service} is the bottleneck: its P95 reached ${p95} with CPU pinned at its limit (${formatCores(cpu!)} of ${formatCores(limit!)} cores), so it is being throttled`
-      : cpu !== undefined ? `${bottleneck.service} is the bottleneck: its P95 reached ${p95} while CPU stayed at ${limit ? `${formatCores(cpu)} of ${formatCores(limit)} cores allowed` : `${formatCores(cpu)} cores`}, which points to queueing rather than CPU` : `${bottleneck.service} is the bottleneck: its P95 reached ${p95}`
-    const others = services.filter(item => item !== bottleneck && item.p95Ms !== undefined && !isInfrastructure(item.service)).map(item => item.p95Ms!)
-    const next = others.length ? Math.max(...others) : undefined
-    const share = bottleneck.rps !== undefined && group.clientRps ? Math.min(1, bottleneck.rps / group.clientRps) : undefined
-    const evidence = `No other instrumented service exceeds ${next !== undefined ? formatMs(next) : 'it'}${share !== undefined ? `; it serves ${formatRps(bottleneck.rps!)} req/s, about ${formatPercent(share * 100)} of client requests` : ''}.`
+    const used = cpu === undefined ? '' : limit ? `${formatCores(cpu)} of ${formatCores(limit)} cores` : `${formatCores(cpu)} cores, no limit recorded`
+    const title = `${bottleneck.service} is the bottleneck: P95 ${p95}${throttled ? `, CPU at its limit (${used})` : ''}`
     const hypothesis = throttled
-      ? ` CPU sits at ${formatPercent(100 * cpu! / limit!)} of its limit: raise the limit or add replicas.`
+      ? 'Raise the CPU limit or add replicas.'
       : cpu !== undefined
-        ? ` CPU (${cpuText}${facts.cpuPlateau !== undefined ? `, flat at ${formatCores(facts.cpuPlateau)} cores per pod` : ''}) is not saturated${limit ? '' : ', and with no limit series no CPU cap can be inferred'}. A concurrency limit (worker threads, connection pool) or a slow dependency is queueing requests; look at its server configuration and downstream calls.`
-        : ' No CPU data were collected for it, so the cause cannot be narrowed further.'
+        ? `CPU does not look saturated (${used}): requests are probably queueing. Check its threads, connections and dependencies.`
+        : 'Its CPU was not measured.'
     add(1, bottleneck.score, {id: 'bottleneck', severity: highLatency || (group.ratio !== undefined && group.ratio < insightThresholds.sustained) ? 'critical' : 'warning', title,
-      detail: `${evidence}${hypothesis}${atMax ? ' Its ready replicas stayed at their maximum, possibly the autoscaler\'s maxReplicas.' : ''}`,
+      detail: `${hypothesis}${atMax ? ' Its replicas stayed at their maximum.' : ''}`,
       evidence: {metric: 'application.p95_response_time', service: bottleneck.service, value: bottleneck.p95Ms, unit: 'milliseconds'}, target: 'services'})
   }
 
@@ -428,7 +420,7 @@ function groupInsights(group: GroupFacts, services: ServiceHealth[]): Candidate[
     const severity: InsightSeverity = percent >= insightThresholds.sloCriticalPercent ? 'critical' : percent >= insightThresholds.sloWarningPercent ? 'warning' : 'ok'
     add(2, percent, {id: 'slo', severity,
       title: severity === 'ok' ? `The ${formatMs(group.sloMs)} SLO held (${latencyEvidence ?? 'client P95'})` : `The ${formatMs(group.sloMs)} SLO was missed in ${formatPercent(percent)} of windows${group.clientP95 !== undefined ? ` (client P95 ${formatMs(group.clientP95)})` : ''}`,
-      detail: `Share of measured windows whose client P95 exceeded ${formatMs(group.sloMs)}; critical from ${insightThresholds.sloCriticalPercent} %, warning from ${insightThresholds.sloWarningPercent} %.`,
+      detail: '',
       evidence: {metric: 'load.slo_violation_percentage', value: percent, unit: 'percent'}, target: 'latency'})
   }
 
@@ -436,7 +428,7 @@ function groupInsights(group: GroupFacts, services: ServiceHealth[]): Candidate[
   if (group.failurePercent !== undefined && group.failurePercent >= insightThresholds.errorWarningPercent) {
     add(3, group.failurePercent, {id: 'errors', severity: group.failurePercent >= insightThresholds.errorCriticalPercent ? 'critical' : 'warning',
       title: `${formatPercent(group.failurePercent)} of requests failed`,
-      detail: `${group.topError ? `Most frequent: ${group.topError}. ` : ''}Latency percentiles include these fast failures. Warning from ${insightThresholds.errorWarningPercent} %, critical from ${insightThresholds.errorCriticalPercent} %.`,
+      detail: group.topError ? `Most frequent: ${group.topError}.` : '',
       evidence: {metric: 'load.failure_percentage', value: group.failurePercent, unit: 'percent'}, target: 'endpoints'})
   }
 
@@ -446,8 +438,8 @@ function groupInsights(group: GroupFacts, services: ServiceHealth[]): Candidate[
     const highest = Math.max(...serverP95)
     if (group.clientP50 > insightThresholds.upstreamGapRatio * highest && group.clientP50 - highest > insightThresholds.upstreamGapMs) {
       add(4, group.clientP50 - highest, {id: 'upstream-latency', severity: 'warning',
-        title: `Most of the latency is upstream of the mesh: client P50 ${formatMs(group.clientP50)} against at most ${formatMs(highest)} at any service`,
-        detail: 'The median request is slower than the worst server-side P95, so the time goes somewhere the mesh does not see: an uninstrumented frontend or ingress, the network, or the load generator.',
+        title: `Most of the latency is outside the services: client P50 ${formatMs(group.clientP50)}, slowest service P95 ${formatMs(highest)}`,
+        detail: 'Check the frontend, the ingress, the network and the load generator.',
         evidence: {metric: 'load.p50_response_time', value: group.clientP50, unit: 'milliseconds'}, target: 'latency'})
     }
   }
@@ -457,24 +449,24 @@ function groupInsights(group: GroupFacts, services: ServiceHealth[]): Candidate[
   if (restarted.length) {
     const total = restarted.reduce((sum, item) => sum + item.restarts!, 0)
     add(5, total, {id: 'restarts', severity: 'warning', title: `Pods restarted during the run: ${list(restarted.slice(0, 3).map(item => `${item.service} (${Math.round(item.restarts!)})`))}${restarted.length > 3 ? ' and others' : ''}`,
-      detail: 'Requests in flight were lost and the affected windows are not steady state (OOM kill, failed probe or crash).',
+      detail: 'Some requests may have been lost.',
       evidence: {metric: 'pod.restarts', service: restarted[0].service, value: total, unit: 'count'}, target: 'services'})
   }
 
   // 7. Measurement quality.
   if (group.generatorCpu) add(6, group.generatorCpu.maxPercent, {id: 'generator-cpu', severity: 'warning',
     title: `The load generator ran out of CPU (${formatPercent(group.generatorCpu.maxPercent)} on ${group.generatorCpu.worker})`,
-    detail: `Above ${insightThresholds.generatorCpuPercent} %, client latency includes time spent inside Locust and the offered rate may not have gone out. Add workers or CPU.`,
+    detail: 'Client latency may be overstated. Add workers or CPU.',
     evidence: {value: group.generatorCpu.maxPercent, unit: 'percent'}, target: 'quality'})
   if (group.concurrentLoad.length) add(7, group.concurrentLoad.length, {id: 'concurrent-load', severity: 'warning',
-    title: `Another load test was running at the same time (${list([...new Set(group.concurrentLoad.map(item => item.namespace))])})`,
-    detail: 'Shared nodes may have interfered with these results.',
+    title: `Another load test was running (${list([...new Set(group.concurrentLoad.map(item => item.namespace))])})`,
+    detail: 'It may have affected these results.',
     evidence: {value: group.concurrentLoad.length, unit: 'count'}, target: 'quality'})
-  if (group.legacy) add(8, 1, {id: 'legacy-dataset', severity: 'warning', title: 'This is a legacy dataset, without provenance, run context or Locust summary',
-    detail: 'The offered rate is the configured profile, the window was rebuilt from collection times (± one scrape interval), client percentiles come from histogram buckets and there are no per-endpoint statistics. Compare it only with other legacy runs.',
+  if (group.legacy) add(8, 1, {id: 'legacy-dataset', severity: 'warning', title: 'This is an old dataset, with approximate times and percentiles',
+    detail: 'Compare it only with other old runs.',
     evidence: {}, target: 'quality'})
-  else if (group.legacyClock) add(10, 0, {id: 'legacy-clock', severity: 'info', title: 'The measured window has no recorded clock source',
-    detail: 'Its boundaries were rebuilt from the collection time and may be off by one scrape interval.', evidence: {}, target: 'quality'})
+  else if (group.legacyClock) add(10, 0, {id: 'legacy-clock', severity: 'info', title: 'The measured window is approximate',
+    detail: 'It may be off by one scrape interval.', evidence: {}, target: 'quality'})
   if (group.scheduleWarning && !(group.ratio !== undefined && group.ratio < insightThresholds.sustained)) add(9, group.lateShare ?? group.meanLagSeconds ?? 0, {id: 'schedule-lag', severity: 'warning',
     title: group.lateShare !== undefined ? `${formatPercent(group.lateShare * 100)} of requests left behind schedule` : 'Requests left behind schedule',
     detail: group.scheduleWarning, evidence: {metric: 'load.schedule_lag', value: group.meanLagSeconds, unit: 'seconds'}, target: 'quality'})
@@ -484,10 +476,10 @@ function groupInsights(group: GroupFacts, services: ServiceHealth[]): Candidate[
     .sort((a, b) => b[1].replicasMax! - a[1].replicasMax! || a[0].localeCompare(b[0]))
   if (scaled.length) {
     const maxReplicas = Math.max(...scaled.map(([, facts]) => facts.replicasMax!))
-    const describe = ([service, facts]: [string, ServiceFacts]) => `${service} ${Math.round(facts.replicasMin!)}→${Math.round(facts.replicasMax!)} (mean ${+facts.replicas!.toFixed(1)})`
+    const describe = ([service, facts]: [string, ServiceFacts]) => `${service} ${Math.round(facts.replicasMin!)}→${Math.round(facts.replicasMax!)}`
     const pinned = scaled.filter(([, facts]) => (facts.replicasAtMaxShare ?? 0) >= insightThresholds.replicasAtMaxShare).map(([service]) => service)
-    add(11, scaled.length, {id: 'autoscaling', severity: 'info', title: `Autoscaling was active: ${scaled.length} service${scaled.length === 1 ? '' : 's'} scaled, up to ${maxReplicas} replicas`,
-      detail: `${scaled.map(describe).join('; ')}.${pinned.length ? ` ${list(pinned)} stayed at their maximum for most of the window (possibly the autoscaler's maxReplicas).` : ''} Window means therefore mix scaling states.`,
+    add(11, scaled.length, {id: 'autoscaling', severity: 'info', title: `${scaled.length} service${scaled.length === 1 ? '' : 's'} scaled, up to ${maxReplicas} replicas`,
+      detail: `${some(scaled.map(describe))}.${pinned.length ? ` At their maximum most of the time: ${some(pinned)}.` : ''}`,
       evidence: {metric: 'deployment.ready_replicas', service: scaled[0][0], value: maxReplicas, unit: 'replicas'}, target: 'services'})
   }
 
@@ -507,8 +499,8 @@ function groupInsights(group: GroupFacts, services: ServiceHealth[]): Candidate[
       const fastNames = [...new Set(fast.map(item => item.name))]
       const fastP50 = Math.max(...fast.map(item => item.p50Ms))
       add(12, jump, {id: 'endpoint-split', severity: 'info',
-        title: `Endpoints fall into two groups: ${list(fastNames.slice(0, 3))}${fastNames.length > 3 ? ' and others' : ''} answer within ${formatMs(fastP50)}, the other ${slow.length === 1 ? 'one takes' : `${slow.length} take`} about ${formatMs(slowMedian)}`,
-        detail: `Medians jump ${jump.toFixed(1)}× between the groups, so the slow endpoints share a dependency the fast ones avoid${bottleneck ? `, consistent with ${bottleneck.service} on their path` : ''}.`,
+        title: `${slow.length === 1 ? 'One endpoint takes' : `${slow.length} endpoints take`} about ${formatMs(slowMedian)}, the others at most ${formatMs(fastP50)}`,
+        detail: `Fast: ${some(fastNames)}.${bottleneck ? ` The slow ${slow.length === 1 ? 'one probably depends' : 'ones probably depend'} on ${bottleneck.service}.` : ''}`,
         evidence: {metric: 'load.p50_response_time', value: slowMedian, unit: 'milliseconds'}, target: 'endpoints'})
     }
   }
@@ -546,7 +538,7 @@ export function runInsights(datasets: LoadedDataset[], experiment?: Experiment):
     const [worst, ...rest] = entries
     if (groups.length === 1) return worst.candidate
     const also = rest.filter(entry => entry.candidate.severity === worst.candidate.severity).map(entry => entry.group)
-    return {...worst.candidate, title: `In ${worst.group}, ${lowerFirst(worst.candidate.title)}`, detail: also.length ? `${worst.candidate.detail} Also in ${list(also)}.` : worst.candidate.detail}
+    return {...worst.candidate, title: `In ${worst.group}, ${lowerFirst(worst.candidate.title)}`, detail: [worst.candidate.detail, also.length ? `Also in ${list(also)}.` : ''].filter(Boolean).join(' ')}
   })
   const insights = merged.sort((a, b) => severityRank[a.severity] - severityRank[b.severity] || a.priority - b.priority).slice(0, insightThresholds.maxInsights)
     .map((item): Insight => ({id: item.id, severity: item.severity, title: item.title, detail: item.detail, evidence: item.evidence, ...(item.target ? {target: item.target} : {})}))

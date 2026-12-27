@@ -2,206 +2,481 @@ package mcp
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
-	"errors"
-	"math"
+	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
+
+	"kubephos.dev/kubephos/internal/domain"
 )
 
-// keyMetrics are the measurements worth reporting beside throughput and latency; the rest
-// of a dataset is detail for the plots.
-var keyMetrics = []string{"load.offered_rps", "load.achieved_rps", "load.failure_percentage", "load.slo_violation_percentage", "load.users", "cpu.cores", "memory.working_set", "deployment.ready_replicas", "statefulset.ready_replicas", "network.rtt"}
+const (
+	nameLimit = 120
+	// timelineRows bounds the parts a run is told in.
+	timelineRows = 24
+	servicesRows = 25
+)
 
-// dataset is the part of a TimeSeriesDataset that a summary needs.
-type dataset struct {
-	Spec struct {
-		Start             time.Time  `json:"start"`
-		End               time.Time  `json:"end"`
-		WorkloadStartedAt *time.Time `json:"workloadStartedAt"`
-		Series            []struct {
-			Metric      string `json:"metric"`
-			Unit        string `json:"unit"`
-			Aggregation string `json:"aggregation"`
-			Points      []struct {
-				Timestamp time.Time `json:"timestamp"`
-				Value     float64   `json:"value"`
-			} `json:"points"`
-		} `json:"series"`
-		Locust *struct {
-			MeasuredFrom *time.Time `json:"measuredFrom"`
-			MeasuredTo   *time.Time `json:"measuredTo"`
-			Requests     int64      `json:"requests"`
-			Failures     int64      `json:"failures"`
-			Total        struct {
-				MeanMs float64 `json:"meanMs"`
-				P50Ms  float64 `json:"p50Ms"`
-				P95Ms  float64 `json:"p95Ms"`
-				P99Ms  float64 `json:"p99Ms"`
-			} `json:"total"`
-			Errors []runError `json:"errors"`
-		} `json:"locustSummary"`
-	} `json:"spec"`
+// The columns of the tables, in the order a run is read: the load, what users saw, what was
+// reserved and used, how it scaled.
+var (
+	timelineColumns = []string{"requestsPerSecond", "failedPercent", "slowRequestsPercent", "p95Ms", "cpuReservedCores", "cpuUsedCores", "cpuUsedOfReservedPercent", "memoryReservedMiB", "memoryUsedMiB", "podsMin", "podsMax", "podCpuRequestMillicoresMin", "podCpuRequestMillicoresMax", "podCpuLimitMillicoresMin", "podCpuLimitMillicoresMax", "podRestarts"}
+	serviceColumns  = []string{"requestsPerSecond", "p95Ms", "cpuReservedCores", "cpuUsedCores", "cpuUsedOfReservedPercent", "cpuUsedOfLimitPercent", "memoryReservedMiB", "memoryUsedMiB", "podsMean", "podsMin", "podsMax", "podCpuRequestMillicoresMin", "podCpuRequestMillicoresMax", "podCpuLimitMillicoresMin", "podCpuLimitMillicoresMax", "podMemoryRequestMiBMin", "podMemoryRequestMiBMax", "podMemoryLimitMiBMin", "podMemoryLimitMiBMax", "podRestarts"}
+	// compared are the figures whose relative change between configurations is worth telling.
+	compared = []string{"requestsPerSecond", "p95Ms", "cpuReservedCores", "cpuUsedCores", "memoryReservedMiB", "memoryUsedMiB", "podsMean"}
+)
+
+type failedRun struct {
+	Run   int    `json:"run"`
+	Error string `json:"error"`
 }
 
-type runError struct {
-	Endpoint    string `json:"endpoint"`
-	Error       string `json:"error"`
-	Occurrences int64  `json:"occurrences"`
+// configurationResults are the results of the runs of one configuration.
+type configurationResults struct {
+	Name        string             `json:"name"`
+	Runs        map[string]int     `json:"runs"`
+	FailedRuns  []failedRun        `json:"failedRuns,omitempty"`
+	LoadProfile []string           `json:"loadProfile,omitempty"`
+	Autoscalers []autoscaler       `json:"autoscalers,omitempty"`
+	RunsRead    int                `json:"runsRead,omitempty"`
+	Length      string             `json:"length,omitempty"`
+	Objective   float64            `json:"objectiveMs,omitempty"`
+	Figures     map[string]Stat    `json:"figures,omitempty"`
+	Changes     map[string]float64 `json:"percentChangeFromFirstConfiguration,omitempty"`
+	WorstMoment *worstMoment       `json:"worstMoment,omitempty"`
+	TopErrors   []runError         `json:"topErrors,omitempty"`
+	Notes       []string           `json:"notes,omitempty"`
 }
 
-func (e *runError) UnmarshalJSON(raw []byte) error {
-	var value struct {
-		Method, Name, Error string
-		Occurrences         int64
-	}
-	err := json.Unmarshal(raw, &value)
-	*e = runError{Endpoint: value.Method + " " + value.Name, Error: truncate(value.Error, 200), Occurrences: value.Occurrences}
-	return err
+type experimentView struct {
+	ID             string                  `json:"id"`
+	Name           string                  `json:"name"`
+	Status         string                  `json:"status,omitempty"`
+	Created        string                  `json:"created,omitempty"`
+	Interval       string                  `json:"interval,omitempty"`
+	LoadProfile    []string                `json:"loadProfile,omitempty"`
+	Configurations []*configurationResults `json:"configurations"`
+	read           []*recording
 }
 
-// run is what one run measured over its measured window.
-type run struct {
-	throughput, failurePercent float64
-	latency                    map[string]float64
-	metrics                    map[string]measure
-	errors                     []runError
-}
-
-// measure is the mean of a metric over the measured window, in its unit.
-type measure struct {
-	value float64
-	unit  string
-}
-
-// summarizeRun reads a run's dataset. Throughput, failures and latency come from the exact
-// Locust summary when there is one, otherwise from the load series.
-func summarizeRun(raw []byte) (run, error) {
-	var value dataset
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return run{}, err
-	}
-	spec := value.Spec
-	from, to := spec.Start, spec.End
-	if spec.WorkloadStartedAt != nil {
-		from = *spec.WorkloadStartedAt
-	}
-	if locust := spec.Locust; locust != nil && locust.MeasuredFrom != nil && locust.MeasuredTo != nil {
-		from, to = *locust.MeasuredFrom, *locust.MeasuredTo
-	}
-	if !to.After(from) {
-		return run{}, errors.New("the dataset has no measured window")
-	}
-	result := run{latency: map[string]float64{}, metrics: map[string]measure{}}
-	averaged := map[string]int{}
-	for _, series := range spec.Series {
-		if !slices.Contains(keyMetrics, series.Metric) {
-			continue
+func experimentResults(ctx context.Context, t Toolbox, arguments json.RawMessage) (any, error) {
+	return t.shortResults(ctx, arguments, func(asked *selection) error {
+		asked.Experiment, asked.Comparison = cmp.Or(asked.Experiment, t.page.Experiment), ""
+		if asked.Experiment == "" {
+			return invalidArguments("Give the experiment id or name.")
 		}
-		sum, points := 0.0, 0
-		for _, point := range series.Points {
-			if !point.Timestamp.Before(from) && !point.Timestamp.After(to) && !math.IsNaN(point.Value) && !math.IsInf(point.Value, 0) {
-				sum += point.Value
-				points++
+		return nil
+	})
+}
+
+func comparisonResults(ctx context.Context, t Toolbox, arguments json.RawMessage) (any, error) {
+	return t.shortResults(ctx, arguments, func(asked *selection) error {
+		asked.Experiment, asked.Comparison = "", cmp.Or(asked.Comparison, t.page.Comparison)
+		if asked.Comparison == "" {
+			return invalidArguments("Give the comparison id or name.")
+		}
+		return nil
+	})
+}
+
+func (t Toolbox) shortResults(ctx context.Context, arguments json.RawMessage, choose func(*selection) error) (any, error) {
+	asked, err := decodeSelection(arguments)
+	if err != nil {
+		return nil, err
+	}
+	if err := choose(&asked); err != nil {
+		return nil, err
+	}
+	experiment, err := t.find(ctx, asked)
+	if err != nil {
+		return nil, err
+	}
+	view, err := t.results(ctx, experiment, asked)
+	if err != nil {
+		return nil, err
+	}
+	t.tell(experiment, view.read)
+	view.shorten(resultLimit)
+	return view, nil
+}
+
+// results measures each configuration of an experiment, over all of its runs or a part.
+func (t Toolbox) results(ctx context.Context, experiment domain.Experiment, asked selection) (*experimentView, error) {
+	view := &experimentView{ID: experiment.ID, Name: truncate(experiment.Name, nameLimit), Status: experiment.Status, Configurations: []*configurationResults{}}
+	if !experiment.CreatedAt.IsZero() {
+		view.Created = date(experiment.CreatedAt)
+	}
+	for _, variant := range experiment.Variants {
+		entry := &configurationResults{Name: truncate(label(variant), nameLimit), Runs: map[string]int{}, LoadProfile: loadProfile(variant.Configuration), Autoscalers: t.autoscalers(ctx, variant.Configuration)}
+		view.Configurations = append(view.Configurations, entry)
+		for _, trial := range variant.Trials {
+			if trial.Pilot {
+				entry.Runs["pilot"]++
+				continue
+			}
+			entry.Runs[trial.Status]++
+			if trial.Error != "" && len(entry.FailedRuns) < 3 {
+				entry.FailedRuns = append(entry.FailedRuns, failedRun{trial.Position, truncate(trial.Error, 300)})
 			}
 		}
-		if points == 0 {
+		ids := []string{}
+		for _, trial := range measuredRuns(variant) {
+			ids = append(ids, trial.ResultArtifactID)
+		}
+		read, err := t.recordings(ctx, ids[:min(len(ids), runsRead)])
+		if err != nil {
+			return nil, err
+		}
+		view.read = append(view.read, read...)
+		if len(read) < len(ids) {
+			entry.Notes = append(entry.Notes, "Results of some succeeded runs were not read: they are missing, unreadable or beyond the first ten.")
+		}
+		if len(read) == 0 {
 			continue
 		}
-		mean, unit := sum/float64(points), series.Unit
-		if unit == "bytes" {
-			mean, unit = mean/(1<<20), "MiB"
+		length := longest(read)
+		w, err := asked.window(length)
+		if err != nil {
+			return nil, err
 		}
-		// Series that add up (the CPU of each pod) are summed; the others are averaged.
-		entry := result.metrics[series.Metric]
-		result.metrics[series.Metric] = measure{value: entry.value + mean, unit: unit}
-		if series.Aggregation != "sum" {
-			averaged[series.Metric]++
+		if asked.From != nil || asked.To != nil {
+			view.Interval = w.String()
+		}
+		entry.measure(read, w)
+	}
+	if first := view.Configurations; len(first) > 1 && first[0].Figures != nil {
+		for _, other := range first[1:] {
+			other.Changes = changes(first[0].Figures, other.Figures)
 		}
 	}
-	for name, series := range averaged {
-		entry := result.metrics[name]
-		result.metrics[name] = measure{value: entry.value / float64(series), unit: entry.unit}
+	// One load profile for all is said once.
+	if all := view.Configurations; len(all) > 1 && !slices.ContainsFunc(all, func(item *configurationResults) bool { return !slices.Equal(item.LoadProfile, all[0].LoadProfile) }) {
+		view.LoadProfile = all[0].LoadProfile
+		for _, item := range all {
+			item.LoadProfile = nil
+		}
 	}
-	if locust := spec.Locust; locust != nil && locust.Requests > 0 {
-		result.throughput = float64(locust.Requests) / to.Sub(from).Seconds()
-		result.failurePercent = 100 * float64(locust.Failures) / float64(locust.Requests)
-		result.latency = map[string]float64{"mean": locust.Total.MeanMs, "p50": locust.Total.P50Ms, "p95": locust.Total.P95Ms, "p99": locust.Total.P99Ms}
-		result.errors = locust.Errors
-		return result, nil
-	}
-	result.throughput = result.metrics["load.achieved_rps"].value
-	result.failurePercent = result.metrics["load.failure_percentage"].value
-	return result, nil
+	return view, nil
 }
 
-// Results are the measurements of a configuration's runs: each figure is the mean over the
-// runs, with the lowest and highest run when they differ.
-type Results struct {
-	Runs              int             `json:"runs"`
-	RequestsPerSecond Stat            `json:"requestsPerSecond"`
-	FailurePercent    Stat            `json:"failurePercent"`
-	LatencyMs         map[string]Stat `json:"latencyMs,omitempty"`
-	Metrics           map[string]Stat `json:"windowMeans,omitempty"`
-	TopErrors         []runError      `json:"topErrors,omitempty"`
-}
-
-// Stat is a figure over several runs.
-type Stat struct{ Mean, Min, Max float64 }
-
-// MarshalJSON writes a single number when every run agrees, which keeps results short.
-func (s Stat) MarshalJSON() ([]byte, error) {
-	if round(s.Min) == round(s.Max) {
-		return json.Marshal(round(s.Mean))
+func (c *configurationResults) measure(read []*recording, w window) {
+	measured := []figures{}
+	for _, run := range read {
+		// A run that ended early is measured until then.
+		part := w
+		if w.to >= run.length {
+			part.to = run.length
+		}
+		if part.from < part.to {
+			measured = append(measured, run.application(part))
+		}
+		c.Objective = run.objective
 	}
-	return json.Marshal(map[string]float64{"mean": round(s.Mean), "min": round(s.Min), "max": round(s.Max)})
+	if slices.ContainsFunc(read, func(run *recording) bool { return run.otherLoad }) {
+		c.Notes = append(c.Notes, "Other load generators were active on the cluster during a run.")
+	}
+	c.RunsRead, c.Length = len(read), clock(longest(read))
+	c.Figures = overRuns(measured)
+	c.WorstMoment = worst(read, w)
+	c.TopErrors = topErrors(read, 3)
+	for name, note := range map[string]string{
+		"slowRequestsPercent": "The share of slow requests was not recorded: windowsOverObjectivePercent counts moments, not requests.",
+		"cpuReservedCores":    "The reserved CPU was not recorded.",
+		"memoryReservedMiB":   "The reserved memory was not recorded.",
+	} {
+		if _, recorded := c.Figures[name]; !recorded {
+			c.Notes = append(c.Notes, note)
+		}
+	}
+	slices.Sort(c.Notes)
 }
 
-func aggregate(runs []run) Results {
-	results := Results{Runs: len(runs), LatencyMs: map[string]Stat{}, Metrics: map[string]Stat{}}
-	figures := func(value func(run) (float64, bool)) (Stat, bool) {
-		values := []float64{}
-		for _, item := range runs {
-			if v, ok := value(item); ok {
-				values = append(values, v)
+func changes(first, other map[string]Stat) map[string]float64 {
+	result := map[string]float64{}
+	for _, name := range compared {
+		before, known := first[name]
+		after, measured := other[name]
+		if known && measured && before.Mean != 0 {
+			result[name] = round(100 * (after.Mean - before.Mean) / before.Mean)
+		}
+	}
+	return result
+}
+
+// shorten leaves out details until the results fit, the least important first.
+func (v *experimentView) shorten(limit int) {
+	each := func(change func(*configurationResults)) func() {
+		return func() {
+			for _, item := range v.Configurations {
+				change(item)
 			}
 		}
-		if len(values) == 0 {
-			return Stat{}, false
-		}
-		sum := 0.0
-		for _, v := range values {
-			sum += v
-		}
-		return Stat{Mean: sum / float64(len(values)), Min: slices.Min(values), Max: slices.Max(values)}, true
 	}
-	results.RequestsPerSecond, _ = figures(func(r run) (float64, bool) { return r.throughput, true })
-	results.FailurePercent, _ = figures(func(r run) (float64, bool) { return r.failurePercent, true })
-	latencies, metrics := map[string]bool{}, map[string]string{}
-	for _, item := range runs {
-		for name := range item.latency {
-			latencies[name] = true
+	for _, step := range []func(){
+		each(func(c *configurationResults) { c.TopErrors = c.TopErrors[:min(len(c.TopErrors), 1)] }),
+		each(func(c *configurationResults) {
+			for index := range c.Autoscalers {
+				c.Autoscalers[index].Settings = nil
+			}
+		}),
+		each(func(c *configurationResults) {
+			if c.WorstMoment != nil {
+				c.WorstMoment.Services = nil
+			}
+		}),
+		each(func(c *configurationResults) { c.LoadProfile, c.Notes = nil, nil }),
+		each(func(c *configurationResults) {
+			for name, stat := range c.Figures {
+				c.Figures[name] = Stat{stat.Mean, stat.Mean, stat.Mean}
+			}
+		}),
+		each(func(c *configurationResults) { c.WorstMoment, c.FailedRuns, c.TopErrors = nil, nil, nil }),
+		func() { v.Configurations = v.Configurations[:min(len(v.Configurations), 10)] },
+	} {
+		if encoded, err := json.Marshal(v); err != nil || len(encoded) <= limit {
+			return
 		}
-		for name, entry := range item.metrics {
-			metrics[name] = entry.unit
+		step()
+	}
+}
+
+// segments cuts a window into at most count equal parts, none shorter than a measurement.
+func segments(w window, count int, step time.Duration) []window {
+	length := w.to - w.from
+	count = max(1, min(count, int(length/max(step, 1))))
+	parts := make([]window, count)
+	for index := range parts {
+		parts[index] = window{w.from + length*time.Duration(index)/time.Duration(count), w.from + length*time.Duration(index+1)/time.Duration(count)}
+	}
+	return parts
+}
+
+// timeline measures each part of a window, for the application or for one service.
+func timeline(read []*recording, w window, count int, service string) ([]window, []figures) {
+	parts := segments(w, count, read[0].step)
+	rows := make([]figures, len(parts))
+	for index, part := range parts {
+		measured := []figures{}
+		for _, run := range read {
+			if service == "" {
+				measured = append(measured, run.application(part))
+			} else {
+				measured = append(measured, run.service(service, part))
+			}
+		}
+		rows[index] = typical(measured)
+	}
+	return parts, rows
+}
+
+func timelineTable(parts []window, rows []figures) table {
+	names := make([]string, len(parts))
+	for index, part := range parts {
+		names[index] = part.String()
+	}
+	return tabulate("interval", names, rows, timelineColumns)
+}
+
+type runLines struct {
+	Experiment    string  `json:"experiment"`
+	Configuration string  `json:"configuration"`
+	Runs          []int   `json:"runs"`
+	Note          string  `json:"note,omitempty"`
+	Length        string  `json:"length"`
+	Interval      string  `json:"interval,omitempty"`
+	Objective     float64 `json:"objectiveMs,omitempty"`
+	Service       string  `json:"service,omitempty"`
+	Timeline      *table  `json:"timeline,omitempty"`
+	Services      *table  `json:"services,omitempty"`
+	MoreServices  int     `json:"moreServices,omitempty"`
+}
+
+// describe reads the runs a tool is asked about and says which they are.
+func (t Toolbox) describe(ctx context.Context, asked selection) (runs, window, *runLines, error) {
+	experiment, err := t.find(ctx, asked)
+	if err != nil {
+		return runs{}, window{}, nil, err
+	}
+	chosen, err := t.runs(ctx, experiment, asked)
+	if err != nil {
+		return runs{}, window{}, nil, err
+	}
+	t.tell(experiment, chosen.read)
+	w, err := asked.window(chosen.length)
+	if err != nil {
+		return runs{}, window{}, nil, err
+	}
+	lines := &runLines{Experiment: truncate(experiment.Name, nameLimit), Configuration: chosen.configuration, Runs: chosen.numbers, Length: clock(chosen.length), Objective: chosen.read[0].objective}
+	if len(chosen.read) > 1 {
+		lines.Note = "Means over the runs."
+	}
+	if asked.From != nil || asked.To != nil {
+		lines.Interval = w.String()
+	}
+	return chosen, w, lines, nil
+}
+
+func runTimeline(ctx context.Context, t Toolbox, arguments json.RawMessage) (any, error) {
+	asked, err := decodeSelection(arguments)
+	if err != nil {
+		return nil, err
+	}
+	chosen, w, lines, err := t.describe(ctx, asked)
+	if err != nil {
+		return nil, err
+	}
+	if asked.Service != "" {
+		if lines.Service, err = serviceNamed(chosen.read, asked.Service); err != nil {
+			return nil, err
 		}
 	}
-	for name := range latencies {
-		results.LatencyMs[name], _ = figures(func(r run) (float64, bool) { v, ok := r.latency[name]; return v, ok })
+	result := timelineTable(timeline(chosen.read, w, timelineRows, lines.Service))
+	lines.Timeline = &result
+	return lines, nil
+}
+
+func serviceResults(ctx context.Context, t Toolbox, arguments json.RawMessage) (any, error) {
+	asked, err := decodeSelection(arguments)
+	if err != nil {
+		return nil, err
 	}
-	for name, unit := range metrics {
-		results.Metrics[name+" ("+unit+")"], _ = figures(func(r run) (float64, bool) { v, ok := r.metrics[name]; return v.value, ok })
+	chosen, w, lines, err := t.describe(ctx, asked)
+	if err != nil {
+		return nil, err
 	}
-	results.TopErrors = topErrors(runs, 3)
-	return results
+	names := servicesOf(chosen.read)
+	if asked.Service != "" {
+		name, err := serviceNamed(chosen.read, asked.Service)
+		if err != nil {
+			return nil, err
+		}
+		names = []string{name}
+	}
+	result, more := servicesTable(chosen.read, names, w, servicesRows)
+	lines.Services, lines.MoreServices = &result, more
+	return lines, nil
+}
+
+// servicesOf are the services of the application, without the mesh around them.
+func servicesOf(read []*recording) []string {
+	names := []string{}
+	for _, run := range read {
+		for name := range run.services {
+			if !isInfrastructure(name) && !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+func serviceNamed(read []*recording, asked string) (string, error) {
+	names := servicesOf(read)
+	for _, run := range read {
+		for name := range run.services {
+			if strings.EqualFold(name, asked) {
+				return name, nil
+			}
+		}
+	}
+	return "", invalidArguments("There is no such service. The services are: " + strings.Join(names[:min(len(names), 60)], ", ") + ".")
+}
+
+func measureService(read []*recording, name string, w window) figures {
+	measured := []figures{}
+	for _, run := range read {
+		if run.services[name] != nil {
+			measured = append(measured, run.service(name, w))
+		}
+	}
+	return typical(measured)
+}
+
+// servicesTable tells the services, the slowest first.
+func servicesTable(read []*recording, names []string, w window, limit int) (table, int) {
+	measured := map[string]figures{}
+	for _, name := range names {
+		if row := measureService(read, name, w); len(row) > 0 {
+			measured[name] = row
+		}
+	}
+	names = slices.DeleteFunc(slices.Clone(names), func(name string) bool { return measured[name] == nil })
+	slices.SortStableFunc(names, func(a, b string) int {
+		return cmp.Or(cmp.Compare(measured[b]["p95Ms"], measured[a]["p95Ms"]), cmp.Compare(measured[b]["cpuUsedCores"], measured[a]["cpuUsedCores"]))
+	})
+	more := max(0, len(names)-limit)
+	names = names[:len(names)-more]
+	rows := []figures{}
+	for _, name := range names {
+		rows = append(rows, measured[name])
+	}
+	return tabulate("service", names, rows, serviceColumns), more
+}
+
+// worstMoment is the part of a run with the most slow requests, or the slowest one when they
+// were not counted, with the services whose latency grew the most then.
+type worstMoment struct {
+	Interval string `json:"interval"`
+	Figures  table  `json:"figures"`
+	Services *table `json:"servicesThatSlowedTheMost,omitempty"`
+}
+
+func worst(read []*recording, w window) *worstMoment {
+	parts, rows := timeline(read, w, timelineRows, "")
+	if len(parts) < 2 {
+		return nil
+	}
+	by := "slowRequestsPercent"
+	if !slices.ContainsFunc(rows, func(row figures) bool { return row[by] > 0 }) {
+		by = "p95Ms"
+	}
+	at := 0
+	for index, row := range rows {
+		if row[by] > rows[at][by] {
+			at = index
+		}
+	}
+	if rows[at][by] == 0 {
+		return nil
+	}
+	moment := &worstMoment{Interval: parts[at].String(), Figures: tabulate("interval", []string{parts[at].String()}, rows[at:at+1], timelineColumns)}
+	type slowed struct {
+		name    string
+		figures figures
+		growth  float64
+	}
+	services := []slowed{}
+	for _, name := range servicesOf(read) {
+		then, usual := measureService(read, name, parts[at]), measureService(read, name, w)["p95Ms"]
+		if growth := then["p95Ms"] - usual; usual > 0 && growth > 0 {
+			then["usualP95Ms"] = usual
+			services = append(services, slowed{name, then, growth})
+		}
+	}
+	slices.SortFunc(services, func(a, b slowed) int { return cmp.Or(cmp.Compare(b.growth, a.growth), strings.Compare(a.name, b.name)) })
+	names, measured := []string{}, []figures{}
+	for _, service := range services[:min(len(services), 3)] {
+		names, measured = append(names, service.name), append(measured, service.figures)
+	}
+	if len(names) > 0 {
+		result := tabulate("service", names, measured, []string{"p95Ms", "usualP95Ms", "cpuUsedOfReservedPercent", "podsMin", "podsMax"})
+		moment.Services = &result
+	}
+	return moment
 }
 
 // topErrors adds up the same error over the runs and keeps the most frequent.
-func topErrors(runs []run, limit int) []runError {
+func topErrors(read []*recording, limit int) []runError {
 	byError := map[string]*runError{}
-	for _, item := range runs {
-		for _, failure := range item.errors {
+	for _, run := range read {
+		if run.summary == nil {
+			continue
+		}
+		for _, failure := range run.summary.Errors {
 			key := failure.Endpoint + "\x00" + failure.Error
 			if existing := byError[key]; existing != nil {
 				existing.Occurrences += failure.Occurrences
@@ -221,8 +496,114 @@ func topErrors(runs []run, limit int) []runError {
 	return result[:min(len(result), limit)]
 }
 
-// round keeps four significant digits: enough to compare, short enough to read.
-func round(value float64) float64 {
-	rounded, _ := strconv.ParseFloat(strconv.FormatFloat(value, 'g', 4, 64), 64)
-	return rounded
+type component struct {
+	StrategyID    string `json:"strategyId"`
+	PluginID      string `json:"pluginId"`
+	Capability    string `json:"capability"`
+	Configuration map[string]any
+	Targets       struct {
+		Include []string `json:"include"`
+		Exclude []string `json:"exclude"`
+	} `json:"targets"`
+}
+
+func components(configuration json.RawMessage, capability string) []component {
+	var value struct {
+		Components []component `json:"components"`
+	}
+	if json.Unmarshal(configuration, &value) != nil {
+		return nil
+	}
+	return slices.DeleteFunc(value.Components, func(item component) bool { return !strings.HasPrefix(item.Capability, capability) })
+}
+
+// autoscaler is an autoscaler of a configuration, with its settings.
+type autoscaler struct {
+	Name     string         `json:"name"`
+	Settings map[string]any `json:"settings,omitempty"`
+	Only     []string       `json:"onlyServices,omitempty"`
+	Except   []string       `json:"exceptServices,omitempty"`
+}
+
+func (t Toolbox) autoscalers(ctx context.Context, configuration json.RawMessage) []autoscaler {
+	result := []autoscaler{}
+	for _, item := range components(configuration, "autoscaler.") {
+		name := item.PluginID[strings.LastIndex(item.PluginID, ".")+1:]
+		if item.StrategyID != "" {
+			name = cmp.Or(t.data.StrategyName(ctx, item.StrategyID), name)
+		}
+		result = append(result, autoscaler{truncate(name, nameLimit), settings(item.Configuration), firstOf(item.Targets.Include), firstOf(item.Targets.Exclude)})
+	}
+	return result
+}
+
+func firstOf(names []string) []string { return names[:min(len(names), 20)] }
+
+const settingsKept = 30
+
+// settings keeps the short values of an autoscaler, and those of the JSON objects written in
+// its text fields. References to other items and anything that may be a secret are left out.
+func settings(configuration map[string]any) map[string]any {
+	result := map[string]any{}
+	var add func(prefix string, values map[string]any)
+	add = func(prefix string, values map[string]any) {
+		names := []string{}
+		for name := range values {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+		for _, name := range names {
+			lower := strings.ToLower(name)
+			if strings.HasSuffix(name, "Ref") || slices.ContainsFunc([]string{"secret", "token", "password", "credential", "key"}, func(word string) bool { return strings.Contains(lower, word) }) || len(result) >= settingsKept {
+				continue
+			}
+			switch value := values[name].(type) {
+			case map[string]any:
+				add(prefix+name+".", value)
+			case string:
+				var nested map[string]any
+				switch {
+				case json.Unmarshal([]byte(value), &nested) == nil:
+					add(prefix+name+".", nested)
+				case value != "":
+					result[prefix+truncate(name, 60)] = truncate(value, 80)
+				}
+			case float64, bool:
+				result[prefix+truncate(name, 60)] = value
+			}
+		}
+	}
+	add("", configuration)
+	return result
+}
+
+func rate(value float64) string { return strconv.FormatFloat(round(value), 'f', -1, 64) + " req/s" }
+
+// loadProfile tells the phases of the load, with the minutes they last.
+func loadProfile(configuration json.RawMessage) []string {
+	number := func(step map[string]any, name string) float64 { value, _ := step[name].(float64); return value }
+	result, at := []string{}, time.Duration(0)
+	for _, item := range components(configuration, "load.") {
+		steps, _ := item.Configuration["steps"].([]any)
+		for index, raw := range steps {
+			step, _ := raw.(map[string]any)
+			length := time.Duration(number(step, "durationSeconds") * float64(time.Second))
+			if length <= 0 {
+				continue
+			}
+			if index == 12 {
+				return append(result, fmt.Sprintf("and %d more phases", len(steps)-index))
+			}
+			shape := "constant " + rate(number(step, "rps"))
+			switch step["type"] {
+			case "sinusoidal":
+				shape = "wave from " + rate(max(0, number(step, "baselineRps")-number(step, "amplitudeRps"))) + " to " + rate(number(step, "baselineRps")+number(step, "amplitudeRps")) + " every " + clock(time.Duration(number(step, "periodSeconds"))*time.Second)
+			case "exponential", "ramp":
+				shape = "from " + rate(number(step, "startRps")) + " to " + rate(number(step, "endRps"))
+			}
+			result = append(result, window{at, at + length}.String()+" "+shape)
+			at += length
+		}
+	}
+	return result
 }

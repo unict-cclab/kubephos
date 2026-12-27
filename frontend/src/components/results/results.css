@@ -148,6 +148,10 @@
 /* Generic figure block (X–Y relationship and other on-demand charts): a hairline, no card. */
 .link-button { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 0; border: 0; background: none; color: var(--foreground); font: inherit; font-size: 13px; font-weight: 500; text-decoration: underline; text-decoration-color: var(--line-strong); text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: pointer; }
 .link-button:hover { text-decoration-color: currentColor; }
+.link-button:disabled { opacity: .5; cursor: default; }
+.ask-angelo { color: var(--muted-foreground); font-weight: 400; white-space: nowrap; }
+.summary-item .ask-angelo { margin-left: 8px; }
+.report-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
 
 /* Summary: the findings of the verdict */
 .summary { display: grid; gap: 10px; padding: 4px 0 28px; }
@@ -207,6 +211,10 @@
 .time-chart-legend > span { display: inline-flex; align-items: center; gap: 6px; }
 .legend-key { flex: 0 0 16px; }
 .time-chart svg { display: block; overflow: visible; touch-action: pan-y; }
+.time-chart svg.selectable { cursor: crosshair; user-select: none; }
+.chart-outside { fill: var(--sheet); fill-opacity: .7; stroke: none; }
+.interval-bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin: 0; color: var(--muted-foreground); font-size: 13px; }
+.interval-bar strong { color: var(--foreground); font-weight: 600; font-variant-numeric: tabular-nums; }
 .chart-grid-line { stroke: var(--chart-grid); stroke-width: 1; shape-rendering: crispEdges; }
 .chart-baseline { stroke: var(--line-strong); stroke-width: 1; shape-rendering: crispEdges; }
 .chart-tick { fill: var(--chart-tick); font-family: var(--font-sans); font-size: 11px; font-variant-numeric: tabular-nums; }
@@ -300,7 +308,7 @@
   .disclosure-body { padding-left: 0; }
 }
 @media print {
-  .results-detail-actions, .header-menu, .time-chart-foot, .display-menu { display: none; }
+  .results-detail-actions, .ask-angelo, .header-menu, .time-chart-foot, .display-menu { display: none; }
 }
 .services-table th, .services-table td { border-left: 0; border-right: 0; background: transparent; }
 .services-table thead th { background: transparent; text-transform: none; letter-spacing: 0; }
@@ -460,6 +468,11 @@ th[aria-sort] { color: var(--foreground) !important; }
 /* Resource figures: a second row of the key-number block, same typography. */
 .kpi-row-resources { padding-top: 24px; border-top: 1px solid var(--border); }
 .kpi-row-resources .kpi-number { font-size: 32px; }
+/* Five or six tiles: two even rows. */
+@media (min-width: 761px) {
+  .kpi-row-resources:has(> :nth-child(5)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .kpi-row-resources:has(> :nth-child(5)) .kpi:nth-child(3n+1) { padding-left: 0; border-left: 0; }
+}
 .kpi.tone-warning .kpi-number, .kpi-series-value.tone-warning { color: var(--tone-warning); }
 .kpi-series .kpi-series-detail { grid-area: change; justify-self: end; color: var(--muted-foreground); font-size: 12px; font-variant-numeric: tabular-nums; }
 
