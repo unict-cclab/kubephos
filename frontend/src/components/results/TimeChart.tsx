@@ -78,9 +78,9 @@ export function logTicks({min, max}: {min: number; max: number}): number[] {
   return ticks.length <= 7 ? ticks : powers
 }
 
-// Whole minutes and hours on the time axis; shorter spans fall back to round decimals.
+// Whole minutes, hours and days on the time axis; shorter spans fall back to round decimals.
 function timeStep(minutes: number, count: number): number {
-  return [1, 2, 5, 10, 15, 30, 60, 120, 240].find(step => step >= minutes / count && step * 2 <= minutes) ?? niceTicks(minutes, count)[1]
+  return [1, 2, 5, 10, 15, 30, 60, 120, 240, 480, 720, 1440, 2880, 7200].find(step => step >= minutes / count && step * 2 <= minutes) ?? niceTicks(minutes, count)[1]
 }
 
 export function useWidth(fallback = 720) {

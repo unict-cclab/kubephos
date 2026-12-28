@@ -5,7 +5,7 @@ import {TimeChart, type ChartPanel} from '../components/results/TimeChart'
 import '../components/results/results.css'
 import {formatDate} from '../lib'
 import {confidence, describeCalibration, type Confidence} from './confidence'
-import {compare, describeHPA, describeLoad, describePlace, percent, simulationTitle, verdict, type Comparison, type Measure, type Outcome, type ProfileSummary, type Reference, type SavedSettings, type Simulation, type SimulationResult} from './model'
+import {compare, describeHours, describeHPA, describeLoad, describePlace, percent, simulationTitle, verdict, type Comparison, type Measure, type Outcome, type ProfileSummary, type Reference, type SavedSettings, type Simulation, type SimulationResult} from './model'
 
 const measures: Array<{id: Measure; name: string; unit: string; factor: number; description: string}> = [
   {id: 'slow', name: 'Slow requests', unit: 'percent', factor: 100, description: 'Requests that take over half a second. Lower is better.'},
@@ -39,7 +39,7 @@ export interface ResultActions {
 
 export function SimulatorResult({simulation, reference, actions}: {simulation: Simulation; reference?: Reference; actions: ResultActions}) {
   const {settings, status, kept} = simulation
-  const facts = [describePlace(settings), describeLoad(settings.load), `${settings.hours} hours after the first`, `${settings.trials} repetitions`, settings.appChanges && 'application changes halfway', settings.sharedNodes && 'shared nodes', settings.otherApps && 'other applications'].filter(Boolean)
+  const facts = [describePlace(settings), describeLoad(settings.load), `${describeHours(settings.hours)} after the first hour`, `${settings.trials} repetitions`, settings.appChanges && 'application changes halfway', settings.sharedNodes && 'shared nodes', settings.otherApps && 'other applications'].filter(Boolean)
   return <section className="simulator-result" aria-label="Result">
     <header className="simulator-heading">
       <div><h2>{simulationTitle(simulation)}</h2><p>{formatDate(simulation.startedAt)} · {facts.join(' · ')}{settings.autoscalers.filter(item => item.commit).map(item => <span key={item.id}> · {item.name} at <code>{item.commit!.slice(0, 7)}</code></span>)}</p></div>
@@ -75,11 +75,13 @@ function Answer({result, settings, reference, actions: {calibrate, changeHPA}}: 
   const {outcome, title, text} = verdict(comparison)
   const trusted = confidence(settings, [hpa, autoscaler])
   const shown = measures.find(item => item.id === measure)!
+  const pointMinutes = result.pointMinutes ?? 1
+  const every = pointMinutes * minute
   const panels: ChartPanel[] = [
-    {id: 'load', title: 'Load (requests per second)', unit: 'requests_per_second', series: [{id: 'load', label: 'Load', color: 'var(--muted-foreground)', points: result.load.map((v, index) => ({t: index * minute, v}))}]},
+    {id: 'load', title: 'Load (requests per second)', unit: 'requests_per_second', series: [{id: 'load', label: 'Load', color: 'var(--muted-foreground)', points: result.load.map((v, index) => ({t: index * every, v}))}]},
     {id: measure, title: shown.name, unit: shown.unit, series: result.autoscalers.map((item, index) => {
       const {middle, low, high} = item.series[measure]
-      return {id: String(index), label: item.name, short: index ? item.name : 'HPA', color: color(index), points: middle.map((v, at) => ({t: at * minute, v: v * shown.factor})), band: low.map((value, at): [number, number] => [value * shown.factor, high[at] * shown.factor])}
+      return {id: String(index), label: item.name, short: index ? item.name : 'HPA', color: color(index), points: middle.map((v, at) => ({t: at * every, v: v * shown.factor})), band: low.map((value, at): [number, number] => [value * shown.factor, high[at] * shown.factor])}
     })},
   ]
   return <>
@@ -95,10 +97,10 @@ function Answer({result, settings, reference, actions: {calibrate, changeHPA}}: 
       {id: 'time', title: 'Over time', content: <div className="simulator-time">
         <label className="simulator-measure"><span className="visually-hidden">Measure</span><select value={measure} onChange={event => setMeasure(event.target.value as Measure)}>{measures.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         <TimeChart panels={panels} ariaLabel={`${shown.name} and load over time`} axisLabel="Time from the start; the averages leave out the first hour" />
-        <p className="field-hint">{shown.description} The line is the typical repetition; half of them fall within the band.</p>
+        <p className="field-hint">{shown.description} The line is the typical repetition; half of them fall within the band.{pointMinutes > 1 && ` Each point is the mean of ${pointMinutes} minutes.`}</p>
       </div>},
       {id: 'numbers', title: 'All numbers', content: <Numbers hpa={hpa} tried={tried} comparedWith={comparedWith} />},
-      {id: 'services', title: 'Services', content: <Services autoscaler={autoscaler} hpa={hpa} />},
+      {id: 'services', title: 'Services', content: <Services autoscaler={autoscaler} hpa={hpa} last={settings.hours < 24 ? 'hour' : 'day'} />},
       ...(settings.calibration ? [{id: 'trust', title: 'How far to trust it', content: <ClusterCheck name={settings.cluster!.name} summary={settings.calibration} />}] : reference ? [{id: 'trust', title: 'How far to trust it', content: <Trust reference={reference} />}] : []),
     ]} /></div>
   </>
@@ -138,14 +140,14 @@ function Numbers({hpa, tried, comparedWith}: {hpa: Outcome; tried: Outcome[]; co
     <p className="field-hint">Averages after the first hour. The Kubernetes HPA is the {comparedWith}. Cost is the difference from it; Faster, in how many repetitions it had fewer slow requests.</p></>
 }
 
-function Services({autoscaler, hpa}: {autoscaler: Outcome; hpa: Outcome}) {
+function Services({autoscaler, hpa, last}: {autoscaler: Outcome; hpa: Outcome; last: string}) {
   return <><div className="performance-table-wrap"><table className="performance-table" aria-label="Services">
     <thead><tr><th scope="col">Service</th><th scope="col">Pods</th><th scope="col">HPA pods</th><th scope="col">CPU request</th><th scope="col">HPA CPU request</th><th scope="col">CPU used</th><th scope="col">HPA CPU used</th></tr></thead>
     <tbody>{autoscaler.services.map((service, index) => {
       const other = hpa.services[index]
       return <tr key={service.name}><th scope="row">{service.name}</th><td>{service.pods.toFixed(1)}</td><td>{other.pods.toFixed(1)}</td><td>{(1000 * service.cpuRequest).toFixed(0)} <small>m</small></td><td>{(1000 * other.cpuRequest).toFixed(0)} <small>m</small></td><td>{percent(service.utilization, 0)}</td><td>{percent(other.utilization, 0)}</td></tr>
     })}</tbody></table></div>
-    <p className="field-hint">Averages of the last hour. CPU used is relative to the request of a pod.</p></>
+    <p className="field-hint">Averages of the last {last}. CPU used is relative to the request of a pod.</p></>
 }
 
 function ClusterCheck({name, summary: {hardware, coverage, calibration}}: {name: string; summary: ProfileSummary}) {

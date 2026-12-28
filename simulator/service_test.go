@@ -20,7 +20,8 @@ import (
 // kubephos is a Host with two autoscalers, a cluster of 12 cores and two applications.
 type kubephos struct {
 	data    map[string]string // what each result holds
-	started []CalibrationRun
+	started []CalibrationRuns
+	problem error // of the calibrations
 }
 
 func (*kubephos) User(*http.Request) string { return "admin" }
@@ -46,9 +47,13 @@ func (k *kubephos) RunData(_ context.Context, artifactID string) (string, json.R
 	}
 	return "shop", json.RawMessage(data), nil
 }
-func (k *kubephos) StartCalibration(_ *http.Request, run CalibrationRun) (string, error) {
-	k.started = append(k.started, run)
-	return fmt.Sprint("experiment-", len(k.started)), nil
+func (k *kubephos) StartCalibration(_ *http.Request, runs CalibrationRuns) ([]string, error) {
+	k.started = append(k.started, runs)
+	ids := []string{}
+	for index := range runs.CPURequests {
+		ids = append(ids, fmt.Sprint("experiment-", len(k.started), "-", index+1))
+	}
+	return ids, k.problem
 }
 
 func newService(t *testing.T, host Host, engine http.HandlerFunc) (*Service, *pgxpool.Pool) {
@@ -110,7 +115,7 @@ func TestASimulationTriesCatalogAutoscalersOneAtATime(t *testing.T) {
 	}
 	valid := body("", ReferenceApplication, `["hpa"]`)
 	for _, change := range [][2]string{{`["hpa"]`, `[]`}, {`["hpa"]`, `["image"]`}, {`["hpa"]`, `["hpa","hpa"]`}, {`["hpa"]`, `["missing"]`}, {`"wave"`, `"storm"`}, {`"trials":4`, `"trials":400`},
-		{`"low":100`, `"low":0`}, {`"low":100`, `"low":300`}, {`"high":270`, `"high":1e9`}, {`"period":20`, `"period":1`}, {`"spike":8`, `"spike":21`}, {`"clusterId":""`, `"clusterId":"none"`}, {ReferenceApplication, "none"}} {
+		{`"low":100`, `"low":0`}, {`"low":100`, `"low":300`}, {`"high":270`, `"high":1e9`}, {`"period":20`, `"period":1`}, {`"period":20`, `"period":1441`}, {`"hours":2`, `"hours":721`}, {`"spike":8`, `"spike":21`}, {`"clusterId":""`, `"clusterId":"none"`}, {ReferenceApplication, "none"}} {
 		if w := call(s, "POST", "/simulations", strings.Replace(valid, change[0], change[1], 1)); w.Code != 422 {
 			t.Fatalf("%v: %d %s", change, w.Code, w.Body)
 		}
@@ -377,22 +382,43 @@ func TestACalibrationRunCoversTheLoadAndRunsOnce(t *testing.T) {
 		}
 	}
 	fill(t, pool, `INSERT INTO managed_resources(id,workspace_id,name,kind,provider,plugin_id,plugin_version,spec,pipeline_id,pipeline_run_id) VALUES('lab','ws_default','Lab','kubernetes-cluster','x','x','1','{}','p','r');
-		INSERT INTO experiments(id,workspace_id,owner_user_id,name,status,result_type,result_version) VALUES('experiment-1','ws_default','admin','c','running','',''),('experiment-2','ws_default','admin','d','running','','')`)
+		INSERT INTO experiments(id,workspace_id,owner_user_id,name,status,result_type,result_version) SELECT id,'ws_default','admin','c','running','','' FROM unnest(ARRAY['experiment-1-1','experiment-1-2','experiment-2-1','experiment-2-2']) id`)
 	if w := ask("lab", "50", "301", "2"); w.Code != 202 || !strings.Contains(w.Body.String(), "experiment") {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	run := host.started[0]
-	if run.Cluster.ID != "lab" || run.ApplicationID != "shop" || run.Runs != 2 || run.HPA != calibrationHPA || run.Phases[0] != (Phase{50, 50, 4}) || run.Phases[1] != (Phase{50, 301, 8}) {
+	if run.Cluster.ID != "lab" || run.ApplicationID != "shop" || !slices.Equal(run.CPURequests, []float64{1, 0.5}) || run.HPA != calibrationHPA || run.Phases[0] != (Phase{50, 50, 4}) || run.Phases[1] != (Phase{50, 301, 8}) {
 		t.Fatalf("%+v", run)
 	}
 	if w := ask("lab", "50", "301", "2"); w.Code != 409 || len(host.started) != 1 {
 		t.Fatalf("two calibrations ran together: %d", w.Code)
 	}
+	// The runs of a calibration end one by one, in any order.
+	fill(t, pool, `UPDATE experiments SET status = 'canceled' WHERE id = 'experiment-1-2'`)
+	if profile, err := s.store.profile(context.Background(), "lab", "shop"); err != nil || profile.ExperimentID != "experiment-1-1" || !profile.calibrating() {
+		t.Fatalf("%+v %v", profile, err)
+	}
 	fill(t, pool, `UPDATE experiments SET status = 'failed'`)
-	if w := ask("lab", "50", "301", "2"); w.Code != 202 || len(host.started) != 2 {
+	// The runs queued before an error are of the calibration too.
+	host.problem = Problem{409, "cluster_not_ready", "The cluster must be ready."}
+	if w := ask("lab", "50", "301", "2"); w.Code != 409 || len(host.started) != 2 {
 		t.Fatalf("a failed calibration cannot run again: %d", w.Code)
+	}
+	fill(t, pool, `UPDATE experiments SET status = 'running' WHERE id = 'experiment-2-1'`)
+	if profile, err := s.store.profile(context.Background(), "lab", "shop"); err != nil || profile.ExperimentID != "experiment-2-1" {
+		t.Fatalf("%+v %v", profile, err)
 	}
 	if minutes := calibrationMinutes(); minutes != 40 || !slices.ContainsFunc(run.Phases, func(phase Phase) bool { return phase.From == 301 && phase.To == 301 }) {
 		t.Fatalf("%d minutes", minutes)
+	}
+}
+
+func TestASimulationLastsUpToAMonth(t *testing.T) {
+	conditions := Conditions{Load: Load{Shape: "wave", Low: 1, High: 2, Period: 1440, Spike: 1}, Hours: 720, Trials: 1, HPA: calibrationHPA}
+	if message := invalid(conditions); message != "" {
+		t.Fatal(message)
+	}
+	if long, short := timeout(conditions), timeout(Conditions{Hours: 2}); long != 390*time.Minute || short != 31*time.Minute {
+		t.Fatalf("%s %s", long, short)
 	}
 }

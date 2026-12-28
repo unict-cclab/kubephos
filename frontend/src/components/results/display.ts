@@ -47,11 +47,15 @@ export function displayValue(value: number | undefined, unit: string, axis = fal
   }
 }
 
-// m:ss (or h:mm:ss) for a duration in seconds.
+// m:ss (or h:mm:ss, or days and hh:mm) for a duration in seconds.
 export function formatClock(seconds: number): string {
   const total = Math.max(0, Math.round(seconds))
   const hours = Math.floor(total / 3600)
   const minutes = Math.floor(total % 3600 / 60)
+  if (hours >= 24) {
+    const days = Math.floor(hours / 24), time = `${String(hours % 24).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`
+    return time === '00:00' ? `${days}d` : `${days}d ${time}`
+  }
   const rest = String(total % 60).padStart(2, '0')
   return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`
 }
