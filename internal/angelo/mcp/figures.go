@@ -102,6 +102,12 @@ func (f figures) setRange(name string, values []float64, scale float64) {
 	}
 }
 
+func (f figures) setHighest(name string, values []float64) {
+	if len(values) > 0 {
+		f[name] = slices.Max(values)
+	}
+}
+
 const (
 	mebibyte   = 1.0 / (1 << 20)
 	millicores = 1000.0
@@ -137,6 +143,7 @@ func (r *recording) application(w window) figures {
 	result.set("meanMs", p.mean("load.mean_response_time"))
 	result.set("p50Ms", p.mean("load.p50_response_time"))
 	result.set("p95Ms", p.mean("load.p95_response_time"))
+	result.setHighest("p95MsMax", p.values("load.p95_response_time"))
 	result.set("p99Ms", p.mean("load.p99_response_time"))
 	result.set("users", p.mean("load.users"))
 	result.set("networkRoundTripMs", p.mean("network.rtt"))
@@ -160,6 +167,7 @@ func (r *recording) service(name string, w window) figures {
 	p, result := part{r.services[name], from, to}, figures{}
 	result.set("requestsPerSecond", p.mean("application.request_rps"))
 	result.set("p95Ms", p.mean("application.p95_response_time"))
+	result.setHighest("p95MsMax", p.values("application.p95_response_time"))
 	p.resources(result)
 	result.setRange("podCpuRequestMillicores", p.values(podOf+"cpu.request_cores"), millicores)
 	result.setRange("podCpuLimitMillicores", p.values(podOf+"cpu.limit_cores"), millicores)

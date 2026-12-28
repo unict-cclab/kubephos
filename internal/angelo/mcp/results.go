@@ -23,7 +23,7 @@ const (
 // The columns of the tables, in the order a run is read: the load, what users saw, what was
 // reserved and used, how it scaled.
 var (
-	timelineColumns = []string{"requestsPerSecond", "failedPercent", "slowRequestsPercent", "p95Ms", "cpuReservedCores", "cpuUsedCores", "cpuUsedOfReservedPercent", "memoryReservedMiB", "memoryUsedMiB", "podsMin", "podsMax", "podCpuRequestMillicoresMin", "podCpuRequestMillicoresMax", "podCpuLimitMillicoresMin", "podCpuLimitMillicoresMax", "podRestarts"}
+	timelineColumns = []string{"requestsPerSecond", "failedPercent", "slowRequestsPercent", "p95Ms", "p95MsMax", "cpuReservedCores", "cpuUsedCores", "cpuUsedOfReservedPercent", "memoryReservedMiB", "memoryUsedMiB", "podsMin", "podsMax", "podCpuRequestMillicoresMin", "podCpuRequestMillicoresMax", "podCpuLimitMillicoresMin", "podCpuLimitMillicoresMax", "podRestarts"}
 	serviceColumns  = []string{"requestsPerSecond", "p95Ms", "cpuReservedCores", "cpuUsedCores", "cpuUsedOfReservedPercent", "cpuUsedOfLimitPercent", "memoryReservedMiB", "memoryUsedMiB", "podsMean", "podsMin", "podsMax", "podCpuRequestMillicoresMin", "podCpuRequestMillicoresMax", "podCpuLimitMillicoresMin", "podCpuLimitMillicoresMax", "podMemoryRequestMiBMin", "podMemoryRequestMiBMax", "podMemoryLimitMiBMin", "podMemoryLimitMiBMax", "podRestarts"}
 	// compared are the figures whose relative change between configurations is worth telling.
 	compared = []string{"requestsPerSecond", "p95Ms", "cpuReservedCores", "cpuUsedCores", "memoryReservedMiB", "memoryUsedMiB", "podsMean"}
@@ -47,6 +47,7 @@ type configurationResults struct {
 	Figures     map[string]Stat    `json:"figures,omitempty"`
 	Changes     map[string]float64 `json:"percentChangeFromFirstConfiguration,omitempty"`
 	WorstMoment *worstMoment       `json:"worstMoment,omitempty"`
+	Events      []string           `json:"events,omitempty"`
 	TopErrors   []runError         `json:"topErrors,omitempty"`
 	Notes       []string           `json:"notes,omitempty"`
 }
@@ -181,6 +182,10 @@ func (c *configurationResults) measure(read []*recording, w window) {
 	c.RunsRead, c.Length = len(read), clock(longest(read))
 	c.Figures = overRuns(measured)
 	c.WorstMoment = worst(read, w)
+	// The moments of different runs are not the same moments.
+	if len(read) == 1 {
+		c.Events = read[0].events(w)
+	}
 	c.TopErrors = topErrors(read, 3)
 	for name, note := range map[string]string{
 		"slowRequestsPercent": "The share of slow requests was not recorded: windowsOverObjectivePercent counts moments, not requests.",
@@ -227,6 +232,7 @@ func (v *experimentView) shorten(limit int) {
 				c.WorstMoment.Services = nil
 			}
 		}),
+		each(func(c *configurationResults) { c.Events = nil }),
 		each(func(c *configurationResults) { c.LoadProfile, c.Notes = nil, nil }),
 		each(func(c *configurationResults) {
 			for name, stat := range c.Figures {
@@ -281,17 +287,18 @@ func timelineTable(parts []window, rows []figures) table {
 }
 
 type runLines struct {
-	Experiment    string  `json:"experiment"`
-	Configuration string  `json:"configuration"`
-	Runs          []int   `json:"runs"`
-	Note          string  `json:"note,omitempty"`
-	Length        string  `json:"length"`
-	Interval      string  `json:"interval,omitempty"`
-	Objective     float64 `json:"objectiveMs,omitempty"`
-	Service       string  `json:"service,omitempty"`
-	Timeline      *table  `json:"timeline,omitempty"`
-	Services      *table  `json:"services,omitempty"`
-	MoreServices  int     `json:"moreServices,omitempty"`
+	Experiment    string   `json:"experiment"`
+	Configuration string   `json:"configuration"`
+	Runs          []int    `json:"runs"`
+	Note          string   `json:"note,omitempty"`
+	Length        string   `json:"length"`
+	Interval      string   `json:"interval,omitempty"`
+	Objective     float64  `json:"objectiveMs,omitempty"`
+	Service       string   `json:"service,omitempty"`
+	Timeline      *table   `json:"timeline,omitempty"`
+	Events        []string `json:"events,omitempty"`
+	Services      *table   `json:"services,omitempty"`
+	MoreServices  int      `json:"moreServices,omitempty"`
 }
 
 // describe reads the runs a tool is asked about and says which they are.
@@ -335,6 +342,9 @@ func runTimeline(ctx context.Context, t Toolbox, arguments json.RawMessage) (any
 	}
 	result := timelineTable(timeline(chosen.read, w, timelineRows, lines.Service))
 	lines.Timeline = &result
+	if len(chosen.read) == 1 && lines.Service == "" {
+		lines.Events = chosen.read[0].events(w)
+	}
 	return lines, nil
 }
 
@@ -444,29 +454,32 @@ func worst(read []*recording, w window) *worstMoment {
 		return nil
 	}
 	moment := &worstMoment{Interval: parts[at].String(), Figures: tabulate("interval", []string{parts[at].String()}, rows[at:at+1], timelineColumns)}
-	type slowed struct {
-		name    string
-		figures figures
-		growth  float64
-	}
-	services := []slowed{}
-	for _, name := range servicesOf(read) {
-		then, usual := measureService(read, name, parts[at]), measureService(read, name, w)["p95Ms"]
-		if growth := then["p95Ms"] - usual; usual > 0 && growth > 0 {
-			then["usualP95Ms"] = usual
-			services = append(services, slowed{name, then, growth})
-		}
-	}
-	slices.SortFunc(services, func(a, b slowed) int { return cmp.Or(cmp.Compare(b.growth, a.growth), strings.Compare(a.name, b.name)) })
-	names, measured := []string{}, []figures{}
-	for _, service := range services[:min(len(services), 3)] {
-		names, measured = append(names, service.name), append(measured, service.figures)
-	}
-	if len(names) > 0 {
+	if names, measured := slowed(read, servicesOf(read), parts[at], w); len(names) > 0 {
+		names, measured = names[:min(len(names), 3)], measured[:min(len(names), 3)]
 		result := tabulate("service", names, measured, []string{"p95Ms", "usualP95Ms", "cpuUsedOfReservedPercent", "podsMin", "podsMax"})
 		moment.Services = &result
 	}
 	return moment
+}
+
+// slowed are the services that were slower in a part of a window than usually in it, the one
+// whose latency grew the most first.
+func slowed(read []*recording, services []string, then, w window) ([]string, []figures) {
+	names, measured := []string{}, map[string]figures{}
+	for _, name := range services {
+		found, usual := measureService(read, name, then), measureService(read, name, w)["p95Ms"]
+		if usual > 0 && found["p95Ms"] > usual {
+			found["usualP95Ms"] = usual
+			names, measured[name] = append(names, name), found
+		}
+	}
+	growth := func(name string) float64 { return measured[name]["p95Ms"] - measured[name]["usualP95Ms"] }
+	slices.SortStableFunc(names, func(a, b string) int { return cmp.Compare(growth(b), growth(a)) })
+	rows := []figures{}
+	for _, name := range names {
+		rows = append(rows, measured[name])
+	}
+	return names, rows
 }
 
 // topErrors adds up the same error over the runs and keeps the most frequent.

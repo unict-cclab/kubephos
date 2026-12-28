@@ -183,13 +183,13 @@ func (d *fakeData) StrategyName(_ context.Context, id string) string {
 func TestTheTimelineTellsEachIntervalOfARun(t *testing.T) {
 	result := call(t, &fakeData{}, "get_run_timeline", `{"experiment":"exp_3"}`)
 	encoded, _ := json.Marshal(result["timeline"])
-	want := `{"columns":["interval","requestsPerSecond","slowRequestsPercent","p95Ms","cpuReservedCores","cpuUsedCores","cpuUsedOfReservedPercent","podsMin","podsMax","podRestarts"],"rows":[["0:00–1:00",100,0,50,0.2,0.1,50,1,1,0],["1:00–2:00",100,0,50,0.2,0.1,50,1,1,0],["2:00–3:00",200,10,300,0.3,0.3,100,2,2,2],["3:00–4:00",200,25,450,0.5,0.3,60,2,2,0]]}`
+	want := `{"columns":["interval","requestsPerSecond","slowRequestsPercent","p95Ms","p95MsMax","cpuReservedCores","cpuUsedCores","cpuUsedOfReservedPercent","podsMin","podsMax","podRestarts"],"rows":[["0:00–1:00",100,0,50,50,0.2,0.1,50,1,1,0],["1:00–2:00",100,0,50,50,0.2,0.1,50,1,1,0],["2:00–3:00",200,10,300,300,0.3,0.3,100,2,2,2],["3:00–4:00",200,25,450,500,0.5,0.3,60,2,2,0]]}`
 	if string(encoded) != want || result["configuration"] != "bandit" || result["length"] != "4:00" || result["objectiveMs"] != 200.0 {
 		t.Fatalf("timeline:\n%s\n%v", encoded, result)
 	}
 	part := call(t, &fakeData{}, "get_run_timeline", `{"experiment":"exp_3","service":"CART","from":"2:00","to":"3:00"}`)
 	encoded, _ = json.Marshal(part["timeline"])
-	want = `{"columns":["interval","requestsPerSecond","p95Ms","cpuReservedCores","cpuUsedCores","cpuUsedOfReservedPercent","podsMin","podsMax","podCpuRequestMillicoresMin","podCpuRequestMillicoresMax","podCpuLimitMillicoresMin","podCpuLimitMillicoresMax","podRestarts"],"rows":[["2:00–3:00",20,300,0.4,0.3,75,2,2,200,400,1000,2000,2]]}`
+	want = `{"columns":["interval","requestsPerSecond","p95Ms","p95MsMax","cpuReservedCores","cpuUsedCores","cpuUsedOfReservedPercent","podsMin","podsMax","podCpuRequestMillicoresMin","podCpuRequestMillicoresMax","podCpuLimitMillicoresMin","podCpuLimitMillicoresMax","podRestarts"],"rows":[["2:00–3:00",20,300,400,0.4,0.3,75,2,2,200,400,1000,2000,2]]}`
 	if string(encoded) != want || part["service"] != "cart" || part["interval"] != "2:00–3:00" {
 		t.Fatalf("part:\n%s\n%v", encoded, part)
 	}

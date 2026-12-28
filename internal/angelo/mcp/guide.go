@@ -138,20 +138,23 @@ func searchGuide(passages []passage, query string) []passage {
 	return result
 }
 
-// GuidePassages returns the guide passages that best match a question, for the model to read
-// before it answers, or nothing when none match. A small model given them up front answers
+// WithGuide puts the guide passages that best match a question before it, for the model to
+// read before it answers, or leaves it as it is when none match. A small model given them up front answers
 // with the right steps more reliably than one that has to think of searching the guide.
-// Only administrators get passages of the guides for administrators.
-func GuidePassages(question string, administrator bool) string {
+// Only administrators get passages of the guides for administrators. They are a part of the
+// question, not of the instructions, because they change with it: a model server reads again
+// all that follows the first change, and so the conversation before the question is not.
+func WithGuide(question string, administrator bool) string {
 	found := searchGuide(guideFor(administrator), question)
 	if len(found) == 0 {
-		return ""
+		return question
 	}
 	var text strings.Builder
-	text.WriteString("Passages of the KubePhos guide that may answer the latest question:")
+	text.WriteString("KubePhos adds these passages of its guide, which may answer the question below:")
 	for _, item := range found {
 		text.WriteString("\n\n## " + item.Title + "\n\n" + item.Text)
 	}
+	text.WriteString("\n\n---\n\nThe question of the person, to answer in its own language:\n\n" + question)
 	return text.String()
 }
 

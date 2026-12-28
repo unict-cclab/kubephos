@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
+	"kubephos.dev/kubephos/internal/angelo"
 	"kubephos.dev/kubephos/internal/domain"
 	"kubephos.dev/kubephos/internal/modelai"
 	"kubephos.dev/kubephos/internal/plugins"
@@ -247,5 +249,18 @@ func TestAssistantServerIsSizedCreatedAndFollowed(t *testing.T) {
 	w = assistantCall(s.assistantSettings, "admin", ``)
 	if json.Unmarshal(w.Body.Bytes(), &state) != nil || state.Server.Steps[0].Progress != nil || state.Server.Steps[1].Progress == nil || *state.Server.Steps[1].Progress != (assistantProgress{Percent: 40, Detail: "Downloading the model: 2000 of 5030 MB"}) {
 		t.Fatalf("progress: %s", w.Body.String())
+	}
+}
+
+func TestTheGuideComesWithTheQuestionAlone(t *testing.T) {
+	person := angelo.Person{Name: "ada"}
+	first := []modelai.Message{{Role: "user", Content: "How do I compare two autoscalers?"}}
+	next := append(slices.Clone(first), modelai.Message{Role: "assistant", Content: "Like this."}, modelai.Message{Role: "user", Content: "How do I create a cluster?"})
+	one, two := assistantConversation(person, "", first, false), assistantConversation(person, "", next, false)
+	if one[0].Content != two[0].Content || two[1].Content != first[0].Content {
+		t.Fatal("what came before the question changed with it")
+	}
+	if !strings.Contains(one[1].Content, "Compare autoscalers") || !strings.HasSuffix(two[3].Content, "\n\n"+next[2].Content) || next[2].Content != "How do I create a cluster?" {
+		t.Fatalf("question: %s", two[3].Content)
 	}
 }

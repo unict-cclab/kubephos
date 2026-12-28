@@ -86,18 +86,11 @@ func (s *Server) assistantChat(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	// Angelo knows whom it talks to, and tells that person only of what they may see.
 	data := assistantData{s: s, user: user, request: r}
-	instructions := angelo.Instructions(angelo.Person{Name: user.Username, Administrator: data.Administrator()})
+	person := angelo.Person{Name: user.Username, Administrator: data.Administrator()}
 	tools, opened := mcp.NewToolbox(data, &s.assistantRecordings).Open(ctx, input.Page)
 	// The answer links to the charts of the experiment it was read from.
 	tools = tools.OnRead(func(source mcp.Source) { _ = send(map[string]any{"about": source}) })
-	if opened != "" {
-		instructions += "\n\n" + opened
-	}
-	if passages := mcp.GuidePassages(input.Messages[len(input.Messages)-1].Content, data.Administrator()); passages != "" {
-		instructions += "\n\n" + passages
-	}
-	instructions += "\n\n" + angelo.ReasoningSwitch(input.Reasoning)
-	conversation := append([]modelai.Message{{Role: "system", Content: instructions}}, input.Messages...)
+	conversation := assistantConversation(person, opened, input.Messages, input.Reasoning)
 	err = s.answer(ctx, endpoint, connection.Model, modelai.SamplingFor(connection.Model, input.Reasoning), conversation, tools, send)
 	switch {
 	case err == nil, r.Context().Err() != nil:
@@ -107,6 +100,21 @@ func (s *Server) assistantChat(w http.ResponseWriter, r *http.Request) {
 	default:
 		_ = send(map[string]any{"error": err.Error()})
 	}
+}
+
+// assistantConversation is what the model reads: its instructions with the open page, then the
+// conversation. What changes with each question comes last, so that a model server which keeps
+// what it already read has little left to read.
+func assistantConversation(person angelo.Person, opened string, messages []modelai.Message, reasoning bool) []modelai.Message {
+	instructions := angelo.Instructions(person)
+	if opened != "" {
+		instructions += "\n\n" + opened
+	}
+	instructions += "\n\n" + angelo.ReasoningSwitch(reasoning)
+	conversation := append([]modelai.Message{{Role: "system", Content: instructions}}, messages...)
+	question := &conversation[len(conversation)-1]
+	question.Content = mcp.WithGuide(question.Content, person.Administrator)
+	return conversation
 }
 
 // answer lets the model look things up with its tools until it answers. Each round streams
