@@ -1,4 +1,4 @@
-FROM golang:1.26.12 AS build
+FROM golang:1.27.4 AS build
 WORKDIR /src/backend
 COPY backend/go.mod backend/go.sum* ./
 RUN go mod download
