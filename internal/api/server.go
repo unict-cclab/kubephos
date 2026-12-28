@@ -94,7 +94,7 @@ func NewServer(store *storage.Store, registry *plugins.Registry, artifactStore *
 	router.HandleFunc("GET /health/ready", server.ready)
 	router.HandleFunc("GET /api/v1/auth/status", server.authStatus)
 	router.HandleFunc("GET /api/v1/assistant", server.assistantStatus)
-	router.HandleFunc("POST /api/v1/assistant/chat", server.assistantChat)
+	router.HandleFunc("POST "+assistantChatPath, server.assistantChat)
 	router.HandleFunc("GET /api/v1/administration/assistant", server.assistantSettings)
 	router.HandleFunc("PUT /api/v1/administration/assistant", server.saveAssistant)
 	router.HandleFunc("DELETE /api/v1/administration/assistant", server.deleteAssistant)

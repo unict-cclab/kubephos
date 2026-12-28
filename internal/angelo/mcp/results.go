@@ -16,8 +16,10 @@ import (
 const (
 	nameLimit = 120
 	// timelineRows bounds the parts a run is told in.
-	timelineRows = 24
-	servicesRows = 25
+	timelineRows = 12
+	// momentsCompared are the parts the worst moment of a run is chosen among.
+	momentsCompared = 24
+	servicesRows    = 25
 )
 
 // The columns of the tables, in the order a run is read: the load, what users saw, what was
@@ -439,7 +441,7 @@ type worstMoment struct {
 }
 
 func worst(read []*recording, w window) *worstMoment {
-	parts, rows := timeline(read, w, timelineRows, "")
+	parts, rows := timeline(read, w, momentsCompared, "")
 	if len(parts) < 2 {
 		return nil
 	}

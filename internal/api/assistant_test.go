@@ -1,13 +1,17 @@
 package api
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"kubephos.dev/kubephos/internal/angelo"
 	"kubephos.dev/kubephos/internal/domain"
@@ -262,5 +266,40 @@ func TestTheGuideComesWithTheQuestionAlone(t *testing.T) {
 	}
 	if !strings.Contains(one[1].Content, "Compare autoscalers") || !strings.HasSuffix(two[3].Content, "\n\n"+next[2].Content) || next[2].Content != "How do I create a cluster?" {
 		t.Fatalf("question: %s", two[3].Content)
+	}
+}
+
+func TestTheAnswerIsNotHeldBackUntilItIsComplete(t *testing.T) {
+	s, _ := transferServer(t, "")
+	finish := make(chan struct{})
+	server := httptest.NewServer(auditMutations(s.store, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "first\n")
+		w.(http.Flusher).Flush()
+		<-finish
+		_, _ = io.WriteString(w, "last\n")
+	})))
+	defer server.Close()
+	release := sync.OnceFunc(func() { close(finish) })
+	defer release()
+	client := http.Client{Timeout: 10 * time.Second}
+	response, err := client.Post(server.URL+assistantChatPath, "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	lines := bufio.NewReader(response.Body)
+	if line, err := lines.ReadString('\n'); err != nil || line != "first\n" {
+		t.Fatalf("before the answer was complete: %q, %v", line, err)
+	}
+	release()
+	if rest, err := io.ReadAll(lines); err != nil || string(rest) != "last\n" {
+		t.Fatalf("rest: %q, %v", rest, err)
+	}
+	server.Close()
+	events, err := s.store.ListAuditEvents(t.Context(), 10)
+	if err != nil || !slices.ContainsFunc(events, func(event domain.AuditEvent) bool {
+		return event.Action == "POST assistant/chat" && event.Outcome == "succeeded"
+	}) {
+		t.Fatalf("the chat was not recorded: %+v, %v", events, err)
 	}
 }

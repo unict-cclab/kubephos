@@ -28,7 +28,6 @@ type Page struct {
 const (
 	// openPageLimit keeps what is told of the open page small: every answer reads it again.
 	openPageLimit    = 10000
-	openPageRows     = 12
 	openPageServices = 12
 	findingsLimit    = 2048
 )
@@ -85,7 +84,7 @@ func (t Toolbox) Open(ctx context.Context, page Page) (Toolbox, string) {
 	told.Results.shorten(openPageLimit / 2)
 	if chosen, err := t.runs(ctx, shown, selection{}); err == nil {
 		whole := window{0, chosen.length}
-		timeline := timelineTable(timeline(chosen.read, whole, openPageRows, ""))
+		timeline := timelineTable(timeline(chosen.read, whole, timelineRows, ""))
 		told.Timeline = &timeline
 		if name, err := serviceNamed(chosen.read, page.Service); page.Service != "" && err == nil {
 			told.Service = name

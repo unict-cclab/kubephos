@@ -57,7 +57,7 @@ var tools = []tool{
 		`{"type":"object","properties":{` + experimentParameter + `,` + intervalParameters + `}}`,
 		experimentResults},
 	{"get_run_timeline", "Following the run over time",
-		"Get how a run went over time, in at most 24 intervals: requests, slow requests, P95, CPU and memory reserved and used, number of pods, and the events: what happened and when. With a service, the same for that service and the size of one of its pods. Ask for a shorter interval to see it in more detail.",
+		"Get how a run went over time, in at most 12 intervals: requests, slow requests, P95, CPU and memory reserved and used, number of pods, and the events: what happened and when. With a service, the same for that service and the size of one of its pods. Ask for a shorter interval to see it in more detail.",
 		`{"type":"object","properties":{` + runParameters + `,"service":{"type":"string","description":"Only this service."},` + intervalParameters + `}}`,
 		runTimeline},
 	{"get_service_results", "Looking at the services",

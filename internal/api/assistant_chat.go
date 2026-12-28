@@ -15,6 +15,7 @@ import (
 )
 
 const (
+	assistantChatPath    = "/api/v1/assistant/chat"
 	assistantTurns       = 40
 	assistantTurnLength  = 8000
 	assistantAnswerLimit = 5 * time.Minute
