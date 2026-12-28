@@ -38,9 +38,9 @@ func TestCollectorPrecheckExecuteAndVerify(t *testing.T) {
 	if err := json.Unmarshal(raw, &value); err != nil {
 		t.Fatal(err)
 	}
-	// 30 queried metrics (12 Locust, 6 Istio, 1 nginx, 8 resource, 3 network),
+	// 33 queried metrics (13 Locust, 6 Istio, 1 nginx, 10 resource, 3 network),
 	// the configured load and the SLO: two samples each, five configured samples.
-	if value.Dataset.Spec.Summary.Metrics != 32 || value.Dataset.Spec.Summary.Series != 32 || value.Dataset.Spec.Summary.Samples != 67 {
+	if value.Dataset.Spec.Summary.Metrics != 35 || value.Dataset.Spec.Summary.Series != 35 || value.Dataset.Spec.Summary.Samples != 73 {
 		t.Fatalf("unexpected dataset summary %#v", value.Dataset.Spec.Summary)
 	}
 	if value.Dataset.Spec.SLOMilliseconds != 250 {
@@ -112,11 +112,11 @@ func TestCollectorOmitsSLOMetricsWhenObjectiveIsNotConfigured(t *testing.T) {
 	if err := json.Unmarshal(raw, &value); err != nil {
 		t.Fatal(err)
 	}
-	if value.Dataset.Spec.SLOMilliseconds != 0 || value.Dataset.Spec.Summary.Metrics != 31 {
+	if value.Dataset.Spec.SLOMilliseconds != 0 || value.Dataset.Spec.Summary.Metrics != 33 {
 		t.Fatalf("unexpected dataset without SLO %#v", value.Dataset.Spec)
 	}
 	for _, series := range value.Dataset.Spec.Series {
-		if series.Metric == "load.slo_violation_percentage" {
+		if series.Metric == "load.slo_violation_percentage" || series.Metric == slowRequestsMetric {
 			t.Fatal("dataset unexpectedly contains SLO violation metrics")
 		}
 	}

@@ -1,7 +1,8 @@
-import {useEffect, useRef, useState} from 'react'
+import {useEffect, useMemo, useRef, useState} from 'react'
 import {ApiError, request} from '../api'
 import {AngeloLogo} from './AngeloLogo'
 import {AssistantChat, type Status} from './AssistantChat'
+import {usePublishAngelo} from './openPage'
 import {useDockedWidth, usePreference} from './storage'
 import {useConversation} from './useConversation'
 import './assistant.css'
@@ -28,6 +29,11 @@ export default function Assistant({user, csrfToken, connect}: {user: string; csr
   const conversation = useConversation(user, csrfToken, `${name} could not answer.`)
   const launcher = useRef<HTMLButtonElement>(null)
   const opened = useRef(false)
+  // The page's own buttons can ask Angelo too, once it can answer.
+  const ask = useRef(conversation.ask)
+  ask.current = conversation.ask
+  const connected = status?.status === 'connected'
+  usePublishAngelo(useMemo(() => connected ? {busy: conversation.answering, ask: question => {setOpen(true); ask.current(question)}} : undefined, [connected, conversation.answering]))
   // Back on the launcher after closing, so keyboard users stay where they were.
   useEffect(() => {
     if (!open && opened.current) launcher.current?.focus()

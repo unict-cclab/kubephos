@@ -33,6 +33,12 @@ var calibrationPhases = []Phase{{0, 0, 4}, {0, 1, 8}, {1, 1, 4}, {0, 0, 6}, {1, 
 // calibrationHPA has room to add the pods that the highest load needs.
 var calibrationHPA = HPA{CPUUtilization: 70, MinReplicas: 1, MaxReplicas: 15}
 
+// calibrationRequests are the CPU requests of the pods in each run, as a share of those the
+// application is deployed with. The first run changes nothing. The others give the same load
+// to many small pods and to a few big ones: they tell what a pod costs from what the load
+// does, and what an autoscaler that changes the requests will find.
+var calibrationRequests = [calibrationRuns]float64{1, 0.5, 1.5}
+
 // calibrationMinutes is how long the load of one run of a calibration lasts.
 func calibrationMinutes() int {
 	total := 0
@@ -190,44 +196,47 @@ func (s *Service) startCalibration(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &input) {
 		return
 	}
-	experimentID, err := s.queueCalibration(r, input.ClusterID, input.ApplicationID, input.Low, input.High, input.Runs)
+	experimentIDs, err := s.queueCalibration(r, input.ClusterID, input.ApplicationID, input.Low, input.High, input.Runs)
+	// Those queued before an error run anyway.
+	for _, experimentID := range experimentIDs {
+		if err := s.store.recordCalibration(r.Context(), input.ClusterID, input.ApplicationID, experimentID); err != nil {
+			fail(w, err, "The calibration started, but the simulator will not learn from it. Cancel its runs under Runs and try again.")
+			return
+		}
+	}
 	if err != nil {
-		fail(w, err, "Could not start the calibration run.")
+		fail(w, err, "Could not start the calibration.")
 		return
 	}
-	if err := s.store.recordCalibration(r.Context(), input.ClusterID, input.ApplicationID, experimentID); err != nil {
-		fail(w, err, "The calibration run started, but the simulator will not learn from it. Cancel it under Runs and try again.")
-		return
-	}
-	reply(w, http.StatusAccepted, map[string]string{"experimentId": experimentID})
+	reply(w, http.StatusAccepted, map[string][]string{"experimentIds": experimentIDs})
 }
 
-func (s *Service) queueCalibration(r *http.Request, clusterID, applicationID string, low, high float64, runs int) (string, error) {
+func (s *Service) queueCalibration(r *http.Request, clusterID, applicationID string, low, high float64, runs int) ([]string, error) {
 	if !(low >= 1 && high > low && high <= maxRPS) || runs < 1 || runs > calibrationRuns {
-		return "", refused(fmt.Sprintf("Choose a load whose highest rate is above the lowest, and from 1 to %d runs.", calibrationRuns))
+		return nil, refused(fmt.Sprintf("Choose a load whose highest rate is above the lowest, and from 1 to %d runs.", calibrationRuns))
 	}
 	cluster, err := s.cluster(r.Context(), clusterID)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if !cluster.Ready {
-		return "", Problem{http.StatusConflict, "cluster_not_ready", "The cluster must be ready."}
+		return nil, Problem{http.StatusConflict, "cluster_not_ready", "The cluster must be ready."}
 	}
 	profile, err := s.store.profile(r.Context(), clusterID, applicationID)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if profile.calibrating() {
-		return "", Problem{http.StatusConflict, "calibration_running", "A calibration of this cluster is already running."}
+		return nil, Problem{http.StatusConflict, "calibration_running", "A calibration of this cluster is already running."}
 	}
-	run := CalibrationRun{Cluster: cluster, ApplicationID: applicationID, HPA: calibrationHPA, Runs: runs}
+	calibration := CalibrationRuns{Cluster: cluster, ApplicationID: applicationID, HPA: calibrationHPA, CPURequests: calibrationRequests[:runs]}
 	for _, phase := range calibrationPhases {
-		run.Phases = append(run.Phases, Phase{From: math.Round(low + (high-low)*phase.From), To: math.Round(low + (high-low)*phase.To), Minutes: phase.Minutes})
+		calibration.Phases = append(calibration.Phases, Phase{From: math.Round(low + (high-low)*phase.From), To: math.Round(low + (high-low)*phase.To), Minutes: phase.Minutes})
 	}
-	return s.host.StartCalibration(r, run)
+	return s.host.StartCalibration(r, calibration)
 }
 
-// calibrating tells whether the calibration run asked for from the page has not ended.
+// calibrating tells whether a calibration run asked for from the page has not ended.
 func (p Profile) calibrating() bool {
 	return slices.Contains([]string{"queued", "initializing", "initialized", "running"}, p.ExperimentStatus)
 }

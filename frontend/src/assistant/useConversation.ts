@@ -1,4 +1,6 @@
 import {useCallback, useEffect, useRef, useState} from 'react'
+import {linksHere, linksTo, type AnswerSource} from './answerLinks'
+import {openPage} from './openPage'
 import {newMessageId, streamAnswer, visibleAnswer, type Message} from './conversation'
 import {loadConversation, saveConversation, usePreference} from './storage'
 
@@ -29,7 +31,11 @@ export function useConversation(user: string, csrfToken: string | undefined, fai
   const answer = useCallback(async (history: Message[], question: string) => {
     const text = question.trim()
     if (!text || abort.current) return
-    const reply: Message = {id: newMessageId(), role: 'assistant', content: ''}
+    // Until the server reads some results, the answer is about the open page, or else about
+    // what the one before it was.
+    const links = openPage() ? linksHere() : history.filter(message => message.role === 'assistant').at(-1)?.links
+    const read: AnswerSource[] = []
+    const reply: Message = {id: newMessageId(), role: 'assistant', content: '', links}
     const conversation: Message[] = [...history, {id: newMessageId(), role: 'user', content: text}]
     const update = (change: (message: Message) => Message) => setMessages(current => current.map(message => message.id === reply.id ? change(message) : message))
     setMessages([...conversation, reply])
@@ -37,9 +43,14 @@ export function useConversation(user: string, csrfToken: string | undefined, fai
     const controller = new AbortController()
     abort.current = controller
     try {
-      await streamAnswer(conversation, reasoning, csrfToken, controller.signal, {
+      await streamAnswer(conversation, reasoning, openPage()?.context, csrfToken, controller.signal, {
         piece: text => update(message => ({...message, content: message.content + text, activity: undefined})),
         tool: activity => update(message => ({...message, activity})),
+        about: source => {
+          read.push(source)
+          const found = linksTo(read, links)
+          update(message => ({...message, links: found}))
+        },
       })
     } catch (cause) {
       if (!controller.signal.aborted) update(message => ({...message, error: cause instanceof Error ? cause.message : failure}))

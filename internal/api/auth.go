@@ -82,7 +82,7 @@ func userMutationAllowed(path string) bool {
 	// the handlers keep replying, reopening and deleting administrator-only.
 	// Everyone may change their own avatar; the handler changes only the signed-in person's.
 	return path == "/api/v1/account/avatar" ||
-		strings.HasPrefix(path, "/api/v1/account/notifications/telegram") || path == "/api/v1/assistant/chat" || strings.HasPrefix(path, "/api/v1/application-deployments") || path == "/api/v1/comparisons" || strings.HasPrefix(path, "/api/v1/comparisons/") ||
+		strings.HasPrefix(path, "/api/v1/account/notifications/telegram") || path == assistantChatPath || strings.HasPrefix(path, "/api/v1/application-deployments") || path == "/api/v1/comparisons" || strings.HasPrefix(path, "/api/v1/comparisons/") ||
 		path == "/api/v1/admin-requests" || strings.HasPrefix(path, "/api/v1/admin-requests/") ||
 		strings.HasPrefix(path, "/api/v1/experiment-configurations") ||
 		path == "/api/v1/experiments/start" ||

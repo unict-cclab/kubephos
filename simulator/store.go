@@ -46,7 +46,8 @@ type Profile struct {
 	ApplicationID string          `json:"applicationId"`
 	Profile       json.RawMessage `json:"profile,omitempty"`
 	CalibratedAt  *time.Time      `json:"calibratedAt,omitempty"`
-	// ExperimentID is the latest calibration run asked for from the page.
+	// ExperimentID is the latest calibration run asked for from the page, first of those that
+	// have not ended.
 	ExperimentID     string `json:"experimentId,omitempty"`
 	ExperimentStatus string `json:"experimentStatus,omitempty"`
 	// Outdated tells that an earlier version of the simulator made the profile, which is left out.
@@ -261,7 +262,8 @@ const selectProfile = `
 	LEFT JOIN simulator_profiles p USING (cluster_resource_id, application_id)
 	LEFT JOIN LATERAL (
 		SELECT x.id, x.status FROM simulator_calibrations c JOIN experiments x ON x.id = c.experiment_id
-		WHERE c.cluster_resource_id = k.cluster_resource_id AND c.application_id = k.application_id ORDER BY c.created_at DESC LIMIT 1) e ON true`
+		WHERE c.cluster_resource_id = k.cluster_resource_id AND c.application_id = k.application_id
+		ORDER BY x.status IN ('queued', 'initializing', 'initialized', 'running') DESC, c.created_at DESC LIMIT 1) e ON true`
 
 func scanProfile(row pgx.CollectableRow) (Profile, error) {
 	var profile Profile

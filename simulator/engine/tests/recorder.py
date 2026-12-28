@@ -24,17 +24,20 @@ def world(cores=24, memory=48, speed=0.7, crowding=1.15):
     return truth
 
 
-def record(truth, load, seed=1, hpa=None, nodes=2):
+def record(truth, load, seed=1, hpa=None, nodes=2, requests=1):
+    """requests multiplies the CPU requests, as in the runs of a calibration (simulator/calibration.go)."""
     cluster.use(truth)
     try:
-        return _record(truth, load, seed, hpa or {'cpuUtilization': 70, 'minReplicas': 1, 'maxReplicas': 10}, nodes)
+        return _record(truth, load, seed, hpa or {'cpuUtilization': 70, 'minReplicas': 1, 'maxReplicas': 10}, nodes, requests)
     finally:
         cluster.use(cluster.REFERENCE)
 
 
-def _record(truth, load, seed, hpa, nodes):
+def _record(truth, load, seed, hpa, nodes, requests):
     rng = np.random.default_rng(seed)
     sim, scaler = cluster.Cluster(cluster.application(), load, rng), cluster.HPA(hpa)
+    sim.request *= requests
+    sim.limit *= max(1, requests)
     pods, rows = {}, []
     for step in range(len(load)):
         if step:
@@ -43,7 +46,7 @@ def _record(truth, load, seed, hpa, nodes):
         t = sim.t
         sim.step()
         used, waiting, *_ = sim.seen[-1]
-        rows.append((sim.log[-1][4], sim.log[-1][0], sim.busy * truth['nodes']['cores'], sim.log[-1][5]))
+        rows.append((sim.log[step][4], sim.log[step][0], sim.busy * truth['nodes']['cores'], sim.log[step][5]))
         for k, pod in alive:
             age = t - pod[0]
             extra = sim.app['cpu_start'][k][int(age // 30)] if age < 180 else 0
@@ -61,7 +64,7 @@ def _record(truth, load, seed, hpa, nodes):
             continue
         part = lambda column: [minute([seen[j][column] for j in range(max(0, ticks[n] - 11), ticks[n] + 1) if j in seen]) for n in indexes]
         out.append({'service': cluster.SERVICES[k], 'first': indexes[0], 'cpu': part(0), 'waiting': part(1),
-                    'request': [float(sim.app['request'][k])] * len(indexes), 'limit': [float(sim.limit[k])] * len(indexes), 'memoryRequest': [float(sim.app['memory_request'][k])] * len(indexes),
+                    'request': [float(sim.request[k])] * len(indexes), 'limit': [float(sim.limit[k])] * len(indexes), 'memoryRequest': [float(sim.app['memory_request'][k])] * len(indexes),
                     'memory': float(sim.app['memory'][k]), 'startSeconds': pod[1] - pod[0] if pod[0] >= 0 else None})
     size = truth['nodes']
     return {'nodes': [{'cores': size['cores'] / nodes, 'memoryGiB': 24.0}] * nodes, 'reserved': {'cores': size['cores'] - size['reservableCores'], 'memoryGiB': 48 - size['reservableMemoryGiB']},

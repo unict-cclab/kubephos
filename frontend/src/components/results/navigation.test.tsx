@@ -95,7 +95,7 @@ describe('single execution overview', () => {
     expect(screen.queryByRole('region', {name: 'Verdict'})).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', {name: 'Summary'})).not.toBeInTheDocument()
     const line = screen.getByRole('group', {name: 'Measurement quality'})
-    expect(line.querySelector('summary')).toHaveTextContent(/^Measurement note: Achieved request rate was 50.0% of the offered rate over the measured window$/)
+    expect(line.querySelector('summary')).toHaveTextContent(/^Measurement note: The load reached 50.0% of the offered rate$/)
     expect(screen.getByRole('list', {name: 'Resource usage'})).toBeInTheDocument()
   })
 

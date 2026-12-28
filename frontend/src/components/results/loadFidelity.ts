@@ -1,3 +1,4 @@
+import {epoch} from '../../datasetText'
 import {aggregatePlotMetric, analysisSeries, workloadWindow, type AggregateSeries, type LoadedDataset} from '../../resultsData'
 import type {Experiment, MetricSeries} from '../../types'
 
@@ -25,7 +26,7 @@ function summedSeries(series: MetricSeries[]): Map<number, number> {
   const values = new Map<number, number>()
   for (const item of series) for (const point of item.points) {
     if (!Number.isFinite(point.value)) continue
-    const timestamp = Date.parse(point.timestamp)
+    const timestamp = epoch(point.timestamp)
     values.set(timestamp, (values.get(timestamp) ?? 0) + point.value)
   }
   return values
@@ -57,7 +58,7 @@ export function loadFidelity(item: LoadedDataset): LoadFidelity {
     result.achievedMean = mean(common.map(timestamp => achieved.get(timestamp)!))
     if (result.offeredMean !== undefined && result.achievedMean !== undefined && result.offeredMean > 0) {
       result.ratio = result.achievedMean / result.offeredMean
-      if (result.ratio < fidelityThresholds.achievedRatio) result.warnings.push(`Achieved request rate was ${(result.ratio * 100).toFixed(1)}% of the ${result.offeredSource === 'offered' ? 'offered' : 'configured'} rate over the measured window (threshold ${fidelityThresholds.achievedRatio * 100}%): the load generator did not sustain the intended load.`)
+      if (result.ratio < fidelityThresholds.achievedRatio) result.warnings.push(`The load reached ${(result.ratio * 100).toFixed(1)}% of the ${result.offeredSource === 'offered' ? 'offered' : 'configured'} rate: the generator fell short.`)
     }
   }
   const schedule = dataset.spec.locustSummary?.schedule
@@ -71,9 +72,9 @@ export function loadFidelity(item: LoadedDataset): LoadFidelity {
   const late = result.schedule
   if (late) {
     const reasons: string[] = []
-    if (late.lateShare !== undefined && late.lateShare >= fidelityThresholds.lateShare) reasons.push(`${(late.lateShare * 100).toFixed(1)}% of requests were issued late (threshold ${fidelityThresholds.lateShare * 100}%)`)
-    if (late.meanLagSeconds !== undefined && late.meanLagSeconds >= fidelityThresholds.meanLagSeconds) reasons.push(`mean schedule lag ${(late.meanLagSeconds * 1000).toFixed(0)} ms (threshold ${fidelityThresholds.meanLagSeconds * 1000} ms)`)
-    if (reasons.length) result.warnings.push(`Coordinated omission risk: ${reasons.join('; ')}. Client-side latency may be underestimated because delayed requests were not sent on schedule.`)
+    if (late.lateShare !== undefined && late.lateShare >= fidelityThresholds.lateShare) reasons.push(`${(late.lateShare * 100).toFixed(1)}% of requests left late`)
+    if (late.meanLagSeconds !== undefined && late.meanLagSeconds >= fidelityThresholds.meanLagSeconds) reasons.push(`mean delay ${(late.meanLagSeconds * 1000).toFixed(0)} ms`)
+    if (reasons.length) result.warnings.push(`Coordinated omission risk: ${reasons.join('; ')}. Client latency may be underestimated.`)
   }
   return result
 }

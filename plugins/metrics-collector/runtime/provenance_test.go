@@ -435,8 +435,8 @@ func TestRunContextProbesAndWorkloadLabels(t *testing.T) {
 			labelled++
 		}
 	}
-	if labelled != 5 {
-		t.Fatalf("expected five labelled pod-scoped series, got %d", labelled)
+	if labelled != 7 {
+		t.Fatalf("expected seven labelled pod-scoped series, got %d", labelled)
 	}
 }
 

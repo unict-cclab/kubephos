@@ -19,7 +19,9 @@ import sys
 import numpy as np
 
 STEP = 5                 # seconds
-SETTLING = 3600          # results leave out the first hour, when everything has just started
+HOUR, DAY = 3600, 86400
+SETTLING = HOUR          # results leave out the first hour, when everything has just started
+POINTS = 1500            # the most a chart gets: beyond, each one is the mean of more minutes
 CPU_SAMPLES = 14         # Prometheus is late: an autoscaler sees the mean CPU of 15 to 70 seconds ago
 DECISION = 2             # seconds an autoscaler takes to read the metrics and decide
 BURSTS = 0.0173          # how much the share of slow calls varies from one step to the next
@@ -136,9 +138,13 @@ class Cluster:
         self.noise_cpu, self.noise_wait, self.noise_node = np.zeros(N), np.zeros(N), 0.0
         self.noise_ms = np.zeros(N)
         self.busy = 0.0                    # how full the nodes are, from 0 to 1
-        self.seen, self.log = [], []
-        self.services = []                 # pods, CPU request and utilization of each service, step by step
-        self.unknown = []                  # whether the load, the nodes, the new pods and each service went beyond the profile
+        self.seen, self.log = [], np.zeros((len(load), len(SERIES) + 1))
+        # Sums, since a month has half a million steps: pods, CPU request and utilization of each service at the end (the
+        # last hour, or the last day when there is one), and how often, after the first hour, the load, the nodes, the new
+        # pods and each service went beyond the profile.
+        self.end = len(load) * STEP
+        self.closing = DAY if self.end >= DAY + SETTLING else HOUR
+        self.services, self.unknown = np.zeros((3, N)), np.zeros(3 + N)
         self.known_cpu = np.array([1.25 * COVERAGE['podCpu'].get(name, np.inf) + 0.02 for name in SERVICES])
 
     def count(self):
@@ -218,12 +224,14 @@ class Cluster:
 
         born_now = sum(1 for pods in self.pods for born, _ in pods if born == self.t)
         self.seen = (self.seen + [(used, waiting, ms, slow_calls)])[-24:]
-        self.log.append((slow, float((count * self.request).sum()), float((count * self.memory_request).sum() / 1024),
-                         int(count.sum()), x * 100, node_waiting, born_now))
-        self.services.append((count, self.request.copy(), used / self.request))
-        low, high = COVERAGE['load']
-        self.unknown.append([x * 100 > 1.1 * high or x * 100 < 0.5 * low, node_waiting > 1.1 * COVERAGE['nodeWaiting'] + 0.03,
-                             newborn > 1.25 * COVERAGE['newPods'] + 2, *(used > self.known_cpu)])
+        self.log[self.t // STEP] = (slow, (count * self.request).sum(), (count * self.memory_request).sum() / 1024, count.sum(),
+                                    x * 100, node_waiting, born_now)
+        if self.t >= self.end - self.closing:
+            self.services += (count, self.request, used / self.request)
+        if self.t >= SETTLING:
+            low, high = COVERAGE['load']
+            self.unknown += (x * 100 > 1.1 * high or x * 100 < 0.5 * low, node_waiting > 1.1 * COVERAGE['nodeWaiting'] + 0.03,
+                             newborn > 1.25 * COVERAGE['newPods'] + 2, *(used > self.known_cpu))
         self.t += STEP
 
     def read(self, oldest, newest):
@@ -318,7 +326,8 @@ def positive(value, key, service):
     return value
 
 
-def simulate(job):
+def simulate(job, progress=lambda: None):
+    """The result of a job. It calls progress at every simulated hour."""
     if job.get('profile'):
         use(job['profile'])
     seed = job['seed']
@@ -335,6 +344,8 @@ def simulate(job):
 
     cluster.step()
     while cluster.t < end:
+        if cluster.t % HOUR == 0:
+            progress()
         if cluster.t >= change_at:   # a new version of the application: four services use 60% more CPU
             cluster.more_cpu[np.random.default_rng(seed + 99).permutation(N)[:4]] = 1.6
             change_at = float('inf')
@@ -343,18 +354,21 @@ def simulate(job):
         autoscaler.act(cluster)
         cluster.step()
 
-    log = np.array(cluster.log)
+    log = cluster.log
     after = log[(SETTLING + 300) // STEP:]
-    minutes = log[:len(log) // 12 * 12].reshape(-1, 12, log.shape[1])
+    each = next(minutes for minutes in (1, 2, 5, 10, 15, 30, 60) if end / 60 / minutes <= POINTS)
+    steps = each * 60 // STEP
+    points = log[:len(log) // steps * steps].reshape(-1, steps, log.shape[1]).mean(axis=1)
     result = {name: round(float(after[:, i].mean()), 5) for i, name in enumerate(SERIES)}
     result['cost'] = round(result['cores'] + result['memory'] / 8, 4)   # cloud prices: 1 core costs as much as 8 GiB
     result['born'] = round(float(after[:, 6].sum() / (len(after) * STEP / 3600)), 2)
-    result['series'] = {name: np.round(minutes[:, :, i].mean(axis=1), 4).tolist() for i, name in enumerate(SERIES)}
-    pods, request, utilization = np.mean(cluster.services[-3600 // STEP:], axis=0)
+    result['pointMinutes'] = each
+    result['series'] = {name: np.round(points[:, i], 4).tolist() for i, name in enumerate(SERIES)}
+    pods, request, utilization = cluster.services * STEP / cluster.closing
     result['services'] = [{'pods': round(float(pods[k]), 2), 'cpuRequest': round(float(request[k]), 4),
                            'utilization': round(float(utilization[k]), 3)} for k in range(N)]
     # the share of time spent where no run has been: there the model guesses
-    unknown = np.mean(cluster.unknown[SETTLING // STEP:], axis=0)
+    unknown = cluster.unknown * STEP / (end - SETTLING)
     result['unknown'] = {'load': float(unknown[0]), 'nodes': float(unknown[1]), 'newPods': float(unknown[2]),
                          'services': {name: float(share) for name, share in zip(SERVICES, unknown[3:]) if share > 0}}
     return result
@@ -362,4 +376,10 @@ def simulate(job):
 
 if __name__ == '__main__':
     output, sys.stdout = sys.stdout, sys.stderr   # what the autoscaler prints is not the result
-    json.dump(simulate(json.load(sys.stdin)), output, allow_nan=False)
+    job = json.load(sys.stdin)
+
+    def progress():   # a byte an hour: server.py looks at the size
+        with open(job['progress'], 'ab') as file:
+            file.write(b'.')
+
+    json.dump(simulate(job, progress), output, allow_nan=False)

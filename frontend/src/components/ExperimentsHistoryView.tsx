@@ -114,7 +114,7 @@ export function ExperimentsHistoryView(props: Props) {
     }
   }
   const selected = detail.route?.kind === 'instance' ? props.experiments.find(item => item.id === detail.route?.id) : undefined
-  if (selected) return <ResultsView artifacts={props.artifacts} experiments={props.experiments} operations={props.operations} workspaces={props.workspaces} session={props.session} changed={props.changed} openOperation={props.openOperation} openPipelineRun={props.openPipelineRun} focusedExperiment={selected} onBack={detail.close} />
+  if (selected) return <ResultsView key={selected.id} artifacts={props.artifacts} experiments={props.experiments} operations={props.operations} workspaces={props.workspaces} session={props.session} changed={props.changed} openOperation={props.openOperation} openPipelineRun={props.openPipelineRun} focusedExperiment={selected} onBack={detail.close} />
 
   const items = props.experiments.filter(item => (!owner || item.ownerUserId === owner) && (filter === 'all' || (filter === 'active' ? ['queued', 'running', 'initializing', 'initialized'].includes(item.status) : ['succeeded', 'failed', 'canceled'].includes(item.status))))
   const ownerFilter = canFilterByOwner(props.experiments, owner) ? <OwnerFilter items={props.experiments} value={owner} onChange={setOwner} /> : null

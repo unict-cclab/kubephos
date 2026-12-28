@@ -1,7 +1,10 @@
 import {requestResponse} from '../api'
+import type {AnswerLinks, AnswerSource} from './answerLinks'
+import type {PageContext} from './openPage'
 
-// activity is what Angelo is looking up while it answers, until it writes again.
-export interface Message {id: number; role: 'user' | 'assistant'; content: string; error?: string; activity?: string}
+// activity is what Angelo is looking up while it answers, until it writes again; links are
+// the charts of the experiment the answer is about.
+export interface Message {id: number; role: 'user' | 'assistant'; content: string; error?: string; activity?: string; links?: AnswerLinks}
 
 let sequence = 0
 
@@ -11,27 +14,29 @@ export const newMessageId = () => ++sequence
 // The latest turns are enough context for a local model and keep each request small.
 const contextTurns = 20
 
-export interface AnswerEvents {piece: (text: string) => void; tool: (activity: string) => void}
+export interface AnswerEvents {piece: (text: string) => void; tool: (activity: string) => void; about: (source: AnswerSource) => void}
 
 // streamAnswer sends the conversation and reports Angelo's answer as the server streams it,
 // one JSON object per line: {"delta": …} for each piece of text, {"tool": …} when Angelo
-// looks something up in KubePhos, {"error": …} when the answer cannot be completed. With
+// looks something up in KubePhos, {"about": …} for the results it read, {"error": …} when the answer cannot be completed. With
 // reasoning, Angelo thinks before it answers. Earlier answers go back without their
-// thinking, which the model does not need and which would fill its context.
-export async function streamAnswer(conversation: Message[], reasoning: boolean, csrfToken: string | undefined, signal: AbortSignal, on: AnswerEvents): Promise<void> {
+// thinking, which the model does not need and which would fill its context. page is the page
+// of results that is open, if any, so that "why is it slow here?" makes sense.
+export async function streamAnswer(conversation: Message[], reasoning: boolean, page: PageContext | undefined, csrfToken: string | undefined, signal: AbortSignal, on: AnswerEvents): Promise<void> {
   const messages = conversation.filter(message => !message.error)
     .map(({role, content}) => ({role, content: role === 'assistant' ? visibleAnswer(content).text : content.trim()}))
     .filter(message => message.content).slice(-contextTurns)
-  const response = await requestResponse('/assistant/chat', {method: 'POST', body: JSON.stringify({messages, reasoning})}, csrfToken, signal)
+  const response = await requestResponse('/assistant/chat', {method: 'POST', body: JSON.stringify({messages, reasoning, page})}, csrfToken, signal)
   const reader = response.body?.getReader()
   if (!reader) throw new Error('KubePhos returned an incomplete answer. Try again.')
   const decoder = new TextDecoder()
   const handle = (line: string) => {
     if (!line.trim()) return
-    const event = JSON.parse(line) as {delta?: string; tool?: string; error?: string}
+    const event = JSON.parse(line) as {delta?: string; tool?: string; about?: AnswerSource; error?: string}
     if (event.error) throw new Error(event.error)
     if (event.delta) on.piece(event.delta)
     if (event.tool) on.tool(event.tool)
+    if (event.about) on.about(event.about)
   }
   let buffer = ''
   for (;;) {

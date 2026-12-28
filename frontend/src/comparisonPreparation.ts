@@ -1,3 +1,4 @@
+import {epoch, shareRepeated} from './datasetText'
 import {request} from './api'
 import {comparisonMetricCompatible, comparisonWarnings} from './comparisons'
 import {addDerivedMetrics, aggregatePlotMetric, compareRunValues, knownWorkloads, resolveWorkload, isControlMetric, responseTimeSLO, runLevelValues, serviceMetricStatistics, serviceStatisticsMetrics, statisticsCSV, validateDataset, variantEffectSizes, variantStatistics, type LoadedDataset, type AggregateSeries, type RunLevelMetric, type VariantComparison, type VariantComparisonOptions} from './resultsData'
@@ -92,6 +93,7 @@ export async function prepareComparison(job: ComparisonJob, signal: AbortSignal,
       if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
       addDerivedMetrics(dataset, responseTimeSLO(experiment, artifact.id, job.configurations[artifact.id]))
       validateDataset(dataset)
+      shareRepeated(dataset)
       const variant = byArtifact.get(artifact.id)!
       return {artifact, dataset, label: variant.alias || variant.name, color: variant.color, aggregateCache: new Map()}
     })))
@@ -183,7 +185,7 @@ export function packSeries(series: AggregateSeries, limit = maxServicePoints): P
   const deviations: number[] = []
   const deviation = series.deviation?.length === series.points.length ? series.deviation : undefined
   series.points.forEach((point, index) => {
-    const time = Date.parse(point.timestamp)
+    const time = epoch(point.timestamp)
     if (!Number.isFinite(time) || !Number.isFinite(point.value)) return
     times.push(time)
     values.push(point.value)

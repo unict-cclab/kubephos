@@ -21,6 +21,7 @@ describe('detail routes', () => {
 
   it('decodes identifiers and rejects unrelated or malformed links', () => {
     expect(parseDetailRoute('#catalog/application/app%3Aonline-boutique', 'catalog')).toEqual({kind: 'application', id: 'app:online-boutique'})
+    expect(parseDetailRoute('#results/instance/exp_1?from=60&to=90', 'results')).toEqual({kind: 'instance', id: 'exp_1'})
     expect(parseDetailRoute('#kubernetes/resource/cluster_01', 'catalog')).toBeNull()
     expect(parseDetailRoute('#catalog/application/%ZZ', 'catalog')).toBeNull()
   })

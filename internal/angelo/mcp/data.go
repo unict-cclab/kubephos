@@ -29,6 +29,12 @@ type Data interface {
 	// Dataset is the verified result of a run, given by its artifact id.
 	Dataset(ctx context.Context, artifactID string) ([]byte, error)
 	Comparisons(ctx context.Context) ([]domain.ResultComparison, error)
+	// Comparison is a saved comparison as an experiment: a configuration for each of its
+	// series, with their runs. It fails with ErrNotFound when the person may not see it, or
+	// may no longer see one of the experiments it compares.
+	Comparison(ctx context.Context, id string) (domain.Experiment, error)
+	// StrategyName is the name an autoscaler has in the Catalog, empty when it is gone.
+	StrategyName(ctx context.Context, id string) string
 }
 
 // Cluster is a Kubernetes cluster as Angelo describes it.

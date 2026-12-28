@@ -77,6 +77,29 @@ func TestExtractJSONUsesRFC6901Pointers(t *testing.T) {
 	}
 }
 
+func TestExtractJSONKeepsValuesAsWritten(t *testing.T) {
+	value, err := ExtractJSON(json.RawMessage(`{"other":1, "dataset": { "big": 12345678901234567890, "rate": 0.10 } }`), "/dataset")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(value) != `{"big":12345678901234567890,"rate":0.10}` {
+		t.Fatalf("unexpected value %s", value)
+	}
+}
+
+func TestExtractJSONRejectsUnusableResults(t *testing.T) {
+	for raw, pointer := range map[string]string{
+		`{"data":`:        "",
+		`{"data":1} {}`:   "/data",
+		`{"data":"text"}`: "/data/field",
+		`{"data":[1]}`:    "/data/1",
+	} {
+		if value, err := ExtractJSON(json.RawMessage(raw), pointer); err == nil {
+			t.Errorf("%s at %q returned %s", raw, pointer, value)
+		}
+	}
+}
+
 func TestExtractJSONRejectsMissingSource(t *testing.T) {
 	if _, err := ExtractJSON(json.RawMessage(`{"data":{}}`), "/missing"); err == nil {
 		t.Fatal("expected missing source error")

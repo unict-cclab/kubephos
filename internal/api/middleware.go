@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 
 	"encoding/json"
 	"errors"
@@ -54,6 +55,26 @@ func auditMutations(store *storage.Store, next http.Handler) http.Handler {
 			next.ServeHTTP(response, request)
 			return
 		}
+		record := func(status int, targetID string) {
+			outcome := "succeeded"
+			if status >= 500 {
+				outcome = "failed"
+			} else if status >= 400 {
+				outcome = "rejected"
+			}
+			details, _ := json.Marshal(map[string]any{"method": request.Method, "path": request.URL.Path, "status": status})
+			// Recorded even when who asked has gone meanwhile.
+			if err := store.AppendAuditEvent(context.WithoutCancel(request.Context()), domain.AuditEvent{Actor: actorName(request), Action: action, TargetType: targetType, TargetID: targetID, Outcome: outcome, Details: details}); err != nil {
+				slog.Error("append audit event", "action", action, "error", err)
+			}
+		}
+		// Angelo's answer reaches the person as it is written, not when it is complete.
+		if request.URL.Path == assistantChatPath {
+			writer := &statusResponseWriter{ResponseWriter: response, status: http.StatusOK}
+			next.ServeHTTP(writer, request)
+			record(writer.status, targetID)
+			return
+		}
 		buffered := newBufferedResponse()
 		next.ServeHTTP(buffered, request)
 		if buffered.status == 0 {
@@ -67,16 +88,7 @@ func auditMutations(store *storage.Store, next http.Handler) http.Handler {
 				targetID = created.ID
 			}
 		}
-		outcome := "succeeded"
-		if buffered.status >= 500 {
-			outcome = "failed"
-		} else if buffered.status >= 400 {
-			outcome = "rejected"
-		}
-		details, _ := json.Marshal(map[string]any{"method": request.Method, "path": request.URL.Path, "status": buffered.status})
-		if err := store.AppendAuditEvent(request.Context(), domain.AuditEvent{Actor: actorName(request), Action: action, TargetType: targetType, TargetID: targetID, Outcome: outcome, Details: details}); err != nil {
-			slog.Error("append audit event", "action", action, "error", err)
-		}
+		record(buffered.status, targetID)
 		for key, values := range buffered.header {
 			response.Header()[key] = values
 		}

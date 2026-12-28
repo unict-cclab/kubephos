@@ -8,8 +8,9 @@ import (
 )
 
 // MaxOutputBytes bounds a plugin's result. Metrics datasets are the largest, at
-// about 55 bytes per sample: 64 MiB holds roughly 1.2 million samples.
-const MaxOutputBytes = 64 << 20
+// about 57 KiB per collected instant of an application with a dozen services: 160 MiB
+// holds an 8 hour run sampled every 15 seconds, with room to spare.
+const MaxOutputBytes = 160 << 20
 
 // ReadRequest reads a plugin request of at most limit bytes. A larger request is
 // an error: cutting it would surface later as broken JSON with no hint of why.

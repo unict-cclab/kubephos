@@ -52,7 +52,8 @@ it('asks for a saved simulation again, unless its load no longer exists', () => 
 
 it('describes a load, and those saved by name', () => {
   const load = {shape: 'spikes', low: 50, high: 400, period: 30, spike: 5}
-  expect(describeLoad(load)).toBe('A spike of 5 minutes every 30, 50 to 400 requests per second')
+  expect(describeLoad(load)).toBe('A spike of 5 minutes every 30 minutes, 50 to 400 requests per second')
   expect(describeLoad({...load, shape: 'steady'})).toBe('Steady at 400 requests per second')
+  expect(describeLoad({...load, shape: 'wave', period: 1440})).toBe('Rises and falls every 24 hours, 50 to 400 requests per second')
   expect(describeLoad('slow-wave')).toBe('Load: slow-wave')
 })

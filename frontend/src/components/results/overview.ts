@@ -1,6 +1,8 @@
+import {epoch} from '../../datasetText'
 import {aggregatePlotMetric, knownWorkloads, resolveWorkload, type AggregateSeries, type LoadedDataset, type RunLevelMetric, type VariantComparison} from '../../resultsData'
 import {tCritical} from '../../statistics'
 import type {Experiment} from '../../types'
+import {displayValue, formatClock} from './display'
 import type {Insight, ServiceHealth} from './insights'
 import type {ChartPanel, ChartPoint, ChartSeries} from './TimeChart'
 
@@ -9,7 +11,7 @@ import type {ChartPanel, ChartPoint, ChartSeries} from './TimeChart'
 // per-service summaries, so the experiment page (raw datasets) and the comparison page
 // (worker-prepared data) build the same overview.
 
-export const overviewMetrics = ['load.achieved_rps', 'load.successful_rps', 'load.failed_rps', 'load.offered_rps', 'load.configured_rps', 'load.p50_response_time', 'load.p95_response_time', 'load.p99_response_time', 'load.failure_percentage', 'load.slo_violation_percentage']
+export const overviewMetrics = ['load.achieved_rps', 'load.successful_rps', 'load.failed_rps', 'load.offered_rps', 'load.configured_rps', 'load.p50_response_time', 'load.p95_response_time', 'load.p99_response_time', 'load.failure_percentage', 'load.slo_violation_percentage', 'load.slow_percentage']
 
 // colorNote: why the display colour differs from the user's chosen colour (legend tooltip).
 export interface OverviewGroup {id: string; label: string; color: string; colorNote?: string}
@@ -28,7 +30,7 @@ export function overviewGroups(runLevel: RunLevelMetric[]): OverviewGroup[] {
 }
 
 export type Tone = 'ok' | 'warning' | 'critical'
-export type KpiId = 'throughput' | 'latency' | 'errors' | 'slo'
+export type KpiId = 'throughput' | 'latency' | 'errors' | 'slow' | 'slo'
 
 export interface KpiEntry {
   group: OverviewGroup
@@ -75,9 +77,11 @@ export interface KpiInput {
   comparisons: VariantComparison[]
   baseline?: string
   slo?: number
+  // Curves over time, for the worst moment of the slow requests.
+  plot?: (metric: string) => AggregateSeries[]
 }
 
-export function kpiCards({runLevel, comparisons, baseline, slo}: KpiInput): KpiCard[] {
+export function kpiCards({runLevel, comparisons, baseline, slo, plot}: KpiInput): KpiCard[] {
   const groups = overviewGroups(runLevel)
   if (!groups.length) return []
   const baselineId = groups.some(group => group.id === baseline) ? baseline! : groups[0].id
@@ -109,7 +113,12 @@ export function kpiCards({runLevel, comparisons, baseline, slo}: KpiInput): KpiC
       return parts.length ? parts.map(([label, value]) => `${label} ${formatShortMs(value)}`).join(', ') : slo !== undefined ? `${entry.value !== undefined && entry.value > slo ? 'above' : 'within'} SLO ${formatShortMs(slo)}` : 'mean of window P95s'
     }),
     build('errors', 'Error rate', 'load.failure_percentage', 'percent', 'lower', group => valuesOf(runLevel, 'load.failure_percentage', group.id).values, value => value >= 5 ? 'critical' : value >= 1 ? 'warning' : 'ok', () => undefined),
-    build('slo', 'SLO compliance', 'load.slo_violation_percentage', 'percent', 'higher', group => valuesOf(runLevel, 'load.slo_violation_percentage', group.id).values.map(value => 100 - value), value => value < 50 ? 'critical' : value < 95 ? 'warning' : 'ok', () => slo === undefined ? 'of windows met the P95 objective' : `of windows kept P95 under ${formatShortMs(slo)}`)
+    build('slow', 'Slow requests', 'load.slow_percentage', 'percent', 'lower', group => valuesOf(runLevel, 'load.slow_percentage', group.id).values, value => value >= 50 ? 'critical' : value >= 5 ? 'warning' : 'ok', entry => {
+      const curve = plot?.('load.slow_percentage').find(series => series.label === entry.group.label)
+      const worst = curve && toChartPoints(curve).reduce<ChartPoint | undefined>((most, point) => !most || point.v > most.v ? point : most, undefined)
+      return [slo === undefined ? '' : `over ${formatShortMs(slo)}`, worst ? `worst ${displayValue(worst.v, 'percent').value} % at ${formatClock(worst.t / 1000)}` : ''].filter(Boolean).join(', ') || undefined
+    }),
+    build('slo', 'SLO compliance', 'load.slo_violation_percentage', 'percent', 'higher', group => valuesOf(runLevel, 'load.slo_violation_percentage', group.id).values.map(value => 100 - value), value => value < 50 ? 'critical' : value < 95 ? 'warning' : 'ok', () => slo === undefined ? 'of time windows met the P95 objective' : `of time windows with P95 under ${formatShortMs(slo)}`)
   ]
   return cards.filter((card): card is KpiCard => Boolean(card))
 }
@@ -131,7 +140,7 @@ export function significance(row: VariantComparison | undefined): {label: string
 // --- time series ---
 
 export function toChartPoints(series: AggregateSeries): ChartPoint[] {
-  return series.points.map(point => ({t: Date.parse(point.timestamp), v: point.value})).filter(point => Number.isFinite(point.t) && Number.isFinite(point.v))
+  return series.points.map(point => ({t: epoch(point.timestamp), v: point.value})).filter(point => Number.isFinite(point.t) && Number.isFinite(point.v))
 }
 
 // 95% CI half-width band across repetitions (exact t), when the curve is a mean of ≥ 2 runs.
@@ -158,7 +167,8 @@ export interface TimelineInput {
 }
 
 // Primary chart: offered vs achieved request rate (Locust side), requests that
-// reach the ingress proxies (server side, when measured), ready pods and client latency.
+// reach the ingress proxies (server side, when measured), ready pods, the CPU and memory
+// they use, client latency and slow requests.
 export function primaryPanels({groups, plot, slo}: TimelineInput): ChartPanel[] {
   const multiple = groups.length > 1
   const achievedMetric = plot('load.achieved_rps').length ? 'load.achieved_rps' : 'load.successful_rps'
@@ -171,6 +181,14 @@ export function primaryPanels({groups, plot, slo}: TimelineInput): ChartPanel[] 
   const ingress = plot('ingress.request_rps').map((series, index) => ({...chartSeries(series, `ingress-${index}`, multiple ? series.label : 'Ingress proxies', colorOf(groups, series, index)), short: multiple ? series.label : 'ingress'}))
   // Ready replicas summed over every application Deployment: the pods serving the load.
   const pods = plot('deployment.ready_replicas').map((series, index) => ({...chartSeries(series, `pods-${index}`, multiple ? series.label : 'Ready pods', colorOf(groups, series, index)), short: multiple ? series.label : 'pods'}))
+  // CPU on the left scale, memory on the right one. The colour tells variants apart when there are more.
+  const used = (metric: string, name: string, options: {dashed?: boolean; right?: boolean} = {}) => plot(metric).map((series, index): ChartSeries => {
+    const label = multiple ? `${series.label}, ${name}` : name
+    return {...chartSeries(series, `${metric}-${index}`, label, !multiple && options.right ? 'var(--chart-2)' : colorOf(groups, series, index), options), right: options.right}
+  })
+  const cpu = used('cpu.cores', 'CPU')
+  const memory = used('memory.working_set', 'memory', {dashed: true, right: cpu.length > 0})
+  const slow = plot('load.slow_percentage').map((series, index) => ({...chartSeries(series, `slow-${index}`, multiple ? series.label : 'Slow requests', colorOf(groups, series, index)), short: multiple ? series.label : 'slow'}))
   const latency: ChartSeries[] = []
   const p95 = plot('load.p95_response_time')
   const p50 = multiple ? [] : plot('load.p50_response_time')
@@ -181,7 +199,10 @@ export function primaryPanels({groups, plot, slo}: TimelineInput): ChartPanel[] 
     {id: 'rate', title: 'Request rate, Locust side (req/s)', unit: 'requests_per_second', series: rate, shortfall},
     {id: 'ingress-rate', title: 'Request rate, server side (req/s)', unit: 'requests_per_second', series: ingress},
     {id: 'pods', title: 'Ready pods', unit: 'replicas', series: pods},
-    {id: 'latency', title: 'Client latency', unit: 'milliseconds', series: latency, reference: slo ? {value: slo, label: `SLO ${formatShortMs(slo)}`} : undefined}
+    cpu.length ? {id: 'resources', title: memory.length ? 'CPU (cores) and memory used' : 'CPU used (cores)', unit: 'cores', right: memory.length ? 'bytes' : undefined, series: [...cpu, ...memory]}
+      : {id: 'resources', title: 'Memory used', unit: 'bytes', series: memory},
+    {id: 'latency', title: 'Client latency', unit: 'milliseconds', series: latency, reference: slo ? {value: slo, label: `SLO ${formatShortMs(slo)}`} : undefined},
+    {id: 'slow', title: slo ? `Slow requests, over ${formatShortMs(slo)}` : 'Slow requests', unit: 'percent', series: slow}
   ].filter(panel => panel.series.length)
 }
 
@@ -193,8 +214,7 @@ function ratioOf(achieved: AggregateSeries, offered: AggregateSeries): number {
 }
 
 export function timelineSubtitle(variants: number, repetitions: number): string {
-  const what = variants > 1 ? 'Achieved request rate (top) and client P95 latency (bottom) per variant' : 'Offered and achieved request rate (top), client P50 and P95 latency (bottom)'
-  return `${what} over the measured window${repetitions > 1 ? `; lines are means of ${repetitions} repetitions, shading the 95 % confidence band` : ''}.`
+  return `Load, pods, resources and latency${variants > 1 ? ' per variant' : ''}${repetitions > 1 ? `. Means of ${repetitions} repetitions, with their 95 % confidence band` : ''}.`
 }
 
 // --- services ---
@@ -247,9 +267,9 @@ export function comparisonVerdict(cards: KpiCard[], fidelityWarnings: Array<{lab
     const badge = significance(entry.comparison)
     if (!entry.comparison || badge?.tone !== 'significant' || entry.change === undefined) continue
     const better = card.better === 'higher' ? entry.change > 0 : entry.change < 0
-    insights.push({id: `${card.id}-${entry.group.id}`, severity: better ? 'ok' : 'warning', title: `${entry.group.label} ${entry.change > 0 ? 'raises' : 'lowers'} ${card.title.charAt(0).toLowerCase()}${card.title.slice(1)} by ${formatChangeText(Math.abs(entry.change)).replace('+', '')} against ${entry.comparison.baseline}`, detail: `${badge.title} ${better ? 'Better' : 'Worse'} than the baseline.`, evidence: {metric: card.metric, value: entry.value, unit: card.unit}, target: card.id === 'latency' || card.id === 'slo' ? 'latency' : 'throughput'})
+    insights.push({id: `${card.id}-${entry.group.id}`, severity: better ? 'ok' : 'warning', title: `${entry.group.label} ${entry.change > 0 ? 'raises' : 'lowers'} ${card.title.charAt(0).toLowerCase()}${card.title.slice(1)} by ${formatChangeText(Math.abs(entry.change)).replace('+', '')} against ${entry.comparison.baseline}`, detail: `${better ? 'Better' : 'Worse'}, ${badge.label}.`, evidence: {metric: card.metric, value: entry.value, unit: card.unit}, target: card.id === 'latency' || card.id === 'slow' || card.id === 'slo' ? 'latency' : 'throughput'})
   }
-  if (cards.some(card => card.entries.length > 1) && !insights.some(item => item.id !== 'fidelity')) insights.push({id: 'no-difference', severity: 'info', title: 'The variants do not differ significantly on the key metrics', detail: 'Throughput, latency, errors and SLO compliance stay within Holm-adjusted p ≥ 0.05 of the baseline, or there are fewer than 3 repetitions per series. Statistics has every metric.', evidence: {}})
+  if (cards.some(card => card.entries.length > 1) && !insights.some(item => item.id !== 'fidelity')) insights.push({id: 'no-difference', severity: 'info', title: 'No significant difference between the variants', detail: 'It takes at least 3 repetitions each to find one.', evidence: {}})
   return insights.slice(0, 4)
 }
 

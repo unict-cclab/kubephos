@@ -420,6 +420,8 @@ func (plugin Plugin) executeSingle(ctx context.Context, step domain.PlanStep, lo
 	definitions := deploymentMetricDefinitions(deployment)
 	if spec.PeerOnly {
 		definitions = ciliumMetricDefinitions(deployment, true)
+	} else if definition, ok := slowRequestsDefinition(deployment.Spec.Namespace, spec.SLOMilliseconds); ok {
+		definitions = append(definitions, definition)
 	}
 	definitions = applyRateWindow(scopeReusableNamespaceMetrics(definitions, deployment), rateWindow)
 	type queryResult struct {
@@ -857,6 +859,12 @@ func namespaceMetricDefinitions(namespace string, exclude workloadExclusion) []m
 		{ID: "cpu.request_cores", Unit: "cores", Aggregation: "sum", Source: sourceKubeStateMetrics, Vantage: vantageResource, Optional: true,
 			Query:       `sum by (pod) (kube_pod_container_resource_requests{namespace=` + selector + `,resource="cpu",` + exclude.pod + `})`,
 			Description: "Sum of the CPU requests (cores) of each pod's containers reported by kube-state-metrics (what the scheduler reserves; autoscalers usually target a percentage of it)."},
+		{ID: "memory.limit_bytes", Unit: "bytes", Aggregation: "sum", Source: sourceKubeStateMetrics, Vantage: vantageResource, Optional: true,
+			Query:       `sum by (pod) (kube_pod_container_resource_limits{namespace=` + selector + `,resource="memory",` + exclude.pod + `})`,
+			Description: "Sum of the memory limits of each pod's containers reported by kube-state-metrics. Containers without a limit are not counted, so a pod with any unlimited container is not memory-capped by this value."},
+		{ID: "memory.request_bytes", Unit: "bytes", Aggregation: "sum", Source: sourceKubeStateMetrics, Vantage: vantageResource, Optional: true,
+			Query:       `sum by (pod) (kube_pod_container_resource_requests{namespace=` + selector + `,resource="memory",` + exclude.pod + `})`,
+			Description: "Sum of the memory requests of each pod's containers reported by kube-state-metrics (what the scheduler reserves)."},
 		{ID: "pod.restarts", Unit: "count", Aggregation: "sum", Source: sourceKubeStateMetrics, Vantage: vantageResource,
 			Query:       `sum by (pod) (kube_pod_container_status_restarts_total{namespace=` + selector + `,` + exclude.pod + `})`,
 			Description: "Cumulative container restart counter of each pod reported by kube-state-metrics; the increase over the run is the number of restarts."},
@@ -1106,6 +1114,7 @@ func validateDataset(dataset timeSeriesDataset, spec Spec, cluster clusterConnec
 	if spec.SLOMilliseconds > 0 {
 		expected["load.slo_violation_percentage"] = false
 		allowed["load.slo_violation_percentage"] = true
+		allowed[slowRequestsMetric] = true
 	}
 	for _, definition := range deploymentMetricDefinitions(deployment) {
 		allowed[definition.ID] = true

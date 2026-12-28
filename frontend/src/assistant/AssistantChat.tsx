@@ -1,15 +1,18 @@
 import {useEffect, useRef, useState, type KeyboardEvent} from 'react'
 import {ActionIcon} from '../components/ActionIcon'
 import {AngeloLogo} from './AngeloLogo'
+import {AnswerLinksContext} from './answerLinks'
 import {DockEdge} from './DockEdge'
 import {Markdown} from './Markdown'
 import {visibleAnswer, type Message} from './conversation'
+import {pageQuestions, useOpenPage} from './openPage'
 import type {Conversation} from './useConversation'
 
 type Waiting = 'disconnected' | 'disabled' | 'preparing' | 'failed'
 export type Status = {status: Waiting | 'connected'; model?: string} | {status: 'unknown'}
 const headline: Record<Status['status'], string> = {unknown: 'Status unavailable', disconnected: 'Not connected', disabled: 'Turned off', preparing: 'Getting ready', failed: 'Unavailable', connected: 'Online'}
-const suggestions = ['What can KubePhos do?', 'Analyse my latest experiment', 'How do I compare two autoscalers?']
+// Questions to start from; on a page of results they are about it.
+const generalQuestions = ['What can KubePhos do?', 'Analyse my latest experiment', 'How do I compare two autoscalers?']
 
 // The conversation window. Angelo answers through the AI model an administrator connected;
 // until there is one, the window explains how, and administrators can open the settings
@@ -25,6 +28,8 @@ export function AssistantChat({name, status, conversation, docked, dock, width, 
   const input = useRef<HTMLTextAreaElement>(null)
   const end = useRef<HTMLDivElement>(null)
   const connected = status.status === 'connected' ? status : null
+  const page = useOpenPage()
+  const suggestions = page ? pageQuestions(page) : generalQuestions
   // Focus comes in when the window opens, and back to the message box when an answer ends,
   // unless the reader went on working in the page meanwhile.
   useEffect(() => {
@@ -85,7 +90,7 @@ function Bubble({message, answering, retry}: {message: Message; answering: boole
   const working = message.activity ?? (thinking ? 'Thinking' : undefined)
   return <div className="assistant-message" data-author="assistant">
     {reasoning && !thinking && <details className="assistant-thoughts"><summary>Reasoning</summary><p>{reasoning}</p></details>}
-    {text && <Markdown text={text} />}
+    {text && <AnswerLinksContext.Provider value={message.links}><Markdown text={text} /></AnswerLinksContext.Provider>}
     {answering && (!text || message.activity) && <span className="assistant-typing" role="status" aria-label={working ?? 'Writing'}>{working && <span>{working}</span>}<i /><i /><i /></span>}
   </div>
 }

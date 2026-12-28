@@ -26,6 +26,14 @@ describe('Load and latency download', () => {
     expect([...svg.querySelectorAll('path')].map(path => path.getAttribute('stroke'))).toContain('#1f77b4')
   })
 
+  it('leaves the interval selected on the page out of the figure', () => {
+    const {container} = render(<TimeChart panels={panels} ariaLabel="Load" selected={{from: 0, to: 5000}} onSelect={() => {}} />)
+    const chart = container.querySelector('.time-chart') as HTMLElement
+    expect(chart.querySelectorAll('.chart-outside')).toHaveLength(2)
+    // Only the white background is left.
+    expect(flattenTimeChart(chart, 'export').querySelectorAll('rect')).toHaveLength(1)
+  })
+
   it('exports through the shared exporter and removes the temporary SVG', async () => {
     const {container} = render(<TimeChart panels={panels} ariaLabel="Load" />)
     await downloadTimeChart(container.querySelector('.time-chart') as HTMLElement, 'svg', {fileName: 'kubephos-load-and-latency', title: 'Load and latency over time'})
