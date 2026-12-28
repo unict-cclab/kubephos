@@ -69,6 +69,19 @@ export interface Outcome {
 // The first autoscaler is the HPA the others are compared with.
 // pointMinutes is how many minutes each number of a series is the mean of, 1 when missing.
 export interface SimulationResult {pointMinutes?: number; load: number[]; autoscalers: Outcome[]}
+
+// Beyond three days, a chart of every point is only a stain: it shows the mean of each day,
+// and one day at a time in detail.
+export const byDay = (hours: number) => hours > 72
+
+// daysOf splits a series into days, after the first hour as the averages do.
+export function daysOf(values: number[], pointMinutes: number): number[][] {
+  const first = 60 / pointMinutes, size = 24 * 60 / pointMinutes
+  return Array.from({length: Math.max(0, Math.ceil((values.length - first) / size))}, (_, day) => values.slice(first + day * size, first + (day + 1) * size))
+}
+
+export const mean = (values: number[]) => values.reduce((total, value) => total + value, 0) / Math.max(1, values.length)
+
 // The first simulations had fixed loads and no cluster.
 export type SavedSettings = Omit<Conditions, 'load'> & {load: Load | string; autoscalers: Entry[]; cluster?: Entry; application?: Entry; calibration?: ProfileSummary | null}
 export interface Simulation {
@@ -175,7 +188,6 @@ export interface Comparison {
 }
 
 export function compare(autoscaler: Pick<Outcome, 'trials'>, hpa: Pick<Outcome, 'trials'>): Comparison {
-  const mean = (values: number[]) => values.reduce((total, value) => total + value, 0) / Math.max(1, values.length)
   const means = (trials: Trial[]): Trial => ({slow: mean(trials.map(t => t.slow)), cost: mean(trials.map(t => t.cost)), cores: mean(trials.map(t => t.cores)), memory: mean(trials.map(t => t.memory)), pods: mean(trials.map(t => t.pods)), born: mean(trials.map(t => t.born))})
   return {
     autoscaler: means(autoscaler.trials),

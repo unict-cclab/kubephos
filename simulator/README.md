@@ -119,7 +119,8 @@ seen in the real runs of the cluster.
 The first hour is left out of the averages.
 
 A simulation lasts from 2 hours to 30 days, and its load may repeat every day. Beyond a day,
-each point of the charts is the mean of more minutes, and the numbers of the services are
+each point of the charts is the mean of more minutes; beyond three, the charts show the mean of
+each day, or one day in detail. In simulations of a day or more, the numbers of the services are
 those of the last day. A month shows whether an autoscaler keeps learning; it does not show
 memory leaks, crashes or lost nodes, which the model does not have.
 
