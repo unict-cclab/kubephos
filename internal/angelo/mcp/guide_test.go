@@ -44,11 +44,11 @@ func TestTheEmbeddedGuideAnswersQuestionsAboutKubePhos(t *testing.T) {
 // The question Angelo suggests comes with the steps in the interface, in English or Italian.
 func TestAQuestionComesWithTheGuidePassagesThatAnswerIt(t *testing.T) {
 	for _, question := range []string{"How do I compare two autoscalers?", "Come confronto due autoscaler?"} {
-		if passages := WithGuide(question, false); !strings.HasSuffix(passages, "\n\n"+question) || !strings.Contains(passages, "Compare autoscalers") || !strings.Contains(passages, "Add autoscaler") {
+		if passages := WithGuide(question, false, false); !strings.HasSuffix(passages, "\n\n"+question) || !strings.Contains(passages, "Compare autoscalers") || !strings.Contains(passages, "Add autoscaler") {
 			t.Fatalf("%s: %s", question, passages)
 		}
 	}
-	if passages := WithGuide("zzz qqq", true); passages != "zzz qqq" {
+	if passages := WithGuide("zzz qqq", true, false); passages != "zzz qqq" {
 		t.Fatalf("matched nonsense: %s", passages)
 	}
 }
@@ -56,10 +56,10 @@ func TestAQuestionComesWithTheGuidePassagesThatAnswerIt(t *testing.T) {
 // Installing and running KubePhos is for administrators: nobody else reads about it.
 func TestOnlyAdministratorsReadTheGuidesForAdministrators(t *testing.T) {
 	const question = "How do I install and update KubePhos with install.sh?"
-	if passages := WithGuide(question, true); !strings.Contains(passages, "Installation and operations") {
+	if passages := WithGuide(question, true, false); !strings.Contains(passages, "Installation and operations") {
 		t.Fatalf("administrator: %s", passages)
 	}
-	if passages := WithGuide(question, false); strings.Contains(passages, "Installation and operations") || strings.Contains(passages, "credentials.json") {
+	if passages := WithGuide(question, false, false); strings.Contains(passages, "Installation and operations") || strings.Contains(passages, "credentials.json") {
 		t.Fatalf("user: %s", passages)
 	}
 	user := call(t, &fakeData{}, "search_guide", `{"query":"install.sh credentials.json"}`)
@@ -69,5 +69,16 @@ func TestOnlyAdministratorsReadTheGuidesForAdministrators(t *testing.T) {
 	admin := call(t, &fakeData{administrator: true}, "search_guide", `{"query":"install.sh credentials.json"}`)
 	if encoded, _ := json.Marshal(admin); !strings.Contains(string(encoded), "credentials.json") {
 		t.Fatalf("search by an administrator: %s", encoded)
+	}
+}
+
+func TestQuestionsAboutOpenResultsDragNoGuideAlong(t *testing.T) {
+	for _, question := range []string{"Summarise this run", "Quanti riavvii ci sono stati?", "Quanti pod al minimo e al massimo?", "Cosa è successo tra 1:00:00 e 1:10:00?", "Come ha scalato cartservice?"} {
+		if text := WithGuide(question, true, true); text != question {
+			t.Errorf("%s: %s", question, text)
+		}
+	}
+	if text := WithGuide("Come creo una configurazione con un autoscaler?", false, true); !strings.Contains(text, "Add autoscaler") {
+		t.Errorf("no steps: %s", text)
 	}
 }

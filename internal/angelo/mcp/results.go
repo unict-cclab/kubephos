@@ -196,6 +196,9 @@ func (c *configurationResults) measure(read []*recording, w window) {
 			c.Notes = append(c.Notes, note)
 		}
 	}
+	if c.Objective <= 0 {
+		c.Notes = append(c.Notes, "No latency objective was set, so nothing can be said to have gone over it.")
+	}
 	slices.Sort(c.Notes)
 }
 

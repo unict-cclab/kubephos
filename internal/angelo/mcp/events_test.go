@@ -46,6 +46,19 @@ func TestOnlyTheMainEventsAreToldInTheirOrder(t *testing.T) {
 	}
 }
 
+func TestWithoutAnObjectiveSlowIsRelativeToTheRun(t *testing.T) {
+	run := slowAt()
+	run.objective = 0
+	curve := run.load["load.p95_response_time"]
+	for at := range curve {
+		curve[at] = 100
+	}
+	curve[20], curve[30] = 190, 250
+	if found := run.events(run.whole()); !slices.Equal(found, []string{"30:00–31:00: P95 over twice its usual 100 ms, up to 250 ms"}) {
+		t.Fatalf("events: %v", found)
+	}
+}
+
 func TestMovesJoinStepsInTheSameDirection(t *testing.T) {
 	run := &recording{length: 10 * time.Minute, step: time.Minute}
 	curve := []float64{1, 1, 2, math.NaN(), 4, 4, 3, 3, 3, 3, 3}

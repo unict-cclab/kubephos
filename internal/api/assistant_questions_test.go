@@ -44,9 +44,12 @@ func TestAngeloAnswersTheUsualQuestions(t *testing.T) {
 	var results struct {
 		Configurations []struct {
 			Figures     map[string]float64
-			WorstMoment struct{ Interval string }
-			TopErrors   []struct{ Endpoint string }
-			Events      []string
+			WorstMoment struct {
+				Interval string
+				Services struct{ Rows [][]any } `json:"servicesThatSlowedTheMost"`
+			}
+			TopErrors []struct{ Endpoint string }
+			Events    []string
 		}
 	}
 	if err := json.Unmarshal([]byte(tools.Call(context.Background(), "get_experiment_results", "{}")), &results); err != nil || opened == "" || len(results.Configurations) != 1 {
@@ -64,6 +67,21 @@ func TestAngeloAnswersTheUsualQuestions(t *testing.T) {
 			firstSlow = when
 		}
 	}
+	// What a service did in a part of the run is not on the page: it has to be looked up.
+	service, serviceP95 := "frontend", ""
+	if rows := run.WorstMoment.Services.Rows; len(rows) > 0 {
+		service = fmt.Sprint(rows[0][0])
+	}
+	var part struct {
+		Services struct {
+			Columns []string
+			Rows    [][]any
+		}
+	}
+	_ = json.Unmarshal([]byte(tools.Call(context.Background(), "get_service_results", `{"service":"`+service+`","from":"0:00","to":"10:00"}`)), &part)
+	if at := slices.Index(part.Services.Columns, "p95Ms"); at >= 0 && len(part.Services.Rows) == 1 {
+		serviceP95 = fmt.Sprint(part.Services.Rows[0][at])
+	}
 
 	// Each question goes on with the conversation, unless it starts a new one.
 	conversation := []modelai.Message{}
@@ -79,6 +97,7 @@ func TestAngeloAnswersTheUsualQuestions(t *testing.T) {
 		{"Quale errore è stato il più frequente?", false, []string{wrongEndpoint}},
 		{"Quando ha superato l’obiettivo di latenza la prima volta?", true, []string{firstSlow}},
 		{"Quanta CPU è stata usata rispetto a quella riservata?", false, []string{figure("cpuUsedCores")}},
+		{"Qual è stato il P95 di " + service + " tra 0:00 e 10:00?", false, []string{serviceP95}},
 		{"Quanto disco è stato usato?", false, []string{"non"}},
 		{"Che cos’è un operator di Kubernetes?", true, []string{"KubePhos"}},
 		{"Come creo una configurazione con un autoscaler?", true, []string{"Configurations", "Add autoscaler"}},

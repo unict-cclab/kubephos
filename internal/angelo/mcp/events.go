@@ -82,18 +82,27 @@ func (r *recording) spans(curve []float64, w window, threshold float64) []window
 }
 
 func (r *recording) slowdowns(w window, services []string) []event {
-	if r.objective <= 0 {
-		return nil
+	threshold, over := r.objective, "the objective"
+	if threshold <= 0 {
+		// Without an objective, slow is relative to the run itself.
+		from, to := r.steps(r.whole())
+		all := part{r.load, from, to}.values("load.p95_response_time")
+		if len(all) == 0 {
+			return nil
+		}
+		slices.Sort(all)
+		usual := all[len(all)/2]
+		threshold, over = 2*usual, fmt.Sprintf("twice its usual %v ms", round(usual))
 	}
 	found := []event{}
-	for _, span := range r.spans(r.load["load.p95_response_time"], w, r.objective) {
+	for _, span := range r.spans(r.load["load.p95_response_time"], w, threshold) {
 		from, to := r.steps(span)
 		values := part{r.load, from, to}.values("load.p95_response_time")
 		weight := 0.0
 		for _, value := range values {
-			weight += max(0, value-r.objective)
+			weight += max(0, value-threshold)
 		}
-		text := fmt.Sprintf("P95 over the objective, up to %v ms", round(slices.Max(values)))
+		text := fmt.Sprintf("P95 over %s, up to %v ms", over, round(slices.Max(values)))
 		if names, measured := slowed([]*recording{r}, services, span, w); len(names) > 0 {
 			text += fmt.Sprintf("; slowed most: %s, P95 %v ms (usually %v)%s", names[0], round(measured[0]["p95Ms"]), round(measured[0]["usualP95Ms"]), r.podsDuring(names[0], span))
 		}

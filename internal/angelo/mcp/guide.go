@@ -144,8 +144,18 @@ func searchGuide(passages []passage, query string) []passage {
 // Only administrators get passages of the guides for administrators. They are a part of the
 // question, not of the instructions, because they change with it: a model server reads again
 // all that follows the first change, and so the conversation before the question is not.
-func WithGuide(question string, administrator bool) string {
+//
+// With results open most questions are about them, and a passage that has only a word in
+// common would take time to read for nothing: it must be about something the question names.
+func WithGuide(question string, administrator, resultsOpen bool) string {
 	found := searchGuide(guideFor(administrator), question)
+	if resultsOpen {
+		terms := stems(question)
+		found = slices.DeleteFunc(found, func(item passage) bool {
+			title := stems(item.Title)
+			return !slices.ContainsFunc(terms, func(term string) bool { return slices.Contains(title, term) })
+		})
+	}
 	if len(found) == 0 {
 		return question
 	}
@@ -185,4 +195,5 @@ func count(words []string, term string) int {
 	return total
 }
 
-var stopWords = map[string]bool{"the": true, "and": true, "for": true, "are": true, "with": true, "how": true, "what": true, "can": true, "does": true, "this": true, "that": true, "from": true, "into": true, "when": true, "which": true, "your": true, "you": true, "use": true, "kubephos": true}
+var stopWords = map[string]bool{"the": true, "and": true, "for": true, "are": true, "with": true, "how": true, "what": true, "can": true, "does": true, "this": true, "that": true, "from": true, "into": true, "when": true, "which": true, "your": true, "you": true, "use": true, "kubephos": true, "run": true,
+	"che": true, "chi": true, "come": true, "con": true, "cos": true, "cosa": true, "dove": true, "gli": true, "per": true, "qual": true, "quale": true, "quali": true, "quando": true, "quanta": true, "quante": true, "quanti": true, "quanto": true, "sono": true, "stata": true, "stati": true, "stato": true, "tra": true, "una": true, "uno": true}

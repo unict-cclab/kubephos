@@ -113,7 +113,7 @@ func assistantConversation(person angelo.Person, opened string, messages []model
 	instructions += "\n\n" + angelo.ReasoningSwitch(reasoning)
 	conversation := append([]modelai.Message{{Role: "system", Content: instructions}}, messages...)
 	question := &conversation[len(conversation)-1]
-	question.Content = mcp.WithGuide(question.Content, person.Administrator)
+	question.Content = mcp.WithGuide(question.Content, person.Administrator, opened != "")
 	return conversation
 }
 
