@@ -28,6 +28,23 @@ func clock(at time.Duration) string {
 	return fmt.Sprintf("%d:%02d", seconds/60, seconds%60)
 }
 
+// lasting writes how long something takes, such as 2 h 30 min. Written as a moment, 6:00:00, a
+// small model reads it as minutes.
+func lasting(length time.Duration) string {
+	seconds := int(math.Round(length.Seconds()))
+	parts := []string{}
+	for _, unit := range []struct {
+		seconds int
+		name    string
+	}{{3600, "h"}, {60, "min"}, {1, "s"}} {
+		if count := seconds / unit.seconds; count > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", count, unit.name))
+		}
+		seconds %= unit.seconds
+	}
+	return strings.Join(parts, " ")
+}
+
 func (r *recording) whole() window { return window{0, r.length} }
 
 // steps are the values measured in a window. Its end counts only where the run ends, so that

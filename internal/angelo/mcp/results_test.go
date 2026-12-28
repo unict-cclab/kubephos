@@ -158,6 +158,14 @@ func TestResultsAreTheMeanOfTheRunsWithTheirRange(t *testing.T) {
 	}
 }
 
+func TestLengthsAreNotWrittenAsMoments(t *testing.T) {
+	for length, want := range map[time.Duration]string{6 * time.Hour: "6 h", 150 * time.Minute: "2 h 30 min", 90 * time.Second: "1 min 30 s"} {
+		if found := lasting(length); found != want {
+			t.Errorf("%v: %q", length, found)
+		}
+	}
+}
+
 func TestMomentsReadAsOnThePage(t *testing.T) {
 	for text, want := range map[string]time.Duration{`"35:00"`: 35 * time.Minute, `"1:05:30"`: 65*time.Minute + 30*time.Second, `"12"`: 12 * time.Minute, `7`: 7 * time.Minute} {
 		var got moment
@@ -188,7 +196,7 @@ func TestAutoscalerSettingsHideWhatMayBeSecret(t *testing.T) {
 	if string(encoded) != `[{"name":"Contextual bandit","settings":{"minReplicas":1,"parameters.ALPHA":"0.3"},"onlyServices":["cart"]}]` {
 		t.Fatalf("autoscalers: %s", encoded)
 	}
-	if phases := strings.Join(loadProfile(configuration), "; "); phases != "0:00–10:00 constant 50 req/s; 10:00–40:00 wave from 20 req/s to 80 req/s every 10:00; 40:00–41:00 from 10 req/s to 20 req/s" {
+	if phases := strings.Join(loadProfile(configuration), "; "); phases != "0:00–10:00 constant 50 req/s; 10:00–40:00 wave from 20 req/s to 80 req/s every 10 min; 40:00–41:00 from 10 req/s to 20 req/s" {
 		t.Fatalf("load: %s", phases)
 	}
 }

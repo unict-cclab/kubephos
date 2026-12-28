@@ -97,7 +97,7 @@ func TestExperimentResultsAreSummarizedPerConfiguration(t *testing.T) {
 	data := &fakeData{}
 	result := call(t, data, "get_experiment_results", `{"experiment":"baseline vs hpa"}`)
 	encoded, _ := json.Marshal(result["configurations"])
-	want := `[{"figures":{"allRequestsMeanMs":40,"allRequestsP50Ms":30,"allRequestsP95Ms":120,"allRequestsP99Ms":300,"cpuUsedCores":3,"failedPercent":{"max":1,"mean":0.75,"min":0.5},"memoryUsedMiB":400,"requestsPerSecond":{"max":200,"mean":150,"min":100}},"length":"2:30","name":"baseline","notes":["No latency objective was set, so nothing can be said to have gone over it.","The reserved CPU was not recorded.","The reserved memory was not recorded.","The share of slow requests was not recorded: windowsOverObjectivePercent counts moments, not requests."],"runs":{"pilot":1,"succeeded":2},"runsRead":2,"topErrors":[{"endpoint":"GET /cart","error":"503 Service Unavailable","occurrences":120}]},{"failedRuns":[{"error":"workloads never became ready","run":1}],"name":"hpa","runs":{"failed":1}}]`
+	want := `[{"figures":{"allRequestsMeanMs":40,"allRequestsP50Ms":30,"allRequestsP95Ms":120,"allRequestsP99Ms":300,"cpuUsedCores":3,"failedPercent":{"max":1,"mean":0.75,"min":0.5},"memoryUsedMiB":400,"requestsPerSecond":{"max":200,"mean":150,"min":100}},"length":"2 min 30 s","name":"baseline","notes":["No latency objective was set, so nothing can be said to have gone over it.","The reserved CPU was not recorded.","The reserved memory was not recorded.","The share of slow requests was not recorded: windowsOverObjectivePercent counts moments, not requests."],"runs":{"pilot":1,"succeeded":2},"runsRead":2,"topErrors":[{"endpoint":"GET /cart","error":"503 Service Unavailable","occurrences":120}]},{"failedRuns":[{"error":"workloads never became ready","run":1}],"name":"hpa","runs":{"failed":1}}]`
 	if string(encoded) != want {
 		t.Fatalf("configurations:\n%s\nwant\n%s", encoded, want)
 	}
@@ -184,7 +184,7 @@ func TestTheTimelineTellsEachIntervalOfARun(t *testing.T) {
 	result := call(t, &fakeData{}, "get_run_timeline", `{"experiment":"exp_3"}`)
 	encoded, _ := json.Marshal(result["timeline"])
 	want := `{"columns":["interval","requestsPerSecond","slowRequestsPercent","p95Ms","p95MsMax","cpuReservedCores","cpuUsedCores","cpuUsedOfReservedPercent","podsMin","podsMax","podRestarts"],"rows":[["0:00–1:00",100,0,50,50,0.2,0.1,50,1,1,0],["1:00–2:00",100,0,50,50,0.2,0.1,50,1,1,0],["2:00–3:00",200,10,300,300,0.3,0.3,100,2,2,2],["3:00–4:00",200,25,450,500,0.5,0.3,60,2,2,0]]}`
-	if string(encoded) != want || result["configuration"] != "bandit" || result["length"] != "4:00" || result["objectiveMs"] != 200.0 {
+	if string(encoded) != want || result["configuration"] != "bandit" || result["length"] != "4 min" || result["objectiveMs"] != 200.0 {
 		t.Fatalf("timeline:\n%s\n%v", encoded, result)
 	}
 	part := call(t, &fakeData{}, "get_run_timeline", `{"experiment":"exp_3","service":"CART","from":"2:00","to":"3:00"}`)
@@ -229,7 +229,7 @@ func TestQuestionsAboutARunAreExplainedWhenTheyCannotBeAnswered(t *testing.T) {
 	for arguments, message := range map[string]string{
 		`{}`: "Give the experiment id or name.",
 		`{"experiment":"exp_3","service":"payments"}`:   "There is no such service. The services are: cart.",
-		`{"experiment":"exp_3","from":"9:00"}`:          "The interval is outside the run, which lasts 4:00.",
+		`{"experiment":"exp_3","from":"9:00"}`:          "The interval is outside the run, which lasts 4 min.",
 		`{"experiment":"exp_3","run":7}`:                "There are results only of these runs: 1.",
 		`{"experiment":"exp_1","configuration":"none"}`: `Say which configuration: "baseline".`,
 	} {

@@ -71,7 +71,7 @@ func (s selection) window(length time.Duration) (window, error) {
 		result.to = min(time.Duration(*s.To)+1, length)
 	}
 	if result.from >= result.to {
-		return result, invalidArguments("The interval is outside the run, which lasts " + clock(length) + ".")
+		return result, invalidArguments("The interval is outside the run, which lasts " + lasting(length) + ".")
 	}
 	return result, nil
 }

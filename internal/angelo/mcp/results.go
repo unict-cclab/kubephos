@@ -181,7 +181,7 @@ func (c *configurationResults) measure(read []*recording, w window) {
 	if slices.ContainsFunc(read, func(run *recording) bool { return run.otherLoad }) {
 		c.Notes = append(c.Notes, "Other load generators were active on the cluster during a run.")
 	}
-	c.RunsRead, c.Length = len(read), clock(longest(read))
+	c.RunsRead, c.Length = len(read), lasting(longest(read))
 	c.Figures = overRuns(measured)
 	c.WorstMoment = worst(read, w)
 	// The moments of different runs are not the same moments.
@@ -321,7 +321,7 @@ func (t Toolbox) describe(ctx context.Context, asked selection) (runs, window, *
 	if err != nil {
 		return runs{}, window{}, nil, err
 	}
-	lines := &runLines{Experiment: truncate(experiment.Name, nameLimit), Configuration: chosen.configuration, Runs: chosen.numbers, Length: clock(chosen.length), Objective: chosen.read[0].objective}
+	lines := &runLines{Experiment: truncate(experiment.Name, nameLimit), Configuration: chosen.configuration, Runs: chosen.numbers, Length: lasting(chosen.length), Objective: chosen.read[0].objective}
 	if len(chosen.read) > 1 {
 		lines.Note = "Means over the runs."
 	}
@@ -615,7 +615,7 @@ func loadProfile(configuration json.RawMessage) []string {
 			shape := "constant " + rate(number(step, "rps"))
 			switch step["type"] {
 			case "sinusoidal":
-				shape = "wave from " + rate(max(0, number(step, "baselineRps")-number(step, "amplitudeRps"))) + " to " + rate(number(step, "baselineRps")+number(step, "amplitudeRps")) + " every " + clock(time.Duration(number(step, "periodSeconds"))*time.Second)
+				shape = "wave from " + rate(max(0, number(step, "baselineRps")-number(step, "amplitudeRps"))) + " to " + rate(number(step, "baselineRps")+number(step, "amplitudeRps")) + " every " + lasting(time.Duration(number(step, "periodSeconds"))*time.Second)
 			case "exponential", "ramp":
 				shape = "from " + rate(number(step, "startRps")) + " to " + rate(number(step, "endRps"))
 			}
