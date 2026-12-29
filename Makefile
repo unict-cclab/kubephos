@@ -21,6 +21,7 @@ logs:
 
 build: managed-image-archives simulator-image
 	docker build --build-arg VERSION=dev -t kubephos:dev .
+	docker image prune --force --filter label=io.kubephos.component
 
 test: simulator-image
 	python3 -m unittest discover -s scripts -p 'test_*.py'
