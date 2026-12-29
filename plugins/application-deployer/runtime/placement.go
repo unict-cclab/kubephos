@@ -2,6 +2,7 @@ package applicationdeployer
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,6 +44,17 @@ func configureApplicationManifest(content string, workloads []workloadTarget, in
 	}
 	return value, err
 }
+
+// effectivePlacement is where a workload goes. The node selector of the application is for its
+// services: anything else with a selector of its own, such as a bootstrap Job on the management
+// node, keeps only that, since no node may satisfy both. Its ID is its kind and name.
+func effectivePlacement(settings *placement.ApplicationSettings, id string, ownSelector bool) (map[string]string, []placement.Toleration) {
+	selector, tolerations := placement.Effective(settings, id)
+	if ownSelector && strings.Contains(id, "/") && settings != nil && settings.ServiceOverrides[id].NodeSelectorMode != "custom" {
+		selector = nil
+	}
+	return selector, tolerations
+}
 func configureApplicationPlacement(content string, workloads []workloadTarget, settings *placement.ApplicationSettings) (string, error) {
 	if settings == nil {
 		return content, nil
@@ -79,7 +91,8 @@ func configureApplicationPlacement(content string, workloads []workloadTarget, s
 		identity := fmt.Sprint(resource["kind"]) + "/" + fmt.Sprint(meta["name"])
 		spec := applicationPodSpec(resource)
 		if spec != nil {
-			selector, tolerations := placement.Effective(settings, services[identity])
+			own, _ := spec["nodeSelector"].(map[string]any)
+			selector, tolerations := effectivePlacement(settings, cmp.Or(services[identity], identity), len(own) > 0)
 			if len(selector) > 0 {
 				current := ensureMap(spec, "nodeSelector")
 				for key, value := range selector {

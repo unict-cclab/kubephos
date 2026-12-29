@@ -3,6 +3,7 @@ package applicationdeployer
 import (
 	"gopkg.in/yaml.v3"
 	"kubephos.dev/kubephos/internal/placement"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -66,5 +67,31 @@ func TestPlacementHandlesAuxiliaryPodsJobsAndCronJobs(t *testing.T) {
 		if err != nil || !strings.Contains(content, "key: gpu") {
 			t.Fatal(content, err)
 		}
+	}
+}
+
+func TestABootstrapJobKeepsItsOwnNodes(t *testing.T) {
+	settings := &placement.ApplicationSettings{NodeSelector: map[string]string{"kubephos.dev/pool": "apps"}, Tolerations: []placement.Toleration{{Key: "gpu", Operator: "Exists"}}}
+	job := func(selector string) string {
+		return "apiVersion: batch/v1\nkind: Job\nmetadata: {name: init, resourceVersion: \"7\"}\nspec:\n  template:\n    spec:\n      nodeSelector: " + selector + "\n"
+	}
+	const own = "{kubephos.dev/role: management}"
+	content, err := configureApplicationPlacement(job(own), nil, settings)
+	if err != nil || strings.Contains(content, "kubephos.dev/pool") || !strings.Contains(content, "kubephos.dev/role: management") || !strings.Contains(content, "key: gpu") {
+		t.Fatalf("%s %v", content, err)
+	}
+	if content, err = configureApplicationPlacement(job("{}"), nil, settings); err != nil || !strings.Contains(content, "kubephos.dev/pool: apps") {
+		t.Fatalf("a Job without a selector must follow the application: %s %v", content, err)
+	}
+
+	// A change of placement also frees the Jobs that already got both selectors.
+	var running map[string]any
+	if err := yaml.Unmarshal([]byte(job("{kubephos.dev/role: management, kubephos.dev/pool: apps}")), &running); err != nil {
+		t.Fatal(err)
+	}
+	baseline := placement.WorkloadDefaults{NodeSelector: map[string]string{"kubephos.dev/role": "management"}}
+	patch, err := livePlacementPatch(running, "Job/init", baseline, PlacementControl{Settings: settings, Previous: settings})
+	if err != nil || len(patch) != 4 || !reflect.DeepEqual(patch[2]["value"], baseline.NodeSelector) {
+		t.Fatalf("%v %v", patch, err)
 	}
 }
