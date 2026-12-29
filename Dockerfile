@@ -73,6 +73,8 @@ RUN find /opt/kubephos /usr/share/doc/kubephos -type d -exec chmod 0755 {} + && 
     find /opt/kubephos /usr/share/doc/kubephos -type f -exec chmod 0644 {} + && \
     find /opt/kubephos/plugins -type f ! -name '*.yaml' -exec chmod 0755 {} + && \
     chmod 0755 /opt/kubephos/node-bench/amd64 /opt/kubephos/node-bench/arm64
+# Lets update.sh and make build recognize the builds a newer one replaced.
+LABEL io.kubephos.component=platform
 USER 10001:10001
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/kubephos"]

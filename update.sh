@@ -36,21 +36,27 @@ compose() (
   for key in ${!KUBEPHOS_@} POSTGRES_PASSWORD COMPOSE_PROJECT_NAME; do unset "$key"; done
   docker compose --project-directory "$install_dir" --env-file "$install_dir/.env" -f "$compose_file" "$@"
 )
-# Only this installation's application repository; never prune volumes, build
-# caches, unrelated images, or anything referenced by any Docker container.
+# Only this installation's application repository and the untagged images KubePhos
+# labels as its own; never prune volumes, build caches, unrelated images, the
+# configured release, or anything referenced by any Docker container.
 cleanup_release_images() {
-  local image repository listing protected simulator image_id reference _created previous_id='' previous_simulator=''
+  local configured image repository listing untagged protected simulator image_id reference _created previous_id='' previous_simulator=''
+  local format='{{.CreatedAt}}|{{.ID}}|{{.Repository}}:{{.Tag}}'
   repository=$(sed -n 's/^KUBEPHOS_IMAGE=//p' "$install_dir/.env") || return 0
   repository=${repository#\"}; repository=${repository%\"}
   repository=${repository#\'}; repository=${repository%\'}
   repository=${repository:-ghcr.io/unict-cclab/kubephos}
-  image=$(compose config --images app 2>> "$log_file" | while IFS= read -r candidate; do
+  configured=$(compose config --images 2>> "$log_file") || return 0
+  image=$(while IFS= read -r candidate; do
     if [[ ${candidate%:*} == "$repository" && $candidate != *@* ]]; then printf '%s\n' "$candidate"; break; fi
-  done) || return 0
+  done <<< "$configured") || return 0
   [[ -n $image ]] || return 0
-  listing=$(docker image ls --no-trunc --format '{{.CreatedAt}}|{{.ID}}|{{.Repository}}:{{.Tag}}' "$repository" 2>> "$log_file" | sort -r) || return 0
-  # Simulator images share the repository and keep a previous release of their own.
-  simulator=$(docker image ls --no-trunc --quiet --filter label=io.kubephos.component=simulator "$repository" 2>> "$log_file") || return 0
+  listing=$(docker image ls --no-trunc --format "$format" "$repository" 2>> "$log_file") || return 0
+  # A local build takes the tag from the previous one, which loses its repository too.
+  untagged=$(docker image ls --no-trunc --format "$format" --filter dangling=true --filter label=io.kubephos.component 2>> "$log_file") || return 0
+  listing=$(printf '%s\n%s\n' "$listing" "$untagged" | sort -ru)
+  # Simulator images are listed with the application and keep a previous release of their own.
+  simulator=$(docker image ls --no-trunc --quiet --filter label=io.kubephos.component=simulator 2>> "$log_file") || return 0
   local containers
   local -a container_ids=()
   containers=$(docker ps -aq 2>> "$log_file") || return 0
@@ -60,7 +66,9 @@ cleanup_release_images() {
     protected=$(docker inspect --format '{{.Image}}' "${container_ids[@]}" 2>> "$log_file") || return 0
   fi
   while IFS='|' read -r _created image_id reference; do
-    [[ -n $image_id && $reference == "$repository":* ]] || continue
+    [[ -n $image_id && ($reference == "$repository":* || $reference == '<none>:<none>') ]] || continue
+    # A rebuild from cached layers can carry an older date than the build it replaces.
+    if [[ $'\n'"$configured"$'\n' == *$'\n'"$reference"$'\n'* ]]; then continue; fi
     if [[ $'\n'"$protected"$'\n' == *$'\n'"$image_id"$'\n'* ]]; then continue; fi
     if [[ $'\n'"$simulator"$'\n' == *$'\n'"$image_id"$'\n'* ]]; then
       previous_simulator=${previous_simulator:-$image_id}
