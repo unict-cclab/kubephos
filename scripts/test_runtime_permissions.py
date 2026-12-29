@@ -10,7 +10,7 @@ import unittest
 class RuntimePermissionsTests(unittest.TestCase):
     def test_restrictive_checkout_preserves_runtime_access_and_private_data(self):
         dockerfile = (Path(__file__).resolve().parents[1] / 'Dockerfile').read_text()
-        command = re.search(r'^RUN find /opt/kubephos .*?(?=^USER )', dockerfile, re.M | re.S)
+        command = re.search(r'^RUN find /opt/kubephos (?:.*\\\n)*.*', dockerfile, re.M)
         self.assertIsNotNone(command)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
