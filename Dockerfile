@@ -1,4 +1,4 @@
-FROM node:24.20.0-alpine3.23 AS web
+FROM node:26.14.0-alpine3.23 AS web
 
 WORKDIR /src/frontend
 COPY frontend/package.json frontend/package-lock.json ./
