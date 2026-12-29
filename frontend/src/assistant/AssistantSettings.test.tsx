@@ -15,8 +15,22 @@ const everyone = {everyone: true, userIds: []}
 const users = [{id: 'root', username: 'root', role: 'admin'}, {id: 'alice', username: 'alice', role: 'user'}, {id: 'bob', username: 'bob', role: 'user'}] as User[]
 const render_ = () => render(<AssistantSettings session={session} connections={connections} templates={templates} users={users} />)
 
+// Answers each request by its method and path, because the cards of the page ask in any order.
+function serve(answers: Record<string, () => unknown>) {
+  const all: typeof answers = {'GET /administration/assistant/access': () => everyone, ...answers}
+  vi.mocked(request).mockImplementation(async (path: string, options?: RequestInit) => {
+    const answer = all[`${options?.method ?? 'GET'} ${path}`]
+    if (!answer) throw new Error(`unexpected ${path}`)
+    return answer() as never
+  })
+}
+
 it('connects an existing model server: test, choose a model, connect', async () => {
-  vi.mocked(request).mockResolvedValueOnce(disconnected).mockResolvedValueOnce({models: ['gemma-3-4b', 'qwen3-8b']}).mockResolvedValueOnce({configured: true, status: 'connected', model: 'qwen3-8b', enabled: true, baseUrl: 'http://ai.lab:8080/v1'}).mockResolvedValueOnce(everyone)
+  serve({
+    'GET /administration/assistant': () => disconnected,
+    'POST /administration/assistant/models': () => ({models: ['gemma-3-4b', 'qwen3-8b']}),
+    'PUT /administration/assistant': () => ({configured: true, status: 'connected', model: 'qwen3-8b', enabled: true, baseUrl: 'http://ai.lab:8080/v1'}),
+  })
   render_()
   expect(await screen.findByText('Angelo is not connected')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', {name: 'Connect a server'}))
@@ -32,24 +46,24 @@ it('connects an existing model server: test, choose a model, connect', async () 
 
 it('follows the AI server setup until Angelo is online', async () => {
   vi.useFakeTimers({shouldAdvanceTime: true})
-  vi.mocked(request).mockResolvedValueOnce({configured: true, status: 'preparing', model: 'qwen3-8b', enabled: true, server})
-    .mockImplementation(async (path: string) => (path === '/administration/assistant/access' ? everyone : {configured: true, status: 'connected', model: 'qwen3-8b', enabled: true, server: {...server, status: 'connected', steps: []}}) as never)
+  let state: unknown = {configured: true, status: 'preparing', model: 'qwen3-8b', enabled: true, server}
+  serve({'GET /administration/assistant': () => state})
   render_()
   expect(await screen.findByText('Your AI server is being prepared')).toBeInTheDocument()
   const progress = screen.getByRole('list', {name: 'Setup progress'})
   expect(within(progress).getAllByRole('listitem').map(item => item.textContent)).toEqual(['Provision dedicated machineDone', 'Install and verify the AI server40%Downloading the model: 2000 of 5030 MB'])
   expect(within(progress).getByRole('progressbar', {name: 'Install and verify the AI server'})).toHaveAttribute('aria-valuenow', '40')
   expect(within(screen.getByRole('list', {name: 'Protections'})).getByText('TLS with a pinned certificate')).toBeInTheDocument()
+  state = {configured: true, status: 'connected', model: 'qwen3-8b', enabled: true, server: {...server, status: 'connected', steps: []}}
   await act(async () => {await vi.advanceTimersByTimeAsync(5000)})
   expect(await screen.findByText('Angelo is online')).toBeInTheDocument()
   expect(screen.getByLabelText('Let users chat with Angelo')).toBeChecked()
 })
 
 it('lets administrators choose who can chat with Angelo', async () => {
-  vi.mocked(request).mockImplementation(async (path: string, options?: RequestInit) => {
-    if (path === '/administration/assistant') return {configured: true, status: 'connected', model: 'qwen3-8b', enabled: true, baseUrl: 'http://ai.lab:8080/v1'} as never
-    if (path === '/administration/assistant/access') return (options?.method === 'PUT' ? JSON.parse(options.body as string) : everyone) as never
-    throw new Error(`unexpected ${path}`)
+  serve({
+    'GET /administration/assistant': () => ({configured: true, status: 'connected', model: 'qwen3-8b', enabled: true, baseUrl: 'http://ai.lab:8080/v1'}),
+    'PUT /administration/assistant/access': () => ({everyone: false, userIds: ['alice']}),
   })
   render_()
   const card = await screen.findByRole('region', {name: 'Who can chat with Angelo'})
@@ -136,7 +150,11 @@ it('offers no model for a custom machine larger than the free memory of the Prox
 
 it('sets up a failed AI server again with the same settings', async () => {
   const failed = {configured: true, status: 'failed', model: 'qwen3-8b', enabled: true, server: {...server, status: 'failed', error: 'the model server did not start'}}
-  vi.mocked(request).mockResolvedValueOnce(failed).mockResolvedValueOnce(everyone).mockResolvedValueOnce({}).mockResolvedValueOnce({...failed, status: 'preparing', server: {...server, status: 'preparing'}})
+  let state: unknown = failed
+  serve({
+    'GET /administration/assistant': () => state,
+    'POST /infrastructure-services/svc_1/retry': () => {state = {...failed, status: 'preparing', server}; return {}},
+  })
   render_()
   fireEvent.click(await screen.findByRole('button', {name: 'Retry'}))
   await waitFor(() => expect(request).toHaveBeenCalledWith('/infrastructure-services/svc_1/retry', {method: 'POST', body: '{}'}, 'csrf'))
@@ -145,7 +163,11 @@ it('sets up a failed AI server again with the same settings', async () => {
 })
 
 it('deletes the AI server and disconnects Angelo', async () => {
-  vi.mocked(request).mockResolvedValueOnce({configured: true, status: 'failed', model: 'qwen3-8b', enabled: true, server: {...server, status: 'failed', error: 'model download failed its SHA-256 check'}}).mockResolvedValueOnce(everyone)
+  serve({
+    'GET /administration/assistant': () => ({configured: true, status: 'failed', model: 'qwen3-8b', enabled: true, server: {...server, status: 'failed', error: 'model download failed its SHA-256 check'}}),
+    'DELETE /infrastructure-services/svc_1': () => undefined,
+    'DELETE /administration/assistant': () => undefined,
+  })
   render_()
   expect(await screen.findByText(/model download failed its SHA-256 check/)).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', {name: 'Delete AI server'}))
