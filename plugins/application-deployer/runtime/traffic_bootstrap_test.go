@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 const bootstrapFixture = `apiVersion: apps/v1
@@ -154,15 +155,37 @@ metadata: {name: other-job}
 	cause := errors.New("bootstrap failed")
 	runner := readinessRunner(func(_ context.Context, _ string, _ []byte, args ...string) (string, error) {
 		calls++
-		if strings.Join(args, " ") != "wait --for=condition=Complete job/redis-bootstrap -n experiment --timeout=10m" {
+		if strings.Join(args, " ") != "wait --for=condition=Complete job/redis-bootstrap -n experiment --timeout=15m0s" {
 			t.Fatalf("unexpected bootstrap gate %v", args)
 		}
 		return "", cause
 	})
-	if err := verifyBootstrapJobs(context.Background(), runner, "config", "experiment", content); !errors.Is(err, cause) || calls != 1 {
+	if _, err := verifyBootstrapJobs(context.Background(), runner, "config", "experiment", content); !errors.Is(err, cause) || calls != 1 {
 		t.Fatalf("bootstrap failure was ignored: %v, calls %d", err, calls)
+	}
+	cause = nil
+	if found, err := verifyBootstrapJobs(context.Background(), runner, "config", "experiment", content); err != nil || !found {
+		t.Fatalf("bootstrap Job not reported: %v %v", found, err)
+	}
+	_, ordinary, _ := strings.Cut(content, "---\n")
+	if found, err := verifyBootstrapJobs(context.Background(), runner, "config", "experiment", ordinary); err != nil || found {
+		t.Fatalf("ordinary Job reported as bootstrap: %v %v", found, err)
 	}
 	if !nativeTCPEndpoints([]serviceEndpoint{{Protocol: "tcp"}}) || nativeTCPEndpoints(nil) || nativeTCPEndpoints([]serviceEndpoint{{Protocol: "http"}, {Protocol: "tcp"}}) {
 		t.Fatal("incorrect native namespace injection policy")
+	}
+}
+
+func TestBootstrapSettlesBeforeTheApplicationIsReady(t *testing.T) {
+	plugin := Plugin{BootstrapSettle: 20 * time.Millisecond}
+	log := func(string, string) error { return nil }
+	started := time.Now()
+	if err := plugin.settleBootstrap(context.Background(), log); err != nil || time.Since(started) < plugin.BootstrapSettle {
+		t.Fatalf("bootstrap did not settle: %v after %s", err, time.Since(started))
+	}
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := (Plugin{}).settleBootstrap(canceled, log); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a canceled run kept waiting: %v", err)
 	}
 }

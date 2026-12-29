@@ -40,10 +40,11 @@ export function highLevelExecutionNodes(nodes: ProgressNode[]): ProgressNode[] {
   })
   const deployIndex = nodes.findIndex(node => node.id === 'deploy')
   if (deployIndex < 0 || !nodes.some(node => node.id === 'application') || !nodes.some(node => node.id === 'prepare')) return nodes
+  const loadIndex = nodes.findIndex(node => node.title.startsWith('load.session'))
   const phases = [
     {id: 'application-preparation', title: 'Prepare application', detail: 'Resolve the application package and prepare an isolated environment.', members: [] as ProgressNode[]},
-    {id: 'experiment-configuration', title: 'Configure experiment', detail: 'Apply network conditions and configure scheduling, descheduling and scaling.', members: [] as ProgressNode[]},
-    {id: 'application-deployment', title: 'Deploy application', detail: 'Deploy the application and wait for its workloads to become ready.', members: [] as ProgressNode[]},
+    {id: 'experiment-configuration', title: 'Configure experiment', detail: 'Apply network conditions and configure scheduling.', members: [] as ProgressNode[]},
+    {id: 'application-deployment', title: 'Deploy application', detail: 'Deploy the application, wait for its workloads to become ready, then start scaling and descheduling.', members: [] as ProgressNode[]},
     {id: 'workload-execution', title: 'Run workload', detail: 'Generate the configured workload for the experiment duration.', members: [] as ProgressNode[]},
     {id: 'result-collection', title: 'Collect results', detail: 'Collect and verify the experiment metrics.', members: [] as ProgressNode[]}
   ]
@@ -51,6 +52,7 @@ export function highLevelExecutionNodes(nodes: ProgressNode[]): ProgressNode[] {
     if (node.id === 'application' || node.id === 'prepare') phases[0].members.push(node)
     else if (node.id === 'deploy') phases[2].members.push(node)
     else if (index < deployIndex) phases[1].members.push(node)
+    else if (index < loadIndex) phases[2].members.push(node)
     else if (`${node.id} ${node.title}`.toLowerCase().includes('metric')) phases[4].members.push(node)
     else phases[3].members.push(node)
   })

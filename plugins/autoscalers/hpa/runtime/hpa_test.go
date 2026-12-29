@@ -98,6 +98,26 @@ func TestPrecheckRequiresTheMetricsAPI(t *testing.T) {
 	}
 }
 
+func TestExecuteStartsFromTheMinimumReplicas(t *testing.T) {
+	for _, test := range []struct {
+		replicas string
+		minimum  int
+		raised   bool
+	}{{"1", 1, false}, {"1", 3, true}, {"3", 3, false}, {"5", 3, false}} {
+		runner := &fakeRunner{marker: "owner", replicas: test.replicas}
+		value := step(t, false)
+		value.Input, _ = json.Marshal(stepInput{Spec: Spec{Settings: Settings{MinReplicas: test.minimum, MaxReplicas: 10, CPUUtilization: 70}, TargetOverrides: "{}"}, Name: "kubephos-hpa-test", Marker: "owner"})
+		if _, err := (Plugin{Runner: runner}).Execute(context.Background(), value, discard); err != nil {
+			t.Fatal(err)
+		}
+		scaled := runner.ran("scale deployment/frontend --replicas=3 -n shop")
+		waited := runner.ran("rollout status deployment/frontend --timeout=5m -n shop")
+		if scaled != test.raised || waited != test.raised || !runner.ran("apply -f -") {
+			t.Fatalf("%+v: %v", test, runner.calls)
+		}
+	}
+}
+
 func TestCleanupRefusesAutoscalersOwnedByAnotherRun(t *testing.T) {
 	runner := &fakeRunner{marker: "someone-else"}
 	report, err := (Plugin{Runner: runner}).Precheck(context.Background(), step(t, true), discard)
@@ -143,9 +163,10 @@ func TestDescribedManifestMatchesPackage(t *testing.T) {
 }
 
 type fakeRunner struct {
-	fail   string
-	marker string
-	calls  []string
+	fail     string
+	marker   string
+	replicas string
+	calls    []string
 }
 
 func (runner *fakeRunner) Run(_ context.Context, _ string, _ []byte, args ...string) (string, error) {
@@ -156,6 +177,9 @@ func (runner *fakeRunner) Run(_ context.Context, _ string, _ []byte, args ...str
 	}
 	if strings.HasPrefix(call, "get horizontalpodautoscaler") {
 		return runner.marker, nil
+	}
+	if strings.HasSuffix(call, "jsonpath={.spec.replicas} -n shop") {
+		return runner.replicas, nil
 	}
 	return "", nil
 }

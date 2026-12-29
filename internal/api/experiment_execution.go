@@ -517,6 +517,27 @@ func (s *Server) experimentPipelineForCluster(ctx context.Context, configuration
 	}
 	definitionResult.Stages = append(definitionResult.Stages, domain.PipelineStage{ID: "prepare", PluginID: deployPlugin.Manifest().ID, Title: "Prepare isolated application namespace", Spec: marshalRaw(prepareSpec), Bindings: prepareBindings})
 	registerExperimentOutputs(sources, "prepare", deployPlugin.Manifest())
+	// Autoscalers kept in a repository are built first: a failed build stops the run
+	// before the application is deployed.
+	builds := map[int]experimentBuild{}
+	for index, component := range definition.Components {
+		if component.StrategyID == "" {
+			continue
+		}
+		stage, failure := s.strategyBuildStage(ctx, component.StrategyID, cluster, clusterConnection.ID, index)
+		if failure != nil {
+			return domain.PipelineDefinition{}, failure
+		}
+		if stage == nil {
+			continue
+		}
+		plugin, err := s.registry.Get(stage.PluginID)
+		if err != nil {
+			return domain.PipelineDefinition{}, &managedOperationFailure{status: http.StatusConflict, code: "plugin_changed", message: err.Error()}
+		}
+		definitionResult.Stages = append(definitionResult.Stages, *stage)
+		builds[index] = experimentBuild{stageID: stage.ID, manifest: plugin.Manifest()}
+	}
 	appendComponent := func(index int) *managedOperationFailure {
 		component := definition.Components[index]
 		plugin, err := s.registry.Get(component.PluginID)
@@ -537,19 +558,8 @@ func (s *Server) experimentPipelineForCluster(ctx context.Context, configuration
 			definitionResult.Stages = append(definitionResult.Stages, domain.PipelineStage{ID: bindingID, PluginID: bindingPlugin.Manifest().ID, Title: "Select targets for " + component.ID, Spec: marshalRaw(bindingSpec), Bindings: bindings})
 			registerExperimentOutputs(sources, bindingID, bindingPlugin.Manifest())
 		}
-		if component.StrategyID != "" {
-			stage, failure := s.strategyBuildStage(ctx, component.StrategyID, cluster, clusterConnection.ID, index)
-			if failure != nil {
-				return failure
-			}
-			if stage != nil {
-				buildPlugin, err := s.registry.Get(stage.PluginID)
-				if err != nil {
-					return &managedOperationFailure{status: http.StatusConflict, code: "plugin_changed", message: err.Error()}
-				}
-				definitionResult.Stages = append(definitionResult.Stages, *stage)
-				registerExperimentOutputs(sources, stage.ID, buildPlugin.Manifest())
-			}
+		if build, ok := builds[index]; ok {
+			registerExperimentOutputs(sources, build.stageID, build.manifest)
 		}
 		var componentSpec map[string]any
 		if err := json.Unmarshal(component.Configuration, &componentSpec); err != nil || componentSpec == nil {
@@ -570,31 +580,24 @@ func (s *Server) experimentPipelineForCluster(ctx context.Context, configuration
 		}
 		return nil
 	}
-	setup := []int{}
-	deschedulers := []int{}
-	postDeploy := []int{}
+	manifests := make([]plugins.Manifest, 0, len(definition.Components))
 	schedulerName := ""
 	var schedulerInclude, schedulerExclude []string
-	for index, component := range definition.Components {
+	for _, component := range definition.Components {
 		plugin, err := s.registry.Get(component.PluginID)
 		if err != nil {
 			return domain.PipelineDefinition{}, &managedOperationFailure{status: http.StatusConflict, code: "plugin_changed", message: err.Error()}
 		}
 		manifest := plugin.Manifest()
-		if manifest.HasCapability("descheduler.kubernetes.install") {
-			deschedulers = append(deschedulers, index)
-		} else if manifest.HasCapability("load.session.control") || manifest.HasCapability("metrics.timeseries.collect") {
-			postDeploy = append(postDeploy, index)
-		} else {
-			setup = append(setup, index)
-		}
+		manifests = append(manifests, manifest)
 		if manifest.HasCapability("scheduler.kubernetes.install") {
 			schedulerName = "kubephos-" + domain.RuntimeExecutionIDToken
 			schedulerInclude = component.Targets.Include
 			schedulerExclude = component.Targets.Exclude
 		}
 	}
-	for _, index := range setup {
+	beforeDeploy, afterDeploy := orderAroundDeployment(manifests)
+	for _, index := range beforeDeploy {
 		if failure := appendComponent(index); failure != nil {
 			return domain.PipelineDefinition{}, failure
 		}
@@ -645,13 +648,7 @@ func (s *Server) experimentPipelineForCluster(ctx context.Context, configuration
 	}
 	definitionResult.Stages = append(definitionResult.Stages, domain.PipelineStage{ID: "deploy", PluginID: deployPlugin.Manifest().ID, Title: "Deploy isolated application", Spec: marshalRaw(deploySpec), Bindings: deployBindings})
 	registerExperimentOutputs(sources, "deploy", deployPlugin.Manifest())
-	// Start evictions only after application readiness, before traffic and metrics.
-	for _, index := range deschedulers {
-		if failure := appendComponent(index); failure != nil {
-			return domain.PipelineDefinition{}, failure
-		}
-	}
-	for _, index := range postDeploy {
+	for _, index := range afterDeploy {
 		if failure := appendComponent(index); failure != nil {
 			return domain.PipelineDefinition{}, failure
 		}
@@ -663,6 +660,33 @@ func (s *Server) experimentPipelineForCluster(ctx context.Context, configuration
 		return domain.PipelineDefinition{}, &managedOperationFailure{status: http.StatusUnprocessableEntity, code: "too_many_stages", message: "The configuration expands to more than 32 validated stages."}
 	}
 	return definitionResult, nil
+}
+
+// experimentBuild is the stage that builds the image of a component, and its plugin.
+type experimentBuild struct {
+	stageID  string
+	manifest plugins.Manifest
+}
+
+// orderAroundDeployment splits the components of an experiment, by index, into those the
+// application is deployed on, such as its scheduler, and those that need it ready.
+// Autoscalers and deschedulers start before the traffic, but only on a ready application:
+// earlier they would react to its bootstrap, such as the loading of its data.
+func orderAroundDeployment(manifests []plugins.Manifest) (before, after []int) {
+	var autoscalers, deschedulers, measurements []int
+	for index, manifest := range manifests {
+		switch {
+		case manifest.HasCapability("autoscaler.kubernetes.install"):
+			autoscalers = append(autoscalers, index)
+		case manifest.HasCapability("descheduler.kubernetes.install"):
+			deschedulers = append(deschedulers, index)
+		case manifest.HasCapability("load.session.control"), manifest.HasCapability("metrics.timeseries.collect"):
+			measurements = append(measurements, index)
+		default:
+			before = append(before, index)
+		}
+	}
+	return before, slices.Concat(autoscalers, deschedulers, measurements)
 }
 
 func (s *Server) externalDestinationPipeline(configuration domain.ExperimentConfiguration, definition experimentConfigurationDefinitionInput, clusterConnection, observability domain.Artifact) (domain.PipelineDefinition, *managedOperationFailure) {

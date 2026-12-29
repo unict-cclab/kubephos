@@ -55,6 +55,20 @@ describe('execution progress graph', () => {
     expect(screen.queryByText('load.session.control')).not.toBeInTheDocument()
   })
 
+  it('shows the autoscaler, installed on the ready application, as part of the deployment', () => {
+    const phases = highLevelExecutionNodes([
+      {id: 'application', title: 'Prepare application package', status: 'succeeded'},
+      {id: 'prepare', title: 'Prepare isolated application namespace', status: 'succeeded'},
+      {id: 'deploy', title: 'Deploy isolated application', status: 'succeeded'},
+      {id: 'targets-1', title: 'Select targets for component-1', status: 'succeeded'},
+      {id: 'capability-1', title: 'autoscaler.kubernetes.install', status: 'running'},
+      {id: 'capability-2', title: 'load.session.control', status: 'pending'},
+      {id: 'capability-3', title: 'metrics.timeseries.collect', status: 'pending'}
+    ])
+
+    expect(phases.map(node => [node.title, node.status])).toEqual([['Prepare application', 'succeeded'], ['Deploy application', 'running'], ['Run workload', 'pending'], ['Collect results', 'pending']])
+  })
+
   it('uses high-level names for an external destination pipeline', () => {
     const nodes: ProgressNode[] = [
       {id: 'external-destination', title: 'Prepare external destination', status: 'succeeded'},
