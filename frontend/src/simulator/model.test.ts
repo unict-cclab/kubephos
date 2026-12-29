@@ -1,5 +1,5 @@
 import {expect, it} from 'vitest'
-import {compare, describeLoad, rateAt, requestOf, shapes, simulationTitle, verdict, type Outcome, type SavedSettings, type Trial} from './model'
+import {byDay, compare, daysOf, describeLoad, rateAt, requestOf, shapes, simulationTitle, verdict, type Outcome, type SavedSettings, type Trial} from './model'
 
 const trial = (slow: number, cost: number): Trial => ({slow, cost, cores: cost, memory: 8, pods: 40, born: 10})
 const outcome = (...trials: Trial[]) => ({name: 'x', trials, series: {}, services: []}) as unknown as Outcome
@@ -25,6 +25,12 @@ it('judges speed and cost together', () => {
   expect(judge(slower, 7)).toMatchObject({outcome: 'worse', title: 'Cheaper, but slower'})
   expect(judge(slower, 13)).toMatchObject({outcome: 'worse', title: 'Loses against the HPA'})
   expect(judge(faster, 7).text).toBe('It is faster and costs 30% less. 1.00% slow requests against 2.00% of the HPA, fewer in 4 of 4 repetitions.')
+})
+
+it('splits long simulations into days, after the first hour', () => {
+  expect([72, 168].map(byDay)).toEqual([false, true])
+  const days = daysOf([9, 9, ...Array<number>(48).fill(1), ...Array<number>(47).fill(2)], 30)
+  expect(days.map(day => [day.length, day[0], day.at(-1)])).toEqual([[48, 1, 1], [47, 2, 2]])
 })
 
 it('draws the loads as the simulator makes them', () => {
