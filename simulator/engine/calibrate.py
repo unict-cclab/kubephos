@@ -15,6 +15,7 @@ MIN_SAMPLES = 50         # half an hour, without its first minutes
 TRUST = 20               # the reference weighs as much as 20 samples, ten minutes of a run
 OLD = 4                  # samples after which a pod is no longer new: two minutes
 SPREAD = 6               # samples in which a new pod uses more CPU: three minutes
+SETTLED = SPREAD + 2     # samples after which its CPU is only that of its work, also in a mean of one minute
 # Metrics are means over one minute: they flatten the CPU of a start, and count twice the slow requests of new pods.
 START_CPU, START_SLOW = 2.5, 0.5
 BLOCKS = 4               # parts of the data, each predicted from the others
@@ -66,7 +67,7 @@ class Samples:
     def _run(self, run):
         size = len(run['rps'])
         count, cpu, waiting, request, limit = (np.zeros((size, len(self.services))) for _ in range(5))
-        old = np.zeros((size, len(self.services)))
+        old, settled, work_cpu = (np.zeros((size, len(self.services))) for _ in range(3))
         born, pods, young = np.zeros(size), np.zeros(size), np.zeros((size, len(self.services)))
         app_cpu = np.zeros(size)
         for pod in run['pods']:
@@ -95,14 +96,17 @@ class Samples:
                     waiting[t, k] += at('waiting', t)
                     request[t, k] += at('request', t)
                     limit[t, k] += at('limit', t)
+                if first <= 1 or t - first >= SETTLED:
+                    settled[t, k] += 1
+                    work_cpu[t, k] += used
         with np.errstate(invalid='ignore', divide='ignore'):
-            cpu, waiting, request, limit = cpu / old, waiting / old, request / old, limit / old
+            cpu, waiting, request, limit, work_cpu = cpu / old, waiting / old, request / old, limit / old, work_cpu / settled
         limit[~(limit > 0)] = np.inf   # a pod without a limit is never held back
         out = {'rps': numbers(run['rps']), 'slow': numbers(run['slow']), 'node_cpu': numbers(run['nodeCpu']),
                'node_waiting': numbers(run['nodeWaiting'])}
         good = np.all([np.isfinite(value) for value in out.values()], axis=0) & (np.arange(size) >= 8) & (np.arange(size) < size - 1)
         good &= out['rps'] > 1
-        out.update(count=count, cpu=cpu, waiting=waiting, request=request, limit=limit, born=born, young=young, pods=pods, app_cpu=app_cpu)
+        out.update(count=count, cpu=cpu, work_cpu=work_cpu, waiting=waiting, request=request, limit=limit, born=born, young=young, pods=pods, app_cpu=app_cpu)
         return {key: value[good] for key, value in out.items()} | {'all_cpu': cpu}
 
     def _starts(self, run, part):
@@ -118,7 +122,7 @@ class Samples:
     def only(self, keep):
         """The same samples, some of them."""
         out = copy.copy(self)
-        for key in ('rps', 'slow', 'node_cpu', 'node_waiting', 'count', 'cpu', 'waiting', 'request', 'limit', 'born', 'young', 'pods', 'app_cpu'):
+        for key in ('rps', 'slow', 'node_cpu', 'node_waiting', 'count', 'cpu', 'work_cpu', 'waiting', 'request', 'limit', 'born', 'young', 'pods', 'app_cpu'):
             setattr(out, key, getattr(self, key)[keep])
         return out
 
@@ -203,7 +207,7 @@ def build(reference, runs, samples):
 
     load, square = work_of(samples, profile['workPerNewPod'])
     for k, (name, service) in enumerate(profile['services'].items()):
-        cpu, count = samples.cpu[:, k], samples.count[:, k]
+        cpu, count = samples.work_cpu[:, k], samples.count[:, k]
         X = np.column_stack([load, square, count])
         ok = np.isfinite(cpu) & calm & (cpu < 0.7 * np.minimum(samples.limit[:, k], service['maxCores']))   # not held back
         if ok.sum() >= MIN_SAMPLES / 2:
@@ -214,13 +218,11 @@ def build(reference, runs, samples):
             mean = (sum(seen) + 5 * service['cpuStart'][age] / START_CPU) / (len(seen) + 5)
             service['cpuStart'][age] = max(0.0, float(mean)) * START_CPU
         pods = [pod for run in runs for pod in run['pods'] if pod['service'] == name]
-        early = [pod for pod in pods if pod['first'] <= 10] or pods   # before any vertical scaling
-        for key, values in (('memory', [pod['memory'] for pod in pods if pod.get('memory')]),
-                            ('request', [first_number(pod['request']) for pod in early]),
-                            ('memoryRequest', [first_number(pod['memoryRequest']) for pod in early])):
-            values = [value for value in values if value]
-            if values:
-                service[key] = float(np.median(values))
+        memory = [pod['memory'] for pod in pods if pod.get('memory')]
+        for key, value in (('memory', np.median(memory) if memory else None),
+                           ('request', deployed(runs, name, 'request')), ('memoryRequest', deployed(runs, name, 'memoryRequest'))):
+            if value:
+                service[key] = float(value)
         boots = [pod['startSeconds'] for pod in pods if pod.get('startSeconds') and 0 < pod['startSeconds'] < 300]
         if len(boots) >= 10:
             service['startSeconds'] = [int(value) for value in np.percentile(boots, range(5, 100, 5))]
@@ -264,8 +266,18 @@ def build(reference, runs, samples):
     return profile
 
 
-def first_number(values):
-    return next((value for value in values if value), None)
+def deployed(runs, name, key):
+    """What the pods of a service reserve when the application is deployed. Some calibration runs reserve less and some more
+    (simulator/calibration.go), after one that changes nothing: it is the middle run, and the older one of two."""
+    values = []
+    for run in runs:
+        pods = [pod for pod in run['pods'] if pod['service'] == name]
+        early = [pod for pod in pods if pod['first'] <= 10] or pods   # before any vertical scaling
+        found = [value for pod in early if (value := next(filter(None, pod[key]), None))]
+        if found:
+            values.append(np.median(found))
+    middle = sorted(values)[(len(values) - 1) // 2:len(values) // 2 + 1]
+    return next((value for value in reversed(values) if value in middle), None)
 
 
 def predict(profile, samples):

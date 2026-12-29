@@ -221,15 +221,15 @@ describe('load fidelity', () => {
     const low = loadFidelity(run(100, 94))
     expect(low.ratio).toBeCloseTo(.94)
     expect(low.warnings[0]).toContain('94.0% of the offered rate')
-    expect(low.warnings[0]).toContain('threshold 95%')
+    expect(low.warnings[0]).toBe('The load reached 94.0% of the offered rate: the generator fell short.')
   })
 
   it('flags coordinated omission from late requests or schedule lag', () => {
     expect(loadFidelity(run(100, 100, {locustSummary: locustSummary(10000, 0, 10, {schedule: {lateRequests: 99, maxLagSeconds: .2, meanLagSeconds: .001}})})).warnings).toEqual([])
     const late = loadFidelity(run(100, 100, {locustSummary: locustSummary(10000, 0, 10, {schedule: {lateRequests: 100, maxLagSeconds: .2, meanLagSeconds: .001}})}))
-    expect(late.warnings[0]).toContain('1.0% of requests were issued late (threshold 1%)')
+    expect(late.warnings[0]).toContain('1.0% of requests left late')
     const lag = loadFidelity(run(100, 100, {locustSummary: locustSummary(10000, 0, 10, {schedule: {lateRequests: 0, maxLagSeconds: .9, meanLagSeconds: .06}})}))
-    expect(lag.warnings[0]).toContain('mean schedule lag 60 ms (threshold 50 ms)')
+    expect(lag.warnings[0]).toContain('mean delay 60 ms')
   })
 
   it('derives the achieved rate from successful and failed requests and the offered rate from the configuration', () => {
@@ -355,7 +355,7 @@ describe('accessibility', () => {
     render(<main><h1>KubePhos</h1><ResultsView artifacts={items.map(item => item.artifact)} experiments={[experiment]} operations={[]} workspaces={[]} session={session} changed={async () => {}} openOperation={() => {}} focusedExperiment={experiment} /></main>)
     await openSection('Summary')
     await screen.findByRole('list', {name: 'Key results'})
-    expect(screen.getAllByText(/Achieved request rate was 90.0% of the offered rate/).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/The load reached 90.0% of the offered rate/).length).toBeGreaterThan(0)
     expect(screen.getAllByText(/Other KubePhos load generators were active in namespace other/).length).toBeGreaterThan(0)
     const audit = async (section: string) => {
       const results = await axe.run(document.body, {runOnly: {type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']}, rules: {'color-contrast': {enabled: false}}})

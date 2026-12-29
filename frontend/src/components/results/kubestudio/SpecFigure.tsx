@@ -3,6 +3,7 @@ import {FigureCard, figureMetrics, r, SvgText, type FigureMetrics} from '../char
 import {blendWhite, dashArray, type GridMode, type MarkerShape} from './figureSpec'
 import type {FigureModel, ModelAxis, ModelPanel, ModelSeries} from './figureModel'
 import type {FigureSettings} from '../figureSettings'
+import {hasPhaseStrip, phaseBlocks, phaseStrip} from './phaseStrip'
 import type {ResolvedProvenance} from '../runs'
 
 // Publication SVG drawn from a FigureModel. Every coordinate is absolute (no group
@@ -186,7 +187,8 @@ export function SpecFigure({id, name, model, settings, grid, strokeScale, proven
   // The last X tick label is centred on the plot's right edge: half of it must still fit on the page.
   const xOverhang = (panel: ModelPanel) => showX(panel) && panel.x.scale.ticks.length ? metrics.text(panel.x.format(panel.x.scale.ticks.at(-1)!)) / 2 + fs * .25 : 0
   const rightMargin = Math.max(fs * .9, ...model.panels.map(panel => panel.right ? widest(panel.right, metrics) + fs * 2.1 : xOverhang(panel)))
-  const topMargin = multi && model.panels.some(panel => panel.letter) ? fs * 1.6 : multi ? fs * .6 : 0
+  const strip = model.panels.some(hasPhaseStrip) ? fs * phaseStrip.height : 0
+  const topMargin = strip + (multi && model.panels.some(panel => panel.letter) ? fs * 1.6 : multi ? fs * .6 : 0)
   const boxes = model.panels.map(panel => {
     const row = Math.floor(panel.index / model.columns)
     const column = panel.index % model.columns
@@ -262,7 +264,7 @@ export function SpecFigure({id, name, model, settings, grid, strokeScale, proven
         const user = item.source === 'user'
         // A label that would run past the plot's right edge goes on the left of its line.
         const near = x + fs * .25 + metrics.text(item.label ?? '', fs * .78) > box.right
-        children.push(<g key={`v-${index}`} className={`annotation annotation-vline annotation-${item.source}`} data-select={select(item)} data-label-key={item.labelKey ?? (item.id ? `user:${item.id}` : undefined)}><line x1={r(x)} x2={r(x)} y1={r(box.top)} y2={r(box.bottom)} stroke={item.color} strokeWidth={r(axisLine * (user ? .8 : .6))} strokeDasharray={user ? '3 2' : '1 1.6'} />{item.label && text({x: near ? x - fs * .25 : x + fs * .25, y: box.top + fs * (item.source === 'warmup' ? 1.75 : .85), anchor: near ? 'end' : 'start', size: fs * .78, fill: '#555555', className: 'annotation-label', children: item.label})}</g>)
+        children.push(<g key={`v-${index}`} className={`annotation annotation-vline annotation-${item.source}`} data-select={select(item)} data-label-key={item.labelKey ?? (item.id ? `user:${item.id}` : undefined)}><line x1={r(x)} x2={r(x)} y1={r(box.top)} y2={r(box.bottom)} stroke={item.color} strokeWidth={r(axisLine * (user ? .8 : .6))} strokeDasharray={user ? '3 2' : '1 1.6'} />{item.label && text({x: near ? x - fs * .25 : x + fs * .25, y: box.top + fs * .85, anchor: near ? 'end' : 'start', size: fs * .78, fill: '#555555', className: 'annotation-label', children: item.label})}</g>)
       } else if (item.kind === 'hline') {
         const y = yOf(item.axis)(item.y!)
         if (y === undefined || y < box.top - .01 || y > box.bottom + .01) return
@@ -274,6 +276,14 @@ export function SpecFigure({id, name, model, settings, grid, strokeScale, proven
         children.push(<g key={`t-${index}`} className="annotation annotation-text" data-select={select(item)} data-label-key={item.labelKey ?? (item.id ? `user:${item.id}` : undefined)}>{text({x: Math.max(box.left, Math.min(box.right - metrics.text(item.label ?? '', fs * .9), x)), y: Math.min(box.bottom, Math.max(box.top + fs, y)), size: fs * .9, fill: item.color, className: 'annotation-label', children: item.label})}</g>)
       }
     })
+    // The load of each phase, above the plot.
+    const blocks = phaseBlocks(panel, box, settings)
+    const stripText = {y: box.top - fs * .74, size: fs * phaseStrip.size, fill: '#555555'}
+    if (blocks.length && showLeft(panel)) children.push(<g key="strip-unit" className="phase-unit">{text({...stripText, x: box.left - fs * .5, anchor: 'end', children: phaseStrip.unit})}</g>)
+    blocks.forEach(({item, from, to, label}, index) => children.push(<g key={`p-${index}`} className="annotation annotation-span annotation-phase" data-select={select(item)} data-label-key={item.labelKey}>
+      <rect x={r(from + .5)} y={r(box.top - strip)} width={r(Math.max(.1, to - from - 1))} height={r(strip - fs * phaseStrip.gap)} fill="#efefef" />
+      {label && text({...stripText, x: (from + to) / 2, anchor: 'middle', className: 'annotation-label', children: label})}
+    </g>))
     // Axes.
     children.push(<rect key="frame" className="axis" x={r(box.left)} y={r(box.top)} width={r(box.right - box.left)} height={r(box.bottom - box.top)} fill="none" stroke="#111" strokeWidth={r(axisLine * .6)} />)
     const yTicks = (side: 'left' | 'right', axis: ModelAxis | undefined) => {
@@ -298,7 +308,7 @@ export function SpecFigure({id, name, model, settings, grid, strokeScale, proven
       children.push(<g key={`x-${value}`} className="tick-x" data-select={`axis:x:${panel.index}`}><line x1={r(x)} x2={r(x)} y1={r(box.bottom)} y2={r(box.bottom + tick)} stroke="#111111" strokeWidth={r(axisLine * .6)} />{showX(panel) && text({x, y: box.bottom + fs * 1.3, anchor: 'middle', className: 'tick', children: panel.x.format(value)})}</g>)
     })
     if (showX(panel)) children.push(<g key="x-title" className="axis-title-x" data-select={`axis:x:${panel.index}`}>{text({x: (box.left + box.right) / 2, y: box.bottom + fs * 2.55, anchor: 'middle', className: 'axis-label', children: panel.x.label})}</g>)
-    if (panel.letter) children.push(<g key="letter" className="panel-letter">{text({x: box.cellLeft + fs * .3, y: box.top - fs * .7, weight: 'bold', children: panel.letter})}</g>)
+    if (panel.letter) children.push(<g key="letter" className="panel-letter">{text({x: box.cellLeft + fs * .3, y: box.top - strip - fs * .7, weight: 'bold', children: panel.letter})}</g>)
     return <g key={`panel-${panel.index}`} className="figure-panel" data-panel={panel.index + 1}>{children}</g>
   }
 

@@ -7,17 +7,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"regexp"
 	"strconv"
 	"strings"
 
 	"kubephos.dev/kubephos/internal/domain"
+	"kubephos.dev/kubephos/internal/pluginio"
 )
 
-// MaxArtifactBytes matches the plugin output limit: metrics datasets from long,
-// fine-grained runs are the largest artifacts.
-const MaxArtifactBytes = 64 * 1024 * 1024
+// MaxArtifactBytes matches the plugin output limit: every result a plugin may
+// return can also be stored.
+const MaxArtifactBytes = pluginio.MaxOutputBytes
 
 var artifactIdentity = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9.-]{0,127}$`)
 var artifactVersion = regexp.MustCompile(`^v[0-9]+(?:alpha[0-9]+|beta[0-9]+)?$`)
@@ -118,32 +118,37 @@ func validateContracts(contracts []domain.ArtifactContract) (map[string]bool, er
 	return result, nil
 }
 
+// ExtractJSON returns the part of a step result that a JSON pointer names. It only
+// decodes the levels on the way there: a dataset of a long run is large.
 func ExtractJSON(raw json.RawMessage, pointer string) (json.RawMessage, error) {
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	var value any
-	if err := decoder.Decode(&value); err != nil {
-		return nil, fmt.Errorf("decode step result: %w", err)
+	if !json.Valid(raw) {
+		return nil, errors.New("decode step result: invalid JSON")
 	}
-	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return nil, errors.New("step result contains trailing JSON")
-	}
+	value := raw
 	if pointer != "" {
 		for _, token := range strings.Split(strings.TrimPrefix(pointer, "/"), "/") {
 			token = strings.ReplaceAll(strings.ReplaceAll(token, "~1", "/"), "~0", "~")
-			switch current := value.(type) {
-			case map[string]any:
-				var exists bool
-				value, exists = current[token]
+			switch value = bytes.TrimSpace(value); value[0] {
+			case '{':
+				var object map[string]json.RawMessage
+				if err := json.Unmarshal(value, &object); err != nil {
+					return nil, fmt.Errorf("decode step result: %w", err)
+				}
+				field, exists := object[token]
 				if !exists {
 					return nil, fmt.Errorf("artifact source %q is missing", pointer)
 				}
-			case []any:
+				value = field
+			case '[':
+				var array []json.RawMessage
+				if err := json.Unmarshal(value, &array); err != nil {
+					return nil, fmt.Errorf("decode step result: %w", err)
+				}
 				index, err := strconv.ParseUint(token, 10, 31)
-				if err != nil || int(index) >= len(current) {
+				if err != nil || int(index) >= len(array) {
 					return nil, fmt.Errorf("artifact source %q contains an invalid array index", pointer)
 				}
-				value = current[index]
+				value = array[index]
 			default:
 				return nil, fmt.Errorf("artifact source %q does not resolve to an object field", pointer)
 			}
@@ -154,7 +159,7 @@ func ExtractJSON(raw json.RawMessage, pointer string) (json.RawMessage, error) {
 		return nil, err
 	}
 	if len(result) > MaxArtifactBytes {
-		return nil, fmt.Errorf("artifact exceeds %d bytes", MaxArtifactBytes)
+		return nil, fmt.Errorf("artifact exceeds %d MiB", MaxArtifactBytes>>20)
 	}
 	return result, nil
 }

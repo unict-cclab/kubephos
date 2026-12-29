@@ -80,6 +80,10 @@ are those of Online Boutique on the reference cluster, and other services have n
   loads and for how long (40 minutes a run, up to three runs), and starts only if you agree. It
   deploys the application as its latest configuration does, or with its defaults, and
   scales it with an HPA of 1 to 15 replicas. It adds no configuration to those of the users.
+- **Its runs differ in the CPU requests of the pods:** the usual ones, half of them, and one and
+  a half times as much. The same load then meets many small pods or a few big ones, which
+  tells the cost of a pod from that of the load, and what changing the requests does. Limits
+  never go below the usual ones.
 - **Then every experiment refines it.** The metrics collector keeps, in the result of every
   run, what the simulator learns from. When a run ends on a calibrated cluster, the profile is
   renewed from the latest three calibration runs and the latest five other runs, so that
@@ -113,6 +117,12 @@ seen in the real runs of the cluster.
 
 **Cost** is the CPU and memory pods reserve, with one core worth 8 GiB, as in cloud prices.
 The first hour is left out of the averages.
+
+A simulation lasts from 2 hours to 30 days, and its load may repeat every day. Beyond a day,
+each point of the charts is the mean of more minutes; beyond three, the charts show the mean of
+each day, or one day in detail. In simulations of a day or more, the numbers of the services are
+those of the last day. A month shows whether an autoscaler keeps learning; it does not show
+memory leaks, crashes or lost nodes, which the model does not have.
 
 ## Isolation
 

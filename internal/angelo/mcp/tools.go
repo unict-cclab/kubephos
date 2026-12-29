@@ -25,8 +25,15 @@ const (
 // tool is one thing Angelo can look up. activity tells the person what Angelo is doing.
 type tool struct {
 	name, activity, description, parameters string
-	run                                     func(ctx context.Context, data Data, arguments json.RawMessage) (any, error)
+	run                                     func(ctx context.Context, t Toolbox, arguments json.RawMessage) (any, error)
 }
+
+// Parameters that several tools take.
+const (
+	experimentParameter = `"experiment":{"type":"string","description":"The experiment id, or its name. Leave it out for the open one."}`
+	runParameters       = experimentParameter + `,"comparison":{"type":"string","description":"A comparison id or name, instead of an experiment."},"configuration":{"type":"string","description":"The name of the configuration, when there are several."},"run":{"type":"integer","description":"The number of one run. Leave it out for the mean of all."}`
+	intervalParameters  = `"from":{"type":"string","description":"Start of an interval, in minutes and seconds since the run began, for example \"35:00\"."},"to":{"type":"string","description":"End of the interval, for example \"45:00\"."}`
+)
 
 var tools = []tool{
 	{"search_guide", "Reading the KubePhos guide",
@@ -46,9 +53,21 @@ var tools = []tool{
 		`{"type":"object","properties":{"query":{"type":"string","description":"Only experiments whose name contains this text."},"status":{"type":"string","enum":["queued","running","succeeded","failed","canceled"]},"limit":{"type":"integer","minimum":1,"maximum":30}}}`,
 		listExperiments},
 	{"get_experiment_results", "Analysing the results",
-		"Get one experiment: for each of its configurations, how its runs went and what they measured (requests per second, failures, latency percentiles, CPU, memory and other means over the measured window).",
-		`{"type":"object","properties":{"experiment":{"type":"string","description":"The experiment id, or its name."}},"required":["experiment"]}`,
+		"Get the results of an experiment, for each of its configurations: how its runs went, load profile, latency objective, autoscaler settings, throughput, failures, slow requests, latency, CPU and memory reserved and used, pods, restarts, the worst moment, and of a single run the events: what happened and when. p95Ms is the mean of the P95 over time, as the results page shows it; p95MsMax is its highest value; allRequestsP95Ms is the P95 of all the requests of the run together.",
+		`{"type":"object","properties":{` + experimentParameter + `,` + intervalParameters + `}}`,
 		experimentResults},
+	{"get_run_timeline", "Following the run over time",
+		"Get how a run went over time, in at most 12 intervals: requests, slow requests, P95, CPU and memory reserved and used, number of pods, and the events: what happened and when. With a service, the same for that service and the size of one of its pods. Ask for a shorter interval to see it in more detail.",
+		`{"type":"object","properties":{` + runParameters + `,"service":{"type":"string","description":"Only this service."},` + intervalParameters + `}}`,
+		runTimeline},
+	{"get_service_results", "Looking at the services",
+		"Get each service of the application: requests, P95, CPU and memory reserved and used, number of pods, and the CPU and memory request and limit of one pod (lowest and highest).",
+		`{"type":"object","properties":{` + runParameters + `,"service":{"type":"string","description":"Only this service."},` + intervalParameters + `}}`,
+		serviceResults},
+	{"get_comparison_results", "Analysing the comparison",
+		"Get the results of a saved comparison, for each of its series: the same figures as the results of an experiment.",
+		`{"type":"object","properties":{"comparison":{"type":"string","description":"The comparison id, or its name. Leave it out for the open one."},` + intervalParameters + `}}`,
+		comparisonResults},
 	{"list_comparisons", "Looking at your comparisons",
 		"List the saved comparisons and the experiments each one compares.",
 		`{"type":"object","properties":{}}`,
@@ -56,9 +75,42 @@ var tools = []tool{
 }
 
 // Toolbox runs Angelo's tools over the data of one person.
-type Toolbox struct{ data Data }
+type Toolbox struct {
+	data  Data
+	cache *Recordings
+	// page is the page of results the person has open, if any.
+	page Page
+	// onRead hears of the results the tools read, if anyone listens.
+	onRead func(Source)
+}
 
-func NewToolbox(data Data) Toolbox { return Toolbox{data: data} }
+func NewToolbox(data Data, cache *Recordings) Toolbox { return Toolbox{data: data, cache: cache} }
+
+// Source is an experiment whose results were read, so that the interface can link the answer
+// to its charts. A comparison has no charts to link to, and only its name is told.
+type Source struct {
+	Experiment string   `json:"experiment,omitempty"`
+	Name       string   `json:"name"`
+	Services   []string `json:"services,omitempty"`
+	Seconds    float64  `json:"seconds,omitempty"`
+}
+
+// OnRead returns a toolbox that tells of the results its tools read.
+func (t Toolbox) OnRead(listen func(Source)) Toolbox {
+	t.onRead = listen
+	return t
+}
+
+func (t Toolbox) tell(experiment domain.Experiment, read []*recording) {
+	if t.onRead == nil {
+		return
+	}
+	source := Source{Name: truncate(experiment.Name, nameLimit)}
+	if experiment.Kind != "comparison" {
+		source.Experiment, source.Services, source.Seconds = experiment.ID, servicesOf(read), longest(read).Seconds()
+	}
+	t.onRead(source)
+}
 
 // Definitions describe the tools to the model.
 func (Toolbox) Definitions() []modelai.Tool {
@@ -89,7 +141,7 @@ func (t Toolbox) Call(ctx context.Context, name, arguments string) string {
 	}
 	ctx, cancel := context.WithTimeout(ctx, toolTimeout)
 	defer cancel()
-	value, err := item.run(ctx, t.data, json.RawMessage(arguments))
+	value, err := item.run(ctx, t, json.RawMessage(arguments))
 	var invalid invalidArguments
 	switch {
 	case errors.As(err, &invalid):
@@ -133,7 +185,7 @@ func failure(message string) string {
 	return string(encoded)
 }
 
-func searchGuideTool(_ context.Context, data Data, arguments json.RawMessage) (any, error) {
+func searchGuideTool(_ context.Context, t Toolbox, arguments json.RawMessage) (any, error) {
 	var input struct {
 		Query string `json:"query"`
 	}
@@ -143,15 +195,15 @@ func searchGuideTool(_ context.Context, data Data, arguments json.RawMessage) (a
 	if input.Query = strings.TrimSpace(input.Query); input.Query == "" || len(input.Query) > 300 {
 		return nil, invalidArguments("Give a query of at most 300 characters.")
 	}
-	found := searchGuide(guideFor(data.Administrator()), input.Query)
+	found := searchGuide(guideFor(t.data.Administrator()), input.Query)
 	if len(found) == 0 {
 		return map[string]any{"passages": found, "note": "Nothing in the guide matches. Try other words."}, nil
 	}
 	return map[string]any{"passages": found}, nil
 }
 
-func listClusters(ctx context.Context, data Data, _ json.RawMessage) (any, error) {
-	clusters, err := data.Clusters(ctx)
+func listClusters(ctx context.Context, t Toolbox, _ json.RawMessage) (any, error) {
+	clusters, err := t.data.Clusters(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -173,12 +225,12 @@ func listClusters(ctx context.Context, data Data, _ json.RawMessage) (any, error
 	return map[string]any{"clusters": items, "total": len(clusters)}, nil
 }
 
-func listConfigurations(ctx context.Context, data Data, _ json.RawMessage) (any, error) {
-	configurations, err := data.Configurations(ctx)
+func listConfigurations(ctx context.Context, t Toolbox, _ json.RawMessage) (any, error) {
+	configurations, err := t.data.Configurations(ctx)
 	if err != nil {
 		return nil, err
 	}
-	clusters, err := clusterNames(ctx, data)
+	clusters, err := clusterNames(ctx, t.data)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +259,7 @@ func clusterNames(ctx context.Context, data Data) (map[string]string, error) {
 	return names, err
 }
 
-func listExperiments(ctx context.Context, data Data, arguments json.RawMessage) (any, error) {
+func listExperiments(ctx context.Context, t Toolbox, arguments json.RawMessage) (any, error) {
 	var input struct {
 		Query  string `json:"query"`
 		Status string `json:"status"`
@@ -219,7 +271,7 @@ func listExperiments(ctx context.Context, data Data, arguments json.RawMessage) 
 	if input.Limit < 1 || input.Limit > 30 {
 		input.Limit = 15
 	}
-	experiments, err := data.Experiments(ctx, 200)
+	experiments, err := t.data.Experiments(ctx, 200)
 	if err != nil {
 		return nil, err
 	}
@@ -252,111 +304,8 @@ func listExperiments(ctx context.Context, data Data, arguments json.RawMessage) 
 	return map[string]any{"experiments": items, "more": more}, nil
 }
 
-func experimentResults(ctx context.Context, data Data, arguments json.RawMessage) (any, error) {
-	var input struct {
-		Experiment string `json:"experiment"`
-	}
-	if err := decode(arguments, &input); err != nil {
-		return nil, err
-	}
-	if input.Experiment = strings.TrimSpace(input.Experiment); input.Experiment == "" || len(input.Experiment) > 200 {
-		return nil, invalidArguments("Give the experiment id or name.")
-	}
-	experiment, err := findExperiment(ctx, data, input.Experiment)
-	if err != nil {
-		return nil, err
-	}
-	type failedRun struct {
-		Run   int    `json:"run"`
-		Error string `json:"error"`
-	}
-	type configuration struct {
-		Name       string         `json:"name"`
-		Runs       map[string]int `json:"runs"`
-		FailedRuns []failedRun    `json:"failedRuns,omitempty"`
-		Results    *Results       `json:"results,omitempty"`
-		Note       string         `json:"note,omitempty"`
-	}
-	configurations := []configuration{}
-	for _, variant := range experiment.Variants {
-		entry := configuration{Name: variant.Name, Runs: map[string]int{}}
-		measured, unread := []run{}, 0
-		for _, trial := range variant.Trials {
-			if trial.Pilot {
-				entry.Runs["pilot"]++
-				continue
-			}
-			entry.Runs[trial.Status]++
-			if trial.Error != "" && len(entry.FailedRuns) < 3 {
-				entry.FailedRuns = append(entry.FailedRuns, failedRun{trial.Position, truncate(trial.Error, 300)})
-			}
-			if trial.Status != domain.OperationSucceeded || trial.ResultArtifactID == "" {
-				continue
-			}
-			if len(measured) == runsRead {
-				unread++
-				continue
-			}
-			result, err := readRun(ctx, data, trial.ResultArtifactID)
-			if err != nil {
-				if ctx.Err() != nil {
-					return nil, ctx.Err()
-				}
-				unread++
-				continue
-			}
-			measured = append(measured, result)
-		}
-		if len(measured) > 0 {
-			results := aggregate(measured)
-			entry.Results = &results
-		}
-		if unread > 0 {
-			entry.Note = "Results of some succeeded runs were not read: they are missing, unreadable or beyond the first ten."
-		}
-		configurations = append(configurations, entry)
-	}
-	return map[string]any{"id": experiment.ID, "name": experiment.Name, "status": experiment.Status, "created": date(experiment.CreatedAt), "configurations": configurations}, nil
-}
-
-// findExperiment takes an id, or else a name: the exact one, or the only one containing it.
-func findExperiment(ctx context.Context, data Data, reference string) (domain.Experiment, error) {
-	experiment, err := data.Experiment(ctx, reference)
-	if !errors.Is(err, ErrNotFound) {
-		return experiment, err
-	}
-	experiments, err := data.Experiments(ctx, 200)
-	if err != nil {
-		return domain.Experiment{}, err
-	}
-	matches := []domain.Experiment{}
-	for _, item := range experiments {
-		if strings.EqualFold(item.Name, reference) {
-			return data.Experiment(ctx, item.ID)
-		}
-		if strings.Contains(strings.ToLower(item.Name), strings.ToLower(reference)) {
-			matches = append(matches, item)
-		}
-	}
-	switch len(matches) {
-	case 0:
-		return domain.Experiment{}, ErrNotFound
-	case 1:
-		return data.Experiment(ctx, matches[0].ID)
-	}
-	return domain.Experiment{}, invalidArguments("Several experiments match that name. Use list_experiments and give the id.")
-}
-
-func readRun(ctx context.Context, data Data, artifactID string) (run, error) {
-	raw, err := data.Dataset(ctx, artifactID)
-	if err != nil {
-		return run{}, err
-	}
-	return summarizeRun(raw)
-}
-
-func listComparisons(ctx context.Context, data Data, _ json.RawMessage) (any, error) {
-	comparisons, err := data.Comparisons(ctx)
+func listComparisons(ctx context.Context, t Toolbox, _ json.RawMessage) (any, error) {
+	comparisons, err := t.data.Comparisons(ctx)
 	if err != nil {
 		return nil, err
 	}

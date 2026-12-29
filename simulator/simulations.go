@@ -15,14 +15,20 @@ import (
 )
 
 const (
-	simulationTimeout = 30 * time.Minute
-	autoscalersLimit  = 3
+	// hoursLimit is a month.
+	hoursLimit       = 30 * 24
+	autoscalersLimit = 3
 	// simulationsSaved are the latest ones that stay, beside those kept.
 	simulationsSaved = 30
 	nameLimit        = 80
 	// comparisonName is the HPA every simulation is compared with, always first.
 	comparisonName = "Kubernetes HPA"
 )
+
+// timeout is how long a simulation may take, which grows with the time it simulates.
+func timeout(conditions Conditions) time.Duration {
+	return 30*time.Minute + time.Duration(conditions.Hours)*30*time.Second
+}
 
 // settings are what a simulation was asked, kept with its result.
 type settings struct {
@@ -73,7 +79,7 @@ func (s *Service) startSimulation(w http.ResponseWriter, r *http.Request) {
 		fail(w, err, "Could not start the simulation.")
 		return
 	}
-	ctx, stop := context.WithTimeout(context.Background(), simulationTimeout)
+	ctx, stop := context.WithTimeout(context.Background(), timeout(input.Conditions))
 	s.stops.Store(simulationID, stop)
 	go func() {
 		defer s.stops.Delete(simulationID)
@@ -184,12 +190,12 @@ func invalid(conditions Conditions) string {
 		return "Choose a load."
 	case !(load.Low >= 1 && load.High >= load.Low && load.High <= maxRPS):
 		return fmt.Sprintf("The load goes from 1 to %d requests per second, and its highest rate is not below the lowest.", maxRPS)
-	case !(load.Period >= 2 && load.Period <= 600):
-		return "The load repeats every 2 to 600 minutes."
+	case !(load.Period >= 2 && load.Period <= 24*60):
+		return "The load repeats every 2 minutes to 24 hours."
 	case !(load.Spike >= 1 && load.Spike <= load.Period):
 		return "A spike lasts from 1 minute to the whole period."
-	case conditions.Hours < 1 || conditions.Hours > 10:
-		return "The simulation lasts from 1 to 10 hours."
+	case conditions.Hours < 1 || conditions.Hours > hoursLimit:
+		return "The simulation lasts from 1 hour to 30 days."
 	case conditions.Trials < 1 || conditions.Trials > 20:
 		return "Repeat the simulation from 1 to 20 times."
 	case !conditions.HPA.Valid():
@@ -219,8 +225,8 @@ func (s *Service) run(ctx context.Context, simulationID string, asked settings, 
 			request.Autoscalers = append(request.Autoscalers, autoscaler)
 		}
 		percent := -1
-		result, err = s.engine.Simulate(ctx, request, func(done, total int) {
-			if now := 100 * done / total; now != percent {
+		result, err = s.engine.Simulate(ctx, request, func(done float64, total int) {
+			if now := int(100 * done / float64(total)); now != percent {
 				percent = now
 				if err := s.store.progress(ctx, simulationID, percent); err != nil {
 					slog.Warn("record simulation progress", "simulation", simulationID, "error", err)
@@ -236,7 +242,7 @@ func (s *Service) run(ctx context.Context, simulationID string, asked settings, 
 	case errors.Is(ctx.Err(), context.Canceled):
 		status = "stopped"
 	case ctx.Err() != nil:
-		status, failure = "failed", fmt.Sprintf("The simulation did not finish in %d minutes.", int(simulationTimeout.Minutes()))
+		status, failure = "failed", fmt.Sprintf("The simulation did not finish in %d minutes.", int(timeout(asked.Conditions).Minutes()))
 	default:
 		status, failure = "failed", err.Error()
 	}

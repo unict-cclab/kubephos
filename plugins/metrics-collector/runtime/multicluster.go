@@ -78,7 +78,9 @@ func (p Plugin) Precheck(ctx context.Context, step domain.PlanStep, log plugins.
 	}
 	return report, nil
 }
-func (p Plugin) Execute(ctx context.Context, step domain.PlanStep, log plugins.Logger) (json.RawMessage, error) {
+
+// collect measures every cluster and merges the results into one dataset.
+func (p Plugin) collect(ctx context.Context, step domain.PlanStep, log plugins.Logger) (json.RawMessage, error) {
 	var spec Spec
 	if err := json.Unmarshal(step.Input, &spec); err != nil {
 		return nil, err

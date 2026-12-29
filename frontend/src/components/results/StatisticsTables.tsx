@@ -1,5 +1,5 @@
 import {useContext, useId, useRef, useState, type KeyboardEvent, type ReactNode} from 'react'
-import {aggregateMetric, counterRunTotal, cumulativeCounterMetrics, isControlMetric, podSchedulingStatistics, serviceStatisticsRows, summarizeTimeSeries, variantStatistics, type LoadedDataset, type ScientificSummary, type VariantComparison} from '../../resultsData'
+import {aggregateMetric, counterRunTotal, cumulativeCounterMetrics, isControlMetric, podSchedulingStatistics, runSummary, serviceStatisticsRows, variantStatistics, type LoadedDataset, type ScientificSummary, type VariantComparison} from '../../resultsData'
 import type {ComparisonColumns} from '../../comparisonPreparation'
 import type {Experiment} from '../../types'
 import {ResponsiveTable} from '../ResponsiveTable'
@@ -20,7 +20,7 @@ export function intervalText(summary: Pick<ScientificSummary, 'count' | 'confide
   return `${formatStatisticsMetric(summary.confidence95Low, unit)}–${formatStatisticsMetric(summary.confidence95High, unit)}`
 }
 
-const hasInterval = (summary: Pick<ScientificSummary, 'count' | 'nEffective'>) => !(summary.count < 2 || (summary.nEffective !== undefined && summary.nEffective < 2))
+const hasInterval = (summary: Pick<ScientificSummary, 'count' | 'nEffective' | 'confidence95Low'>) => summary.count >= 2 && (summary.nEffective === undefined || summary.nEffective >= 2) && Number.isFinite(summary.confidence95Low)
 const scaledCI = (summary: ScientificSummary, scale: RowScale) => hasInterval(summary) ? scaledInterval(summary.confidence95Low, summary.confidence95High, scale) : 'n/a'
 const variation = (summary: ScientificSummary) => Number.isFinite(summary.coefficientOfVariation) ? `${(summary.coefficientOfVariation * 100).toFixed(1)}%` : '—'
 
@@ -55,10 +55,10 @@ function runRow(dataset: LoadedDataset, metric: string): RunRow | undefined {
   if (podSummary) return {metric, unit, title, n: podSummary.count, neffTitle: 'Independent pods', meanTitle: 'Mean per pod', summary: podSummary}
   if (isControlMetric(metric)) return {metric, unit, title, n: control?.count, meanTitle: control?.total !== undefined || metric === 'descheduler.evictions' ? 'Run total' : metric === 'scheduler.pod_scheduling_latency' ? 'Mean per pod' : 'Mean per cycle', value: control?.total ?? control?.mean}
   if (cumulativeCounterMetrics.includes(metric)) return {metric, unit, title, n: series!.points.length, meanTitle: 'Increase during the run', value: counterRunTotal(dataset.dataset, metric)}
-  const summary = summarizeTimeSeries(series!.points.map(point => point.value))
+  const summary = runSummary(dataset, metric, series!)
   const locust = dataset.dataset.spec.locustSummary
   const exact = metric === 'load.failure_percentage' && locust && locust.requests > 0 ? 100 * locust.failures / locust.requests : undefined
-  return {metric, unit, title, n: summary.count, neff: summary.nEffective === undefined ? '—' : formatNumber(summary.nEffective, 1), neffTitle: summary.lag1Autocorrelation === undefined ? 'Fewer than 3 samples or constant series: n_eff = n' : `ρ₁ = ${summary.lag1Autocorrelation.toFixed(3)}`, meanTitle: exact !== undefined ? 'Mean of window percentages' : 'Mean over time', summary, exact}
+  return {metric, unit, title, n: summary.count, neff: summary.nEffective === undefined ? '—' : formatNumber(summary.nEffective, 1), neffTitle: summary.lag1Autocorrelation === undefined ? 'Fewer than 3 samples or constant series: n_eff = n' : `ρ₁ = ${summary.lag1Autocorrelation.toFixed(3)}`, meanTitle: exact !== undefined ? 'Mean of window percentages' : metric === 'load.slow_percentage' ? 'Share of all the requests of the run' : 'Mean over time', summary, exact}
 }
 
 function RunStatisticsRow({row, provenance}: {row: RunRow; provenance: ResolvedProvenance}) {

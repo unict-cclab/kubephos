@@ -1,4 +1,5 @@
 import {applyHolm, compareGroups, compareSamples, naturalCompare, summarize, summarizeTimeSeries, type ComparisonMode, type GroupComparison, type ScientificSummary} from './statistics'
+import {epoch} from './datasetText'
 import type {Artifact, Experiment, MetricPoint, MetricSeries, TimeSeriesDataset} from './types'
 
 export {summarize, summarizeTimeSeries} from './statistics'
@@ -11,6 +12,8 @@ export interface LoadedDataset {
   color?: string
   // Enabled only during immutable worker preparation; never shared with stored datasets.
   aggregateCache?: Map<string, AggregateSeries | undefined>
+  // Instant 0 of the curves (ms) when the dataset only covers a part of its run.
+  origin?: number
 }
 
 export interface AggregateSeries {
@@ -55,10 +58,10 @@ export function addDerivedMetrics(dataset: TimeSeriesDataset, configuredSLO?: nu
 }
 
 // Resource metrics were queried namespace-wide, so stored datasets can contain the Locust load generator.
-export const applicationResourceMetrics = ['cpu.cores', 'memory.working_set', 'pod.restarts', 'deployment.ready_replicas']
+export const applicationResourceMetrics = ['cpu.cores', 'cpu.request_cores', 'cpu.limit_cores', 'memory.working_set', 'memory.request_bytes', 'memory.limit_bytes', 'pod.restarts', 'deployment.ready_replicas']
 
 export function isLoadGeneratorSeries(series: MetricSeries): boolean {
-  return series.labels['app.kubernetes.io/name'] === 'kubephos-load' || ['deployment', 'pod', 'destination_workload', 'service'].some(label => series.labels[label]?.startsWith('kubephos-load-'))
+  return series.labels['app.kubernetes.io/name'] === 'kubephos-load' || ['deployment', 'pod', 'destination_workload', 'workload', 'service'].some(label => series.labels[label]?.startsWith('kubephos-load-'))
 }
 
 // Measurement window of the workload: [workloadStartedAt || start, end], both inclusive.
@@ -71,11 +74,26 @@ export function workloadWindow(dataset: TimeSeriesDataset): {start: number; end:
 // The only source of samples for tables, CSV and plots, so they always describe the same data.
 // Control metrics keep the whole collection window: pods are mostly scheduled during deployment.
 export function analysisSeries(dataset: TimeSeriesDataset, metric: string): MetricSeries[] {
+  const {series, start, workloadStartedAt, end} = dataset.spec
+  let known = analysisCache.get(dataset)
+  if (!known || known.series !== series || known.count !== series.length || known.window !== `${workloadStartedAt || start}/${end}`) {
+    known = {series, count: series.length, window: `${workloadStartedAt || start}/${end}`, metrics: new Map()}
+    analysisCache.set(dataset, known)
+  }
+  let result = known.metrics.get(metric)
+  if (!result) known.metrics.set(metric, result = selectAnalysisSeries(dataset, metric))
+  return result
+}
+
+// Every card, chart and table reads the same metrics: each is selected once per dataset.
+const analysisCache = new WeakMap<TimeSeriesDataset, {series: MetricSeries[]; count: number; window: string; metrics: Map<string, MetricSeries[]>}>()
+
+function selectAnalysisSeries(dataset: TimeSeriesDataset, metric: string): MetricSeries[] {
   const matching = dataset.spec.series.filter(series => series.metric === metric && !(applicationResourceMetrics.includes(metric) && isLoadGeneratorSeries(series)))
   if (isControlMetric(metric)) return matching
   const {start, end} = workloadWindow(dataset)
   const windowed = matching.map(series => ({...series, points: series.points.filter(point => {
-    const timestamp = Date.parse(point.timestamp)
+    const timestamp = epoch(point.timestamp)
     return Number.isFinite(point.value) && timestamp >= start && timestamp <= end
   })}))
   if (metric === 'load.configured_rps') return windowed.map(series => withoutTrailingProfileZero(series, end))
@@ -83,7 +101,7 @@ export function analysisSeries(dataset: TimeSeriesDataset, metric: string): Metr
   // Every series of a metric comes from one range query, so they share its time grid.
   // A loop, not Math.min(...spread): long runs exceed the engine's argument limit.
   let gridStart = Infinity
-  for (const series of windowed) for (const point of series.points) gridStart = Math.min(gridStart, Date.parse(point.timestamp))
+  for (const series of windowed) for (const point of series.points) gridStart = Math.min(gridStart, epoch(point.timestamp))
   return windowed.map(series => counterIncrease(series, gridStart))
 }
 
@@ -96,7 +114,7 @@ function withoutTrailingProfileZero(series: MetricSeries, end: number): MetricSe
   const count = points.length
   if (count < 2) return series
   const last = points[count - 1]
-  if (last.value !== 0 || Date.parse(last.timestamp) !== end || !(points[count - 2].value > 0)) return series
+  if (last.value !== 0 || epoch(last.timestamp) !== end || !(points[count - 2].value > 0)) return series
   return {...series, points: points.slice(0, -1)}
 }
 
@@ -105,11 +123,11 @@ function withoutTrailingProfileZero(series: MetricSeries, end: number): MetricSe
 export const cumulativeCounterMetrics = ['pod.restarts']
 
 function counterIncrease(series: MetricSeries, gridStart: number): MetricSeries {
-  const points = [...series.points].sort((left, right) => Date.parse(left.timestamp) - Date.parse(right.timestamp))
+  const points = [...series.points].sort((left, right) => epoch(left.timestamp) - epoch(right.timestamp))
   if (!points.length) return series
   // A pod sampled at the first instant of the window keeps its earlier restarts as
   // baseline; a pod first sampled later was created during the run and starts from zero.
-  let previous = Date.parse(points[0].timestamp) <= gridStart ? points[0].value : 0
+  let previous = epoch(points[0].timestamp) <= gridStart ? points[0].value : 0
   let increase = 0
   return {...series, points: points.map(point => {
     // A lower value means the counter was reset; the new value counts entirely.
@@ -219,7 +237,7 @@ export function serviceMetricStatistics(datasets: LoadedDataset[], metric: strin
       if (isApplicationLatency(metric) && (service === 'node-proxy' || service.startsWith('gateway-'))) continue
       const values = services.get(service) ?? {unit: series.unit, kind: workload.kind, points: new Map<number, number>(), counts: new Map<number, number>()}
       for (const point of series.points) if (Number.isFinite(point.value)) {
-        const timestamp = Date.parse(point.timestamp)
+        const timestamp = epoch(point.timestamp)
         values.points.set(timestamp, (values.points.get(timestamp) ?? 0) + point.value)
         values.counts.set(timestamp, (values.counts.get(timestamp) ?? 0) + 1)
       }
@@ -244,14 +262,14 @@ export function aggregateMetric(datasets: LoadedDataset[], metric: string): Aggr
     const counts = new Map<number, number>()
     for (const series of matching) {
       for (const point of series.points) {
-        const timestamp = new Date(point.timestamp).getTime()
+        const timestamp = epoch(point.timestamp)
         values.set(timestamp, (values.get(timestamp) ?? 0) + point.value)
         counts.set(timestamp, (counts.get(timestamp) ?? 0) + 1)
       }
     }
     const aggregation = matching[0]?.aggregation ?? 'sum'
     const stepMilliseconds = Number(item.dataset.spec.stepSeconds) * 1000
-    const startedAt = new Date(!isControlMetric(metric) && item.dataset.spec.workloadStartedAt ? item.dataset.spec.workloadStartedAt : item.dataset.spec.start).getTime()
+    const startedAt = item.origin ?? new Date(!isControlMetric(metric) && item.dataset.spec.workloadStartedAt ? item.dataset.spec.workloadStartedAt : item.dataset.spec.start).getTime()
     const result: AggregateSeries = {
       artifactID: item.artifact.id,
       label: item.label,
@@ -260,7 +278,7 @@ export function aggregateMetric(datasets: LoadedDataset[], metric: string): Aggr
       color: item.color,
       // Sampling step, so plots break lines at missing windows instead of bridging them.
       ...(Number.isFinite(stepMilliseconds) && stepMilliseconds > 0 && metric !== 'scheduler.pod_scheduling_latency' ? {stepMilliseconds} : {}),
-      points: (metric === 'scheduler.pod_scheduling_latency' ? matching.flatMap(series => series.points.map(point => [Number.isFinite(Date.parse(series.labels.scheduled_at)) ? Date.parse(series.labels.scheduled_at) : Date.parse(point.timestamp), point.value] as [number, number])) : [...values.entries()]).sort((left, right) => left[0] - right[0]).map(([timestamp, value]) => ({timestamp: new Date(Math.max(0, timestamp - startedAt)).toISOString(), value: aggregation === 'mean' && metric !== 'scheduler.pod_scheduling_latency' ? value / (counts.get(timestamp) ?? 1) : value}))
+      points: (metric === 'scheduler.pod_scheduling_latency' ? matching.flatMap(series => series.points.map(point => [Number.isFinite(Date.parse(series.labels.scheduled_at)) ? Date.parse(series.labels.scheduled_at) : epoch(point.timestamp), point.value] as [number, number])) : [...values.entries()]).sort((left, right) => left[0] - right[0]).map(([timestamp, value]) => ({timestamp: new Date(Math.max(0, timestamp - startedAt)).toISOString(), value: aggregation === 'mean' && metric !== 'scheduler.pod_scheduling_latency' ? value / (counts.get(timestamp) ?? 1) : value}))
     }
     item.aggregateCache?.set(metric, result.points.length ? result : undefined)
     return result
@@ -288,7 +306,7 @@ export function aggregatePlotMetric(datasets: LoadedDataset[], metric: string, e
     const intervals = group.datasets.map(dataset => dataset.dataset.spec.stepSeconds * 1000).filter(value => Number.isFinite(value) && value > 0)
     let inferred = Infinity
     for (const run of runs) for (let index = 1; index < run.points.length; index++) {
-      const difference = Date.parse(run.points[index].timestamp) - Date.parse(run.points[index - 1].timestamp)
+      const difference = epoch(run.points[index].timestamp) - epoch(run.points[index - 1].timestamp)
       if (difference > 0) inferred = Math.min(inferred, difference)
     }
     const step = intervals.length ? Math.max(...intervals) : Number.isFinite(inferred) ? inferred : 1000
@@ -296,7 +314,7 @@ export function aggregatePlotMetric(datasets: LoadedDataset[], metric: string, e
       const bins = new Map<number, number[]>()
       run.points.forEach(point => {
         if (!Number.isFinite(point.value)) return
-        const bin = Math.round(Date.parse(point.timestamp) / step)
+        const bin = Math.round(epoch(point.timestamp) / step)
         bins.set(bin, [...(bins.get(bin) ?? []), point.value])
       })
       return new Map([...bins].map(([bin, values]) => [bin, summarize(values).mean]))
@@ -328,7 +346,7 @@ export const statisticsCSVHeader = ['scope', 'strategy', 'dataset', 'metric', 's
 export function statisticsCSV(datasets: LoadedDataset[], metrics: string[], experiment?: Experiment): string {
   const rows: Array<Array<string | number>> = [statisticsCSVHeader]
   const summaryValues = (summary: ScientificSummary) => [summary.count, summary.mean, '', summary.standardDeviation, summary.min, summary.median, summary.max]
-  const interval = (summary?: ScientificSummary) => summary && summary.count > 1 ? [summary.confidence95Low, summary.confidence95High, summary.nEffective ?? '', summary.lag1Autocorrelation ?? ''] : ['', '', summary?.nEffective ?? '', summary?.lag1Autocorrelation ?? '']
+  const interval = (summary?: ScientificSummary) => summary && summary.count > 1 && Number.isFinite(summary.confidence95Low) ? [summary.confidence95Low, summary.confidence95High, summary.nEffective ?? '', summary.lag1Autocorrelation ?? ''] : ['', '', summary?.nEffective ?? '', summary?.lag1Autocorrelation ?? '']
   const provenance = (dataset: LoadedDataset | undefined, metric: string) => {
     const value = dataset ? metricProvenance(dataset.dataset, metric) : legacyMetricProvenance(metric)
     return [value.source, value.vantage]
@@ -346,7 +364,7 @@ export function statisticsCSV(datasets: LoadedDataset[], metrics: string[], expe
       else if (isControlMetric(metric) && control) rows.push(['run', '', dataset.label, metric, '', metric === 'descheduler.evictions' ? 'count' : 'milliseconds', control.status, control.count ?? '', control.mean ?? '', control.total ?? '', '', '', '', '', '', ...source, '', '', '', ''])
       else if (series && cumulativeCounterMetrics.includes(metric)) rows.push(['run', '', dataset.label, metric, '', series.unit, 'available', series.points.length, '', counterRunTotal(dataset.dataset, metric) ?? '', '', '', '', '', '', ...source, '', '', '', ''])
       else if (series) {
-        const summary = summarizeTimeSeries(series.points.map(point => point.value))
+        const summary = runSummary(dataset, metric, series)
         rows.push(['run', '', dataset.label, metric, '', series.unit, 'available', ...summaryValues(summary), '', ...source, ...interval(summary)])
       } else rows.push(['run', '', dataset.label, metric, '', unitOf.get(metric) ?? (isControlMetric(metric) ? metric === 'descheduler.evictions' ? 'count' : 'milliseconds' : ''), 'unavailable', '', '', '', '', '', '', '', '', ...source, '', '', '', ''])
     }
@@ -393,7 +411,28 @@ export function metricRunValue(dataset: LoadedDataset, metric: string): number |
   }
   if (cumulativeCounterMetrics.includes(metric)) return counterRunTotal(dataset.dataset, metric)
   const series = aggregateMetric([dataset], metric)[0]
+  if (metric === 'load.slow_percentage') return series && weightedByRequests(dataset, series)
   return series?.points.length ? series.points.reduce((sum, point) => sum + point.value, 0) / series.points.length : undefined
+}
+
+// Share of the run's requests: a busy window counts more than a quiet one.
+function weightedByRequests(dataset: LoadedDataset, percentages: AggregateSeries): number | undefined {
+  const rates = new Map(aggregateMetric([dataset], 'load.achieved_rps')[0]?.points.map(point => [point.timestamp, point.value]))
+  let sum = 0
+  let requests = 0
+  for (const point of percentages.points) {
+    const rate = rates.get(point.timestamp) ?? 0
+    sum += point.value * rate
+    requests += rate
+  }
+  return requests > 0 ? sum / requests : undefined
+}
+
+// Statistics of one run's windows. The slow requests report the run's own percentage, whose
+// interval and variation those of the windows do not describe.
+export function runSummary(dataset: LoadedDataset, metric: string, series: AggregateSeries): ScientificSummary {
+  const summary = summarizeTimeSeries(series.points.map(point => point.value))
+  return metric === 'load.slow_percentage' ? {...summary, mean: metricRunValue(dataset, metric) ?? NaN, coefficientOfVariation: NaN, confidence95Low: NaN, confidence95High: NaN} : summary
 }
 
 // Run-level values of one variant: one number per repetition (independent samples).
@@ -544,7 +583,8 @@ const legacyProvenanceCatalog: Record<string, ProvenanceDefault> = {
   'load.schedule_lag': client('Mean delay between scheduled and actual request issue time (coordinated-omission evidence)'),
   'load.users': client('Concurrent Locust users', false),
   'load.configured_rps': {source: 'kubephos', vantage: 'configuration', description: 'Request rate configured in the load profile'},
-  'load.slo_violation_percentage': {source: 'kubephos', vantage: 'client', description: 'Share of sampling windows whose client-side p95 response time exceeded the SLO', windowed: true},
+  'load.slo_violation_percentage': {source: 'kubephos', vantage: 'client', description: 'Share of time windows, not of requests, whose client-side p95 response time exceeded the SLO', windowed: true},
+  'load.slow_percentage': client('Percentage of requests slower than the SLO'),
   'application.request_rps': server('Request rate reported by the Istio data plane at the destination workload (server side)'),
   'application.p50_response_time': latency('Median', 'server'),
   'application.p90_response_time': latency('90th percentile', 'server'),
@@ -553,6 +593,8 @@ const legacyProvenanceCatalog: Record<string, ProvenanceDefault> = {
   'application.mean_response_time': latency('Mean', 'server'),
   'cpu.cores': {source: 'cadvisor', vantage: 'resource', description: 'CPU usage of application containers (cAdvisor)', windowed: true},
   'memory.working_set': {source: 'cadvisor', vantage: 'resource', description: 'Working-set memory of application containers (cAdvisor)'},
+  'memory.request_bytes': {source: 'kube-state-metrics', vantage: 'resource', description: 'Memory requested by the containers of each pod'},
+  'memory.limit_bytes': {source: 'kube-state-metrics', vantage: 'resource', description: 'Memory limit of the containers of each pod'},
   'pod.restarts': {source: 'kube-state-metrics', vantage: 'resource', description: 'Container restarts; analysed as the increase during the workload window'},
   'deployment.ready_replicas': {source: 'kube-state-metrics', vantage: 'resource', description: 'Ready replicas of each application Deployment or StatefulSet'},
   'network.rtt': {source: 'mentat', vantage: 'network', description: 'Round-trip time between nodes measured by active probes', windowed: true},
@@ -603,6 +645,6 @@ export function plotLabel(value: string): string {
 export function validateDataset(dataset: TimeSeriesDataset) {
   if (dataset.apiVersion !== 'artifacts.kubephos.dev/v1alpha1' || dataset.kind !== 'TimeSeriesDataset' || dataset.metadata?.version !== 'v1alpha1' || !dataset.spec?.applicationRef || !dataset.spec?.namespace || !Array.isArray(dataset.spec?.series) || !dataset.spec.series.length) throw new Error('This run has no compatible metric data.')
   for (const series of dataset.spec.series) {
-    if (!series.metric || !series.unit || !Array.isArray(series.points) || !series.points.length || series.points.some(point => !Number.isFinite(point.value) || !Number.isFinite(new Date(point.timestamp).getTime()))) throw new Error('This run contains invalid metric samples.')
+    if (!series.metric || !series.unit || !Array.isArray(series.points) || !series.points.length || series.points.some(point => !Number.isFinite(point.value) || !Number.isFinite(epoch(point.timestamp)))) throw new Error('This run contains invalid metric samples.')
   }
 }

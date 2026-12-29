@@ -28,6 +28,9 @@ export function displayValue(value: number | undefined, unit: string, axis = fal
       return make(Math.abs(value) > 0 && Math.abs(value) < .1 ? trim(value, 3) : trim(value, Math.abs(value) >= 10 ? 0 : 1), '%')
     case 'cores':
       return Math.abs(value) < 1 && !axis ? make(trim(value * 1000, 0), 'mCPU') : make(trim(value, 2), axis ? '' : 'cores')
+    // Cores, always written as thousandths: sizes of pods on one scale.
+    case 'millicores':
+      return make(trim(value * 1000, 0), axis ? '' : 'mCPU')
     case 'bytes': {
       const mib = value / 1024 ** 2
       return mib >= 1024 ? make(trim(mib / 1024, 2), 'GiB') : make(trim(mib, mib >= 100 ? 0 : 1), 'MiB')
@@ -44,11 +47,15 @@ export function displayValue(value: number | undefined, unit: string, axis = fal
   }
 }
 
-// m:ss (or h:mm:ss) for a duration in seconds.
+// m:ss (or h:mm:ss, or days and hh:mm) for a duration in seconds.
 export function formatClock(seconds: number): string {
   const total = Math.max(0, Math.round(seconds))
   const hours = Math.floor(total / 3600)
   const minutes = Math.floor(total % 3600 / 60)
+  if (hours >= 24) {
+    const days = Math.floor(hours / 24), time = `${String(hours % 24).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`
+    return time === '00:00' ? `${days}d` : `${days}d ${time}`
+  }
   const rest = String(total % 60).padStart(2, '0')
   return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`
 }

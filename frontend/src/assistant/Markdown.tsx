@@ -1,8 +1,9 @@
-import {Fragment} from 'react'
+import {Fragment, useContext} from 'react'
+import {AnswerLinksContext, follow, split} from './answerLinks'
 
 // A small, safe Markdown renderer for Angelo's answers: paragraphs, headings, lists, tables,
 // rules, code blocks, inline code and bold. It builds React elements and never turns text
-// into HTML. Tables look like the other KubePhos tables and scroll sideways in their frame.
+// into HTML. The moments and services it names lead to the charts, see answerLinks. Tables look like the other KubePhos tables and scroll sideways in their frame.
 export function Markdown({text}: {text: string}) {
   return <>{blocks(text).map((block, index) => {
     switch (block.kind) {
@@ -93,7 +94,15 @@ export function blocks(text: string): Block[] {
 
 function Inline({text}: {text: string}) {
   return <>{text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).map((part, index) =>
-    part.length > 2 && part.startsWith('`') && part.endsWith('`') ? <code key={index}>{part.slice(1, -1)}</code>
-      : part.length > 4 && part.startsWith('**') && part.endsWith('**') ? <strong key={index}>{part.slice(2, -2)}</strong>
-        : part)}</>
+    part.length > 2 && part.startsWith('`') && part.endsWith('`') ? <code key={index}><Linked text={part.slice(1, -1)} /></code>
+      : part.length > 4 && part.startsWith('**') && part.endsWith('**') ? <strong key={index}><Linked text={part.slice(2, -2)} /></strong>
+        : <Linked key={index} text={part} />)}</>
+}
+
+function Linked({text}: {text: string}) {
+  const links = useContext(AnswerLinksContext)
+  if (!links) return text
+  return <>{split(text, links).map(({text, target}, index) => target
+    ? <button key={index} type="button" className="link-button answer-link" title={links.name ? `Show in ${links.name}` : 'Show on the charts'} onClick={() => follow(links, target)}>{text}</button>
+    : text)}</>
 }

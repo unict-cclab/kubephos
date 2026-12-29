@@ -2,9 +2,9 @@ import {useId, useState, type FormEvent, type ReactNode} from 'react'
 import {ClusterFields} from './ClusterFields'
 import {HPAFields} from './HPAFields'
 import {LoadFields} from './LoadFields'
-import {defaultHPA, describeLoad, maxAutoscalers, profileOf, shortHPA, type Conditions, type SimulationRequest, type SimulatorState} from './model'
+import {defaultHPA, describeHours, describeLoad, maxAutoscalers, profileOf, shortHPA, type Conditions, type SimulationRequest, type SimulatorState} from './model'
 
-const durations = [2, 3, 6, 10]
+const durations = [2, 3, 6, 10, 24, 3 * 24, 7 * 24, 30 * 24]
 const precisions = [{trials: 4, name: 'Fast'}, {trials: 8, name: 'Normal'}, {trials: 20, name: 'Precise'}]
 const difficulties: Array<{key: 'appChanges' | 'sharedNodes' | 'otherApps'; name: string; description: string}> = [
   {key: 'appChanges', name: 'The application changes halfway', description: 'Four services start using 60% more CPU.'},
@@ -95,7 +95,7 @@ export function SimulatorForm({state, initial, busy, start, calibrate}: {
         <div><dt>Where</dt><dd>{application?.name} on {cluster?.name ?? 'the reference cluster'}</dd></div>
         <div><dt>Load</dt><dd>{describeLoad(load)}</dd></div>
       </dl>
-      <label>Simulated time<select value={simulation.hours} onChange={event => change({hours: Number(event.target.value)})}>{durations.map(hours => <option key={hours} value={hours}>{hours} hours</option>)}</select></label>
+      <label>Simulated time<select value={simulation.hours} onChange={event => change({hours: Number(event.target.value)})}>{durations.map(hours => <option key={hours} value={hours}>{describeHours(hours)}</option>)}</select></label>
       <label>Precision<select value={simulation.trials} onChange={event => change({trials: Number(event.target.value)})}>{precisions.map(item => <option key={item.trials} value={item.trials}>{item.name} ({item.trials} repetitions)</option>)}</select></label>
       <button className="button primary" disabled={busy || pending || Boolean(problem)}>{busy ? 'A simulation is running' : pending ? 'Starting…' : 'Run simulation'}</button>
       {problem && <p className="field-hint">{problem}</p>}

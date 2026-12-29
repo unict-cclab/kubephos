@@ -142,7 +142,7 @@ it('asks for the data it misses with a real experiment, only if the administrato
   serve([blind], (path, method) => {
     if (path.endsWith('/calibrations')) {
       current = {...state, profiles: [{clusterId: 'lab', applicationId: 'dev.kubephos.online-boutique', experimentId: 'exp_1', experimentStatus: 'queued'}]}
-      return {experimentId: 'exp_1'}
+      return {experimentIds: ['exp_1']}
     }
     if (path.endsWith('/status') && method === 'GET') return current
   })
@@ -160,7 +160,7 @@ it('asks for the data it misses with a real experiment, only if the administrato
   await userEvent.click(screen.getByRole('button', {name: 'Run a calibration'}))
   await userEvent.click(screen.getByRole('button', {name: 'Start the calibration', hidden: true}))
   await waitFor(() => expect(calls()).toHaveLength(1))
-  expect(JSON.parse(calls()[0][1]!.body as string)).toEqual({clusterId: 'lab', applicationId: 'dev.kubephos.online-boutique', low: 100, high: 500, runs: 1})
+  expect(JSON.parse(calls()[0][1]!.body as string)).toEqual({clusterId: 'lab', applicationId: 'dev.kubephos.online-boutique', low: 100, high: 500, runs: 3})
   await waitFor(() => expect(screen.queryByRole('button', {name: 'Run a calibration'})).not.toBeInTheDocument())
   await press('Back to Simulations')
   await press('New simulation')
@@ -207,4 +207,38 @@ it('shows what it learned of every cluster, and why a calibration taught nothing
   const dialog = screen.getByRole('dialog', {name: 'Calibrate the simulator', hidden: true})
   await userEvent.selectOptions(within(dialog).getByLabelText('Application'), 'shop')
   expect(dialog).toHaveTextContent('deploys Shop on Lab and loads it for 40 minutes. It waits')
+})
+
+// A month of one point every half an hour, after the first hour.
+function longResult(result: NonNullable<Simulation['result']>) {
+  const points = (value: number) => Array<number>(2 + 30 * 48).fill(value)
+  const series = Object.fromEntries(['slow', 'pods', 'cores', 'nodeWaiting'].map(name => [name, {middle: points(.02), low: points(.01), high: points(.03)}]))
+  return {...result, pointMinutes: 30, load: points(150), autoscalers: result.autoscalers.map(item => ({...item, series}))}
+}
+
+it('simulates up to a month, on a daily cycle', async () => {
+  const month = {...done, settings: {...done.settings, hours: 720, load: {...load, period: 1440}}, result: longResult(done.result!)} as Simulation
+  serve([month], (_, method) => method === 'POST' ? {id: 'sim_1'} : undefined)
+  render(<SimulatorView session={session} />)
+  await openResult()
+  expect(await screen.findByText(/Rises and falls every 24 hours.*30 days after the first hour/)).toBeInTheDocument()
+  expect(screen.getByText('Mean of each day, after the first hour')).toBeInTheDocument()
+  expect(screen.queryByText(/Each point is the mean/)).not.toBeInTheDocument()
+  expect(screen.getAllByRole('option', {name: /^Day \d+$/})).toHaveLength(30)
+  await userEvent.selectOptions(screen.getByLabelText('Days'), 'Day 30')
+  expect(screen.getByText('Time from the start of day 30')).toBeInTheDocument()
+  expect(screen.getByText(/Each point is the mean of 30 minutes/)).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('tab', {name: 'Services'}))
+  expect(screen.getByText(/Averages of the last day/)).toBeInTheDocument()
+  await press('Back to Simulations')
+  await press('New simulation')
+  expect(screen.queryByText(/For a daily cycle/)).not.toBeInTheDocument()
+  await userEvent.selectOptions(screen.getByLabelText('Simulated time'), '30 days')
+  expect(screen.getByText('For a daily cycle, repeat every 1440 minutes.')).toBeInTheDocument()
+  fireEvent.change(screen.getByLabelText('Repeats every (minutes)'), {target: {value: '1440'}})
+  expect(screen.queryByText(/For a daily cycle/)).not.toBeInTheDocument()
+  expect(screen.getByText(/The first day\./)).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', {name: 'Run simulation'}))
+  const start = vi.mocked(request).mock.calls.find(([, options]) => options?.method === 'POST')!
+  expect(JSON.parse(start[1]!.body as string)).toMatchObject({hours: 720, load: {period: 1440}})
 })

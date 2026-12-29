@@ -98,7 +98,10 @@ type Request struct {
 
 // Result is what every autoscaler did, in the order of the request.
 type Result struct {
-	// Load is the requests per second, minute by minute.
+	// PointMinutes is how many minutes each number of a series is the mean of: 1, or more in
+	// long simulations. The first results saved do not have it, and mean 1.
+	PointMinutes int `json:"pointMinutes,omitempty"`
+	// Load is the requests per second over time.
 	Load        []float64 `json:"load"`
 	Autoscalers []Outcome `json:"autoscalers"`
 }
@@ -131,7 +134,7 @@ type Trial struct {
 	Born   float64 `json:"born"`
 }
 
-// Series is a measure minute by minute: what is typical, and the middle half of the repetitions.
+// Series is a measure over time: what is typical, and the middle half of the repetitions.
 type Series struct {
 	Middle []float64 `json:"middle"`
 	Low    []float64 `json:"low"`
@@ -204,9 +207,9 @@ func (e Engine) Calibrate(ctx context.Context, runs []json.RawMessage) (json.Raw
 	return profile, nil
 }
 
-// Simulate runs the autoscalers and reports how many repetitions are done. Canceling the
+// Simulate runs the autoscalers and reports how many repetitions are done, also in part. Canceling the
 // context stops the simulator too.
-func (e Engine) Simulate(ctx context.Context, request Request, progress func(done, total int)) (Result, error) {
+func (e Engine) Simulate(ctx context.Context, request Request, progress func(done float64, total int)) (Result, error) {
 	body, err := json.Marshal(request)
 	if err != nil {
 		return Result{}, err
@@ -220,7 +223,7 @@ func (e Engine) Simulate(ctx context.Context, request Request, progress func(don
 	lines.Buffer(make([]byte, 64<<10), resultLimit)
 	for lines.Scan() {
 		var line struct {
-			Done   int     `json:"done"`
+			Done   float64 `json:"done"`
 			Total  int     `json:"total"`
 			Error  string  `json:"error"`
 			Result *Result `json:"result"`
