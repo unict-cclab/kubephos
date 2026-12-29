@@ -457,7 +457,7 @@ func (a *agent) queryVector(ctx context.Context, query string) (model.Vector, er
 	qctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 
-	value, warnings, err := a.prom.Query(qctx, query, time.Now())
+	value, warnings, _, err := a.prom.Query(qctx, query, time.Now())
 	if len(warnings) > 0 {
 		log.Printf("prometheus warnings for %q: %v", query, warnings)
 	}

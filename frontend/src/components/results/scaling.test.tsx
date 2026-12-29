@@ -144,6 +144,9 @@ describe('selecting an interval on a chart', () => {
     const {container} = render(<TimeChart panels={panels} ariaLabel="Pods" onSelect={select} />)
     const svg = container.querySelector('svg')!
     vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({left: 0, width: 720} as DOMRect)
+    // Synthetic pointer events do not register an active pointer in jsdom.
+    const capture = vi.fn()
+    Object.defineProperty(svg, 'setPointerCapture', {configurable: true, value: capture})
     fireEvent.pointerDown(svg, {button: 0, clientX: 300})
     fireEvent.pointerUp(svg)
     expect(select).not.toHaveBeenCalled()
@@ -152,6 +155,12 @@ describe('selecting an interval on a chart', () => {
     fireEvent.pointerMove(svg, {clientX: 50})
     fireEvent.pointerUp(svg)
     expect(select).toHaveBeenCalledExactlyOnceWith({from: 0, to: 60000})
+    select.mockClear()
+    fireEvent.pointerDown(svg, {button: 0, clientX: 50})
+    fireEvent.pointerMove(svg, {clientX: 670})
+    fireEvent.pointerUp(svg)
+    expect(select).toHaveBeenCalledExactlyOnceWith({from: 0, to: 60000})
+    expect(capture).toHaveBeenCalledTimes(3)
   })
 
   it('reads CPU and memory on two scales of one panel', () => {

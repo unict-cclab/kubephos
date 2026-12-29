@@ -12,7 +12,7 @@ jobs:
   go:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
-    container: golang:1.26.12
+    container: golang:1.27.5
     strategy:
       fail-fast: false
       matrix:
