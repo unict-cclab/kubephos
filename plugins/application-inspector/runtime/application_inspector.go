@@ -30,6 +30,10 @@ import (
 const maxManifestBytes = 10 * 1024 * 1024
 const applicationComponentLabel = "kubephos.dev/component"
 
+// manifestRenderer is the format of every materialized manifest: charts are
+// rendered to plain YAML before anything else reads them.
+const manifestRenderer = "plain-yaml"
+
 type Invocation struct {
 	Input   json.RawMessage            `json:"input"`
 	Catalog map[string]json.RawMessage `json:"catalog"`
@@ -211,7 +215,7 @@ func (Plugin) Precheck(ctx context.Context, step domain.PlanStep, log plugins.Lo
 	if err != nil {
 		return domain.HealthReport{}, err
 	}
-	if input.Descriptor.Spec.Package.Type != "git" || input.Descriptor.Spec.Package.Format != "plain-yaml" {
+	if !supportedPackage(input.Descriptor.Spec.Package) {
 		return domain.HealthReport{Status: domain.HealthUnhealthy, Summary: "Package type is not supported by this plugin", Checks: map[string]string{"package": "unsupported"}}, nil
 	}
 	if err := log("info", "Checking the pinned source and manifest entrypoint"); err != nil {
@@ -324,7 +328,7 @@ func (Plugin) Execute(ctx context.Context, step domain.PlanStep, log plugins.Log
 			Kind:       "ManifestSet",
 			Metadata:   ManifestSetMetadata{ApplicationRef: input.ApplicationRef, Digest: digestValue, ValuesDigest: valuesDigest},
 			Spec: ManifestSetSpec{
-				Renderer: input.Descriptor.Spec.Package.Format,
+				Renderer: manifestRenderer,
 				Content:  string(applicationManifest),
 				Source: ManifestSource{
 					Type: input.Descriptor.Spec.Package.Type, Repository: input.Descriptor.Spec.Package.Repository,
@@ -372,7 +376,7 @@ func (Plugin) Verify(ctx context.Context, step domain.PlanStep, raw json.RawMess
 	if result.ManifestSet.APIVersion != "artifacts.kubephos.dev/v1alpha1" || result.ManifestSet.Kind != "ManifestSet" ||
 		result.ManifestSet.Metadata.ApplicationRef != input.ApplicationRef || result.ManifestSet.Metadata.Digest != actualDigest || result.ManifestSet.Metadata.ValuesDigest != valuesDigest || result.ManifestDigest != actualDigest ||
 		len(result.ManifestSet.Spec.Content) > maxManifestBytes || !utf8.ValidString(result.ManifestSet.Spec.Content) ||
-		result.ManifestSet.Spec.Renderer != input.Descriptor.Spec.Package.Format ||
+		result.ManifestSet.Spec.Renderer != manifestRenderer ||
 		result.ManifestSet.Spec.Source.Type != input.Descriptor.Spec.Package.Type || result.ManifestSet.Spec.Source.Repository != input.Descriptor.Spec.Package.Repository ||
 		result.ManifestSet.Spec.Source.Revision != input.Descriptor.Spec.Package.Revision || result.ManifestSet.Spec.Source.Path != input.Descriptor.Spec.Package.Path ||
 		result.ManifestSet.Spec.Source.Entrypoint != input.Descriptor.Spec.Package.Entrypoint || !reflect.DeepEqual(result.ManifestSet.Spec.Source.AdditionalEntrypoints, input.Descriptor.Spec.Package.AdditionalEntrypoints) {
@@ -508,10 +512,15 @@ func fetchPackage(ctx context.Context, descriptor catalog.Descriptor) (packageCo
 		return packageContent{}, err
 	}
 	defer os.RemoveAll(directory)
+	fetch := []string{"-C", directory, "fetch", "--quiet", "--depth=1"}
+	if source.Format == helmFormat {
+		// Only the chart is needed: its files are downloaded on checkout.
+		fetch = append(fetch, "--filter=blob:none")
+	}
 	commands := [][]string{
 		{"init", "--quiet", directory},
 		{"-C", directory, "remote", "add", "origin", source.Repository},
-		{"-C", directory, "fetch", "--quiet", "--depth=1", "origin", source.Revision},
+		append(fetch, "origin", source.Revision),
 	}
 	for _, arguments := range commands {
 		command := exec.CommandContext(ctx, "git", arguments...)
@@ -519,18 +528,13 @@ func fetchPackage(ctx context.Context, descriptor catalog.Descriptor) (packageCo
 			return packageContent{}, fmt.Errorf("git %s failed: %s", arguments[0], boundedMessage(output, err))
 		}
 	}
-	entrypoints := append([]string{source.Entrypoint}, source.AdditionalEntrypoints...)
-	manifest := []byte{}
-	for _, current := range entrypoints {
-		entrypoint := filepath.ToSlash(filepath.Join(source.Path, current))
-		value, err := readGitFile(ctx, directory, entrypoint)
-		if err != nil {
-			return packageContent{}, fmt.Errorf("read package entrypoint %s: %w", current, err)
-		}
-		manifest = appendManifestDocument(manifest, value)
-		if len(manifest) > maxManifestBytes {
-			return packageContent{}, fmt.Errorf("manifest exceeds %d bytes", maxManifestBytes)
-		}
+	readManifest := readPlainManifest
+	if source.Format == helmFormat {
+		readManifest = renderChart
+	}
+	manifest, err := readManifest(ctx, directory, descriptor)
+	if err != nil {
+		return packageContent{}, err
 	}
 	scripts := map[string][]byte{}
 	for _, scenario := range descriptor.Spec.Interface.LoadScenarios {
@@ -551,6 +555,22 @@ func fetchPackage(ctx context.Context, descriptor catalog.Descriptor) (packageCo
 		scripts[scenario.Script] = script
 	}
 	return packageContent{Manifest: manifest, Scripts: scripts}, nil
+}
+
+func readPlainManifest(ctx context.Context, directory string, descriptor catalog.Descriptor) ([]byte, error) {
+	source := descriptor.Spec.Package
+	manifest := []byte{}
+	for _, current := range append([]string{source.Entrypoint}, source.AdditionalEntrypoints...) {
+		value, err := readGitFile(ctx, directory, filepath.ToSlash(filepath.Join(source.Path, current)))
+		if err != nil {
+			return nil, fmt.Errorf("read package entrypoint %s: %w", current, err)
+		}
+		manifest = appendManifestDocument(manifest, value)
+		if len(manifest) > maxManifestBytes {
+			return nil, fmt.Errorf("manifest exceeds %d bytes", maxManifestBytes)
+		}
+	}
+	return manifest, nil
 }
 
 func readGitFile(ctx context.Context, directory, path string) ([]byte, error) {

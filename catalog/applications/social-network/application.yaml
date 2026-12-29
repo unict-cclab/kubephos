@@ -1,0 +1,512 @@
+apiVersion: catalog.kubephos.dev/v1alpha1
+kind: Application
+metadata:
+  id: dev.kubephos.social-network
+  name: Social Network
+  description: DeathStarBench Social Network with an initialized social graph and source-aware traffic ingress.
+spec:
+  package:
+    type: git
+    format: helm
+    repository: https://github.com/delimitrou/DeathStarBench.git
+    revision: 07bb6e7765fd74c00139f6d7030ed52d22503dd6
+    path: socialNetwork/helm-chart/socialnetwork
+    entrypoint: values.yaml
+    values:
+      # The Lua code comes from the same revision as the chart. Services are
+      # resolved by full name: the suffix is the search domain of the namespace.
+      nginx-thrift:
+        container:
+          env: []
+          command: /bin/sh
+          args:
+            - -c
+            - >-
+              export fqdn_suffix=.$(awk '/^search/ {print $2}' /etc/resolv.conf) &&
+              exec /usr/local/openresty/bin/openresty -g 'daemon off;'
+        initContainer:
+          args:
+            - -c
+            - >-
+              git init -q /src && cd /src &&
+              git remote add origin https://github.com/delimitrou/DeathStarBench.git &&
+              git fetch -q --depth=1 --filter=blob:none origin 07bb6e7765fd74c00139f6d7030ed52d22503dd6 &&
+              git sparse-checkout set socialNetwork/gen-lua socialNetwork/docker/openresty-thrift/lua-thrift socialNetwork/nginx-web-server socialNetwork/keys &&
+              git checkout -q FETCH_HEAD &&
+              cd socialNetwork &&
+              cp -r gen-lua/. /gen-lua/ &&
+              cp -r docker/openresty-thrift/lua-thrift/. /lua-thrift/ &&
+              cp -r nginx-web-server/lua-scripts/. /lua-scripts/ &&
+              cp -r nginx-web-server/pages/. /pages/ &&
+              cp -r keys/. /keys/
+      media-frontend:
+        container:
+          env: []
+          command: /bin/sh
+          args:
+            - -c
+            - >-
+              export fqdn_suffix=.$(awk '/^search/ {print $2}' /etc/resolv.conf) &&
+              exec /usr/local/openresty/bin/openresty -g 'daemon off;'
+        initContainer:
+          args:
+            - -c
+            - >-
+              git init -q /src && cd /src &&
+              git remote add origin https://github.com/delimitrou/DeathStarBench.git &&
+              git fetch -q --depth=1 --filter=blob:none origin 07bb6e7765fd74c00139f6d7030ed52d22503dd6 &&
+              git sparse-checkout set socialNetwork/media-frontend &&
+              git checkout -q FETCH_HEAD &&
+              cp -r socialNetwork/media-frontend/lua-scripts/. /lua-scripts/
+      # Every post is copied to the feed of each follower and never removed: only
+      # the latest 100 posts per feed are kept, or Redis runs out of memory.
+      home-timeline-redis:
+        container:
+          command: /bin/sh
+          args:
+            - -c
+            - >-
+              (while sleep 30; do
+              redis-cli EVAL 'for _, k in ipairs(redis.call("KEYS", "*")) do if redis.call("TYPE", k).ok == "zset" then redis.call("ZREMRANGEBYRANK", k, 0, -101) end end' 0 > /dev/null;
+              done) &
+              exec redis-server /social-network-microservices/config/redis.conf --maxmemory 800mb --maxmemory-policy allkeys-lru
+      jaeger:
+        container:
+          env:
+            - {name: COLLECTOR_ZIPKIN_HTTP_PORT, value: "9411"}
+            - {name: MEMORY_MAX_TRACES, value: "20000"}
+  interface:
+    group: social-network
+    components:
+      - id: node-proxy
+        workload: {apiVersion: apps/v1, kind: DaemonSet, name: node-proxy}
+        selector: {app: node-proxy}
+        traits: [traffic-entrypoint]
+        index: 0
+        dependencies: [nginx-thrift]
+      - id: nginx-thrift
+        workload: {apiVersion: apps/v1, kind: Deployment, name: nginx-thrift}
+        selector: {service: nginx-thrift}
+        traits: [scalable, schedulable, deschedulable]
+        index: 1
+        dependencies: [home-timeline-service, user-timeline-service, compose-post-service, social-graph-service, user-service]
+      - id: media-frontend
+        workload: {apiVersion: apps/v1, kind: Deployment, name: media-frontend}
+        selector: {service: media-frontend}
+        traits: [scalable, schedulable, deschedulable]
+        index: 1
+        dependencies: [media-memcached, media-mongodb]
+      - id: compose-post-service
+        workload: {apiVersion: apps/v1, kind: Deployment, name: compose-post-service}
+        selector: {service: compose-post-service}
+        traits: [scalable, schedulable, deschedulable]
+        index: 2
+        dependencies: [home-timeline-service, user-timeline-service, text-service, media-service, unique-id-service, post-storage-service, user-service]
+      - id: home-timeline-service
+        workload: {apiVersion: apps/v1, kind: Deployment, name: home-timeline-service}
+        selector: {service: home-timeline-service}
+        traits: [scalable, schedulable, deschedulable]
+        index: 3
+        dependencies: [home-timeline-redis, post-storage-service, social-graph-service]
+      - id: user-timeline-service
+        workload: {apiVersion: apps/v1, kind: Deployment, name: user-timeline-service}
+        selector: {service: user-timeline-service}
+        traits: [scalable, schedulable, deschedulable]
+        index: 3
+        dependencies: [user-timeline-redis, user-timeline-mongodb, post-storage-service]
+      - id: text-service
+        workload: {apiVersion: apps/v1, kind: Deployment, name: text-service}
+        selector: {service: text-service}
+        traits: [scalable, schedulable, deschedulable]
+        index: 3
+        dependencies: [url-shorten-service, user-mention-service]
+      - id: media-service
+        workload: {apiVersion: apps/v1, kind: Deployment, name: media-service}
+        selector: {service: media-service}
+        traits: [scalable, schedulable, deschedulable]
+        index: 3
+      - id: unique-id-service
+        workload: {apiVersion: apps/v1, kind: Deployment, name: unique-id-service}
+        selector: {service: unique-id-service}
+        traits: [scalable, schedulable, deschedulable]
+        index: 3
+      - id: post-storage-service
+        workload: {apiVersion: apps/v1, kind: Deployment, name: post-storage-service}
+        selector: {service: post-storage-service}
+        traits: [scalable, schedulable, deschedulable]
+        index: 4
+        dependencies: [post-storage-memcached, post-storage-mongodb]
+      - id: social-graph-service
+        workload: {apiVersion: apps/v1, kind: Deployment, name: social-graph-service}
+        selector: {service: social-graph-service}
+        traits: [scalable, schedulable, deschedulable]
+        index: 4
+        dependencies: [social-graph-redis, social-graph-mongodb, user-service]
+      - id: url-shorten-service
+        workload: {apiVersion: apps/v1, kind: Deployment, name: url-shorten-service}
+        selector: {service: url-shorten-service}
+        traits: [scalable, schedulable, deschedulable]
+        index: 4
+        dependencies: [url-shorten-memcached, url-shorten-mongodb]
+      - id: user-mention-service
+        workload: {apiVersion: apps/v1, kind: Deployment, name: user-mention-service}
+        selector: {service: user-mention-service}
+        traits: [scalable, schedulable, deschedulable]
+        index: 4
+        dependencies: [user-memcached, user-mongodb]
+      - id: user-service
+        workload: {apiVersion: apps/v1, kind: Deployment, name: user-service}
+        selector: {service: user-service}
+        traits: [scalable, schedulable, deschedulable]
+        index: 5
+        dependencies: [user-memcached, user-mongodb]
+      - id: home-timeline-redis
+        workload: {apiVersion: apps/v1, kind: Deployment, name: home-timeline-redis}
+        selector: {service: home-timeline-redis}
+        traits: [schedulable, stateful, deschedulable]
+        index: 6
+      - id: user-timeline-redis
+        workload: {apiVersion: apps/v1, kind: Deployment, name: user-timeline-redis}
+        selector: {service: user-timeline-redis}
+        traits: [schedulable, stateful, deschedulable]
+        index: 6
+      - id: social-graph-redis
+        workload: {apiVersion: apps/v1, kind: Deployment, name: social-graph-redis}
+        selector: {service: social-graph-redis}
+        traits: [schedulable, stateful, deschedulable]
+        index: 6
+      - id: post-storage-memcached
+        workload: {apiVersion: apps/v1, kind: Deployment, name: post-storage-memcached}
+        selector: {service: post-storage-memcached}
+        traits: [schedulable, stateful, deschedulable]
+        index: 6
+      - id: url-shorten-memcached
+        workload: {apiVersion: apps/v1, kind: Deployment, name: url-shorten-memcached}
+        selector: {service: url-shorten-memcached}
+        traits: [schedulable, stateful, deschedulable]
+        index: 6
+      - id: user-memcached
+        workload: {apiVersion: apps/v1, kind: Deployment, name: user-memcached}
+        selector: {service: user-memcached}
+        traits: [schedulable, stateful, deschedulable]
+        index: 6
+      - id: media-memcached
+        workload: {apiVersion: apps/v1, kind: Deployment, name: media-memcached}
+        selector: {service: media-memcached}
+        traits: [schedulable, stateful, deschedulable]
+        index: 6
+      - id: post-storage-mongodb
+        workload: {apiVersion: apps/v1, kind: Deployment, name: post-storage-mongodb}
+        selector: {service: post-storage-mongodb}
+        traits: [schedulable, stateful, deschedulable]
+        index: 6
+      - id: user-timeline-mongodb
+        workload: {apiVersion: apps/v1, kind: Deployment, name: user-timeline-mongodb}
+        selector: {service: user-timeline-mongodb}
+        traits: [schedulable, stateful, deschedulable]
+        index: 6
+      - id: social-graph-mongodb
+        workload: {apiVersion: apps/v1, kind: Deployment, name: social-graph-mongodb}
+        selector: {service: social-graph-mongodb}
+        traits: [schedulable, stateful, deschedulable]
+        index: 6
+      - id: url-shorten-mongodb
+        workload: {apiVersion: apps/v1, kind: Deployment, name: url-shorten-mongodb}
+        selector: {service: url-shorten-mongodb}
+        traits: [schedulable, stateful, deschedulable]
+        index: 6
+      - id: user-mongodb
+        workload: {apiVersion: apps/v1, kind: Deployment, name: user-mongodb}
+        selector: {service: user-mongodb}
+        traits: [schedulable, stateful, deschedulable]
+        index: 6
+      - id: media-mongodb
+        workload: {apiVersion: apps/v1, kind: Deployment, name: media-mongodb}
+        selector: {service: media-mongodb}
+        traits: [schedulable, stateful, deschedulable]
+        index: 6
+      - id: jaeger
+        workload: {apiVersion: apps/v1, kind: Deployment, name: jaeger}
+        selector: {service: jaeger}
+        traits: [schedulable, deschedulable]
+        index: 6
+    endpoints:
+      - id: nginx-thrift-http
+        component: nginx-thrift
+        service: nginx-thrift
+        port: 8080
+        protocol: http
+        path: /
+      - id: node-proxy-http
+        component: node-proxy
+        service: node-proxy
+        port: 80
+        protocol: http
+        path: /
+    loadScenarios:
+      - id: social-journey
+        engine: locust
+        script: kubephos/social-network-locustfile.py
+        content: |
+          import json
+          import random
+          import string
+
+          from locust import FastHttpUser, between, task
+
+          # Users created by the social-graph-init Job: username_0 ... username_961.
+          NUM_USERS = 962
+
+
+          def random_user():
+              return random.randint(0, NUM_USERS - 1)
+
+
+          def random_text(length):
+              return "".join(random.choices(string.ascii_letters + string.digits, k=length))
+
+
+          class WebsiteUser(FastHttpUser):
+              wait_time = between(1, 10)
+
+              @task(6)
+              def read_home_timeline(self):
+                  self.client.get(
+                      f"/wrk2-api/home-timeline/read?user_id={random_user()}&start=0&stop=10",
+                      name="/wrk2-api/home-timeline/read",
+                  )
+
+              @task(3)
+              def read_user_timeline(self):
+                  self.client.get(
+                      f"/wrk2-api/user-timeline/read?user_id={random_user()}&start=0&stop=10",
+                      name="/wrk2-api/user-timeline/read",
+                  )
+
+              @task(1)
+              def compose_post(self):
+                  user_id = random_user()
+                  mentions = [f"@username_{random_user()}" for _ in range(random.randint(0, 5))]
+                  links = ["http://" + random_text(64) for _ in range(random.randint(0, 5))]
+                  media_ids = [str(random.randint(10**17, 10**18 - 1)) for _ in range(random.randint(0, 5))]
+                  self.client.post(
+                      "/wrk2-api/post/compose",
+                      data={
+                          "username": f"username_{user_id}",
+                          "user_id": user_id,
+                          "text": " ".join([random_text(100), *mentions, *links]),
+                          "media_ids": json.dumps(media_ids),
+                          "media_types": json.dumps(["png"] * len(media_ids)),
+                          "post_type": 0,
+                      },
+                  )
+        runtimeImage: locustio/locust:2.42.6
+        targetEndpoint: node-proxy-http
+  additionalManifests:
+    - id: node-proxy
+      content: |
+        apiVersion: v1
+        kind: ConfigMap
+        metadata:
+          name: node-proxy
+        data:
+          default.conf.template: |
+            server {
+              listen 8080;
+              location / {
+                proxy_http_version 1.1;
+                proxy_set_header X-Real-IP $remote_addr;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_set_header X-Kubephos-Proxy-Node ${NODE_NAME};
+                proxy_set_header X-Kubephos-Proxy-Zone ${NODE_ZONE};
+                proxy_pass http://nginx-thrift:8080;
+              }
+            }
+        ---
+        apiVersion: apps/v1
+        kind: DaemonSet
+        metadata:
+          name: node-proxy
+          labels: {app: node-proxy, component: node-proxy}
+        spec:
+          selector:
+            matchLabels: {app: node-proxy}
+          template:
+            metadata:
+              labels: {app: node-proxy, component: node-proxy}
+            spec:
+              nodeSelector: {kubephos.dev/role: application}
+              containers:
+                - name: nginx
+                  image: nginx:1.27-alpine
+                  ports: [{name: http, containerPort: 8080}]
+                  env:
+                    - name: NODE_NAME
+                      valueFrom:
+                        fieldRef: {fieldPath: spec.nodeName}
+                    - name: NODE_ZONE
+                      valueFrom:
+                        fieldRef: {fieldPath: "metadata.labels['topology.kubernetes.io/zone']"}
+                  volumeMounts:
+                    - {name: config, mountPath: /etc/nginx/templates/default.conf.template, subPath: default.conf.template}
+              volumes:
+                - name: config
+                  configMap: {name: node-proxy}
+        ---
+        apiVersion: v1
+        kind: Service
+        metadata:
+          name: node-proxy
+        spec:
+          type: NodePort
+          externalTrafficPolicy: Local
+          selector: {app: node-proxy}
+          ports: [{name: http, port: 80, targetPort: 8080}]
+    # Registers the users and follows of the Reed98 graph before any load begins.
+    - id: social-graph-init
+      content: |
+        apiVersion: v1
+        kind: ConfigMap
+        metadata:
+          name: social-graph-init
+        data:
+          init.py: |
+            import http.client
+            import threading
+            import time
+            import urllib.parse
+            import urllib.request
+            from concurrent.futures import ThreadPoolExecutor
+
+            GRAPH = "https://raw.githubusercontent.com/delimitrou/DeathStarBench/07bb6e7765fd74c00139f6d7030ed52d22503dd6/socialNetwork/datasets/social-graph/socfb-Reed98/socfb-Reed98"
+            HEADERS = {"Content-Type": "application/x-www-form-urlencoded"}
+            local = threading.local()
+
+
+            def download(extension):
+                with urllib.request.urlopen(GRAPH + extension, timeout=60) as response:
+                    return response.read().decode()
+
+
+            # Repeats until accepted: services may still be starting. Requests are
+            # safe to repeat, and activeDeadlineSeconds bounds the whole Job.
+            def post(path, fields):
+                body = urllib.parse.urlencode(fields)
+                while True:
+                    try:
+                        if not hasattr(local, "connection"):
+                            local.connection = http.client.HTTPConnection("nginx-thrift", 8080, timeout=30)
+                        local.connection.request("POST", path, body, HEADERS)
+                        response = local.connection.getresponse()
+                        answer = response.read().decode(errors="replace")
+                        if response.status == 200 or "already existed" in answer:
+                            return
+                        problem = f"HTTP {response.status} {answer.strip()}"
+                    except (OSError, http.client.HTTPException) as error:
+                        problem = repr(error)
+                        local.connection.close()
+                    print(path, problem, flush=True)
+                    time.sleep(2)
+
+
+            def register(user):
+                post("/wrk2-api/user/register", {
+                    "first_name": f"first_name_{user}",
+                    "last_name": f"last_name_{user}",
+                    "username": f"username_{user}",
+                    "password": f"password_{user}",
+                    "user_id": user,
+                })
+
+
+            def follow(pair):
+                post("/wrk2-api/user/follow", {"user_name": f"username_{pair[0]}", "followee_name": f"username_{pair[1]}"})
+
+
+            users = range(int(download(".nodes")))
+            edges = [line.split()[:2] for line in download(".edges").splitlines() if line.strip()]
+            register(0)
+            with ThreadPoolExecutor(50) as pool:
+                list(pool.map(register, users))
+                print(len(users), "users registered", flush=True)
+                list(pool.map(follow, [pair for a, b in edges for pair in ((a, b), (b, a))]))
+                print(len(edges), "friendships created", flush=True)
+        ---
+        apiVersion: batch/v1
+        kind: Job
+        metadata:
+          name: social-graph-init
+          annotations: {kubephos.dev/bootstrap: "true"}
+        spec:
+          backoffLimit: 1
+          activeDeadlineSeconds: 600
+          template:
+            metadata:
+              annotations: {sidecar.istio.io/inject: "false"}
+            spec:
+              restartPolicy: Never
+              nodeSelector: {kubephos.dev/role: management}
+              containers:
+                - name: init
+                  image: locustio/locust:2.42.6
+                  command: [python, /scripts/init.py]
+                  volumeMounts:
+                    - {name: script, mountPath: /scripts, readOnly: true}
+              volumes:
+                - name: script
+                  configMap: {name: social-graph-init}
+  imageMappings:
+    - source: docker.io/deathstarbench/social-network-microservices:latest
+      target: docker.io/deathstarbench/social-network-microservices:0.4.1
+    - source: docker.io/jaegertracing/all-in-one:latest
+      target: docker.io/jaegertracing/all-in-one:1.76.0
+    - source: docker.io/alpine/git:latest
+      target: docker.io/alpine/git:2.54.1
+  valuesSchema:
+    type: object
+    additionalProperties: false
+    properties:
+      initialReplicas:
+        x-kubephos-order: 1
+        type: integer
+        title: Initial replicas
+        minimum: 1
+        maximum: 20
+      replicaOverrides:
+        x-kubephos-order: 2
+        type: object
+        title: Initial replicas by service
+        additionalProperties: true
+      cpuRequest:
+        x-kubephos-order: 3
+        type: string
+        title: CPU request per service (optional)
+        minLength: 1
+        maxLength: 16
+      memoryRequest:
+        x-kubephos-order: 4
+        type: string
+        title: Memory request per service (optional)
+        minLength: 1
+        maxLength: 16
+      cpuLimit:
+        x-kubephos-order: 5
+        type: string
+        title: CPU limit per service (optional)
+        minLength: 1
+        maxLength: 16
+      memoryLimit:
+        x-kubephos-order: 6
+        type: string
+        title: Memory limit per service (optional)
+        minLength: 1
+        maxLength: 16
+      resourceOverrides:
+        x-kubephos-order: 7
+        type: object
+        title: Resource overrides by service
+        additionalProperties: true
+  defaults:
+    initialReplicas: 1
+    replicaOverrides: {}

@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest'
 import {evaluatePath, logicalLines, mixOverrides, mixRunnable, parseLocustfile, readWaitTime, splitTopLevel, taskShares} from './locustParser'
-import {bookinfoLocustfile, onlineBoutiqueLocustfile, trainTicketLocustfile} from './test/locustFixtures'
+import {bookinfoLocustfile, onlineBoutiqueLocustfile, socialNetworkLocustfile, trainTicketLocustfile} from './test/locustFixtures'
 
 const byName = (result: ReturnType<typeof parseLocustfile>) => Object.fromEntries(result.tasks.map(task => [task.name, task]))
 
@@ -78,6 +78,17 @@ describe('catalog scripts', () => {
     expect(tasks.regular_search.calls).toEqual([{method: 'POST', path: '/api/v1/travel2service/trips/left', name: 'regular search'}])
     // The login in on_start is not a task.
     expect(result.tasks.flatMap(task => task.calls).some(call => call.path.includes('login'))).toBe(false)
+  })
+
+  it('reads the Social Network request mix', () => {
+    const result = parseLocustfile(socialNetworkLocustfile)
+    expect(result.status).toBe('ok')
+    expect(result.warnings).toEqual([])
+    expect(result.tasks.map(task => [task.name, task.weight, task.calls[0].method, task.calls[0].name ?? task.calls[0].path])).toEqual([
+      ['read_home_timeline', 6, 'GET', '/wrk2-api/home-timeline/read'],
+      ['read_user_timeline', 3, 'GET', '/wrk2-api/user-timeline/read'],
+      ['compose_post', 1, 'POST', '/wrk2-api/post/compose'],
+    ])
   })
 })
 

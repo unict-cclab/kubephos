@@ -17,5 +17,11 @@ licenses of dependencies, research artifacts, models or container images.
   modules, and in `frontend/package.json` and `frontend/package-lock.json`.
 - Catalog applications refer to upstream manifests and images. These applications
   remain subject to their upstream licenses; they are not relicensed by KubePhos.
+- The frontend tests include the Online Boutique load generator script, copyright Google
+  LLC, under the [Apache License 2.0](frontend/src/test/fixtures/online-boutique-LICENSE.txt).
+- The Social Network application downloads the `socfb-Reed98` graph, which KubePhos does
+  not include, from DeathStarBench. The graph comes from the
+  [Network Data Repository](https://networkrepository.com) (R. Rossi and N. Ahmed,
+  AAAI 2015), under a [Creative Commons Attribution-ShareAlike license](https://networkrepository.com/policy.php).
 - PostgreSQL, Keycloak, SeaweedFS, Liquibase and the Kubernetes tools run as separate
   components and retain their own licenses and notices.

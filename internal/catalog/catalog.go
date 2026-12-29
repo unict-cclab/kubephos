@@ -71,6 +71,8 @@ type Package struct {
 	Reference             string   `json:"reference,omitempty" yaml:"reference,omitempty"`
 	Entrypoint            string   `json:"entrypoint,omitempty" yaml:"entrypoint,omitempty"`
 	AdditionalEntrypoints []string `json:"additionalEntrypoints,omitempty" yaml:"additionalEntrypoints,omitempty"`
+	// Values override the chart values files of a helm package.
+	Values map[string]any `json:"values,omitempty" yaml:"values,omitempty"`
 }
 
 type Interface struct {
@@ -616,6 +618,9 @@ func validatePackage(value Package, origin string) error {
 	formats := map[string]bool{"plain-yaml": true, "kustomize": true, "helm": true}
 	if !formats[value.Format] {
 		return errors.New("spec.package.format must be plain-yaml, kustomize or helm")
+	}
+	if len(value.Values) != 0 && value.Format != "helm" {
+		return errors.New("spec.package.values requires the helm format")
 	}
 	switch value.Type {
 	case "git":

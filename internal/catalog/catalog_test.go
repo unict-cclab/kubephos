@@ -331,14 +331,14 @@ func TestBuiltInCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(applications) != 7 {
+	if len(applications) != 8 {
 		t.Fatalf("unexpected built-in catalog: %#v", applications)
 	}
 	byID := map[string]domain.CatalogApplication{}
 	for _, application := range applications {
 		byID[application.ID] = application
 	}
-	for _, applicationID := range []string{"dev.kubephos.bank-of-anthos", "dev.kubephos.bookinfo", "dev.kubephos.mubench", "dev.kubephos.localai", "dev.kubephos.online-boutique", "dev.kubephos.train-ticket", "dev.kubephos.redis-cluster"} {
+	for _, applicationID := range []string{"dev.kubephos.bank-of-anthos", "dev.kubephos.bookinfo", "dev.kubephos.mubench", "dev.kubephos.localai", "dev.kubephos.online-boutique", "dev.kubephos.train-ticket", "dev.kubephos.social-network", "dev.kubephos.redis-cluster"} {
 		if byID[applicationID].ID == "" {
 			t.Fatalf("built-in application %s is missing", applicationID)
 		}
@@ -374,6 +374,12 @@ func TestBuiltInCatalog(t *testing.T) {
 	}
 	if len(descriptor.Spec.Interface.Components) != 64 || descriptor.Spec.Interface.Group != "train-ticket" || len(descriptor.Spec.Package.AdditionalEntrypoints) != 2 || len(descriptor.Spec.StorageClassMappings) != 1 || len(descriptor.Spec.ImageMappings) != 1 {
 		t.Fatalf("train ticket contract is incomplete: %#v", descriptor.Spec)
+	}
+	if err := json.Unmarshal(byID["dev.kubephos.social-network"].Descriptor, &descriptor); err != nil {
+		t.Fatal(err)
+	}
+	if len(descriptor.Spec.Interface.Components) != 28 || descriptor.Spec.Interface.Group != "social-network" || descriptor.Spec.Package.Format != "helm" || len(descriptor.Spec.Package.Values) == 0 || len(descriptor.Spec.AdditionalManifests) != 2 || len(descriptor.Spec.ImageMappings) != 3 {
+		t.Fatalf("social network contract is incomplete: %#v", descriptor.Spec)
 	}
 }
 

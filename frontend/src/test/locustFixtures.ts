@@ -9,6 +9,7 @@ const here = import.meta.url
 const catalogDescriptor = (id: string) => fs.readFileSync(new URL(['..', '..', '..', 'catalog', 'applications', id, 'application.yaml'].join('/'), here), 'utf8')
 const bookinfoDescriptor = catalogDescriptor('bookinfo')
 const trainTicketDescriptor = catalogDescriptor('train-ticket')
+const socialNetworkDescriptor = catalogDescriptor('social-network')
 
 // Extracts the `content: |` block scalar following the given script path.
 export function embeddedScript(descriptor: string, script: string): string {
@@ -29,3 +30,4 @@ export function embeddedScript(descriptor: string, script: string): string {
 export const onlineBoutiqueLocustfile = onlineBoutique
 export const bookinfoLocustfile = embeddedScript(bookinfoDescriptor, 'kubephos/bookinfo-locustfile.py')
 export const trainTicketLocustfile = embeddedScript(trainTicketDescriptor, 'kubephos/train-ticket-locustfile.py')
+export const socialNetworkLocustfile = embeddedScript(socialNetworkDescriptor, 'kubephos/social-network-locustfile.py')

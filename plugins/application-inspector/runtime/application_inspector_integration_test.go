@@ -20,7 +20,7 @@ func TestBuiltInApplicationPackageContracts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expectedWorkloads := map[string]int{"dev.kubephos.bank-of-anthos": 9, "dev.kubephos.bookinfo": 7, "dev.kubephos.online-boutique": 12, "dev.kubephos.train-ticket": 64}
+	expectedWorkloads := map[string]int{"dev.kubephos.bank-of-anthos": 9, "dev.kubephos.bookinfo": 7, "dev.kubephos.online-boutique": 12, "dev.kubephos.social-network": 28, "dev.kubephos.train-ticket": 64}
 	for _, application := range applications {
 		application := application
 		t.Run(application.ID, func(t *testing.T) {
