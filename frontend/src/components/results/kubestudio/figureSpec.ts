@@ -90,7 +90,8 @@ export interface FigureSpec {
   // sloValue: the SLO threshold in milliseconds when the figure overrides the experiment's;
   // sloUnit: how its label and field show it (default: the axis unit); labels: the user's text
   // for automatic labels, by their key ("slo", "warmup" or the phase's own text).
-  auto: {phases: boolean; warmup: boolean; slo: boolean; sloValue?: number; sloUnit?: 'ms' | 's'; labels?: Record<string, string>}
+  // phaseLabels: write the load of each phase above the plot.
+  auto: {phases: boolean; phaseLabels: boolean; warmup: boolean; slo: boolean; sloValue?: number; sloUnit?: 'ms' | 's'; labels?: Record<string, string>}
   grid: GridMode
   // Line and marker scale of the style preset (1 = paper).
   strokeScale: number
@@ -105,7 +106,7 @@ const defaultXAxis = (): XAxisSpec => ({...defaultAxis('auto'), time: 'min'})
 export const defaultPanel = (metrics: MetricBinding[] = []): PanelSpec => ({metrics, x: defaultXAxis(), left: defaultAxis(), right: defaultAxis(), annotations: []})
 
 export function defaultSpec(type: SpecType = 'timeseries', style: FigureSettings = defaultFigureSettings): FigureSpec {
-  return {version: 1, type, layout: {grid: '1x1', sharedX: true, sharedY: false, letters: true}, panels: [defaultPanel()], runMode: 'ci', palette: 'okabe-ito', series: {}, order: [], auto: {phases: true, warmup: false, slo: true}, grid: 'major', strokeScale: 1, labels: {}, style}
+  return {version: 1, type, layout: {grid: '1x1', sharedX: true, sharedY: false, letters: true}, panels: [defaultPanel()], runMode: 'ci', palette: 'okabe-ito', series: {}, order: [], auto: {phases: true, phaseLabels: false, warmup: false, slo: true}, grid: 'major', strokeScale: 1, labels: {}, style}
 }
 
 const panelCount = (grid: PanelGrid) => grid === '1x1' ? 1 : grid === '2x2' ? 4 : 2
@@ -200,7 +201,7 @@ export function normalizeSpec(value: unknown, fallbackType: SpecType = 'timeseri
     palette: oneOf(source.palette, Object.keys(palettes) as PaletteId[], base.palette),
     series,
     order: Array.isArray(source.order) ? source.order.filter((item): item is string => typeof item === 'string').slice(0, 200) : [],
-    auto: {phases: auto.phases !== false, warmup: auto.warmup === true, slo: auto.slo !== false, ...(finite(auto.sloValue) !== undefined && finite(auto.sloValue)! > 0 ? {sloValue: finite(auto.sloValue)} : {}), ...(auto.sloUnit === 'ms' || auto.sloUnit === 's' ? {sloUnit: auto.sloUnit} : {}), ...(auto.labels && typeof auto.labels === 'object' && Object.keys(auto.labels).length ? {labels: Object.fromEntries(Object.entries(auto.labels as Record<string, unknown>).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))} : {})},
+    auto: {phases: auto.phases !== false, phaseLabels: auto.phaseLabels === true, warmup: auto.warmup === true, slo: auto.slo !== false, ...(finite(auto.sloValue) !== undefined && finite(auto.sloValue)! > 0 ? {sloValue: finite(auto.sloValue)} : {}), ...(auto.sloUnit === 'ms' || auto.sloUnit === 's' ? {sloUnit: auto.sloUnit} : {}), ...(auto.labels && typeof auto.labels === 'object' && Object.keys(auto.labels).length ? {labels: Object.fromEntries(Object.entries(auto.labels as Record<string, unknown>).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))} : {})},
     grid: oneOf(source.grid, ['none', 'major', 'minor'] as const, base.grid),
     strokeScale: clamp(finite(source.strokeScale), .5, 3) ?? 1,
     labels: normalizeLabels(source.labels),

@@ -1,6 +1,7 @@
 import {dashArray, type LineStyle, type MarkerShape} from './figureSpec'
 import type {FigureModel, ModelAnnotation, ModelAxis, ModelPanel, ModelSeries} from './figureModel'
 import type {FigureSettings} from '../figureSettings'
+import {phaseBlocks, phaseStrip} from './phaseStrip'
 
 // Reproducibility exports: a self-contained matplotlib script or a pgfplots snippet, each
 // with a CSV of exactly the plotted values (display units). Both are generated from the
@@ -17,6 +18,12 @@ interface CodeOptions {
   height: number
   grid: 'none' | 'major' | 'minor'
 }
+
+// Width of a plot: the cell minus room for tick labels and axis titles.
+const plotWidth = (model: FigureModel, {width, settings}: CodeOptions) => Math.max(36, width / model.columns - settings.fontSize * (model.panels.some(panel => panel.right) ? 8.4 : 5.2))
+// The labels above the plot: where each is centred on the X axis, and its text.
+const phaseLabels = (panel: ModelPanel, model: FigureModel, options: CodeOptions) => phaseBlocks(panel, {left: 0, right: plotWidth(model, options)}, options.settings)
+  .flatMap(({item, label}) => label ? [{at: (item.x! + item.x2!) / 2, label}] : [])
 
 interface Column {name: string; values: number[]}
 interface SeriesColumns {series: ModelSeries; panel: ModelPanel; id: string; x: string; y: string; lo?: string; hi?: string; runs: string[]; bands: Array<[string, string]>; fx?: string; fy?: string}
@@ -84,8 +91,9 @@ function pyAxis(target: string, axis: ModelAxis, which: 'x' | 'y', show: boolean
 function pyAnnotation(item: ModelAnnotation, ax: string, ax2: string, fs: number): string[] {
   const target = item.axis === 'right' ? ax2 : ax
   const label = item.label ? py(item.label) : ''
-  if (item.kind === 'vline') return [`${ax}.axvline(${pyNumber(item.x!)}, color=${py(item.color)}, lw=0.5, ls=${item.source === 'user' ? '(0, (3, 2))' : '(0, (1, 1.6))'}, zorder=4)`, ...(label ? [`${ax}.annotate(${label}, xy=(${pyNumber(item.x!)}, 1), xycoords=("data", "axes fraction"), xytext=(2, -2), textcoords="offset points", va="top", fontsize=${fs * .78}, color="#555555")`.replace('xytext=(2, -2)', item.source === 'warmup' ? `xytext=(2, ${-(fs * .9 + 2).toFixed(1)})` : 'xytext=(2, -2)')] : [])]
+  if (item.kind === 'vline') return [`${ax}.axvline(${pyNumber(item.x!)}, color=${py(item.color)}, lw=0.5, ls=${item.source === 'user' ? '(0, (3, 2))' : '(0, (1, 1.6))'}, zorder=4)`, ...(label ? [`${ax}.annotate(${label}, xy=(${pyNumber(item.x!)}, 1), xycoords=("data", "axes fraction"), xytext=(2, -2), textcoords="offset points", va="top", fontsize=${fs * .78}, color="#555555")`] : [])]
   if (item.kind === 'hline') return [`${target}.axhline(${pyNumber(item.y!)}, color=${py(item.color)}, lw=${item.source === 'slo' ? 0.9 : 0.7}, ls=(0, (${item.source === 'slo' ? '4, 3' : '3, 2'})), zorder=4)`, ...(label ? [`${target}.annotate(${label}, xy=(1, ${pyNumber(item.y!)}), xycoords=("axes fraction", "data"), xytext=(-2, 2), textcoords="offset points", ha="right", fontsize=${fs * .9}, color=${py(item.color)})`] : [])]
+  if (item.kind === 'span') return []  // Written above the plot, by phaseLabels.
   if (item.kind === 'xrange') return [`${ax}.axvspan(${pyNumber(item.x!)}, ${pyNumber(item.x2!)}, color="black", alpha=0.07, lw=0, zorder=0)`, ...(label ? [`${ax}.annotate(${label}, xy=(${pyNumber((item.x! + item.x2!) / 2)}, 1), xycoords=("data", "axes fraction"), xytext=(0, ${-(fs + 2).toFixed(1)}), textcoords="offset points", ha="center", va="top", fontsize=${fs * .85}, color="#333333")`] : [])]
   return [`${target}.text(${pyNumber(item.x!)}, ${pyNumber(item.y!)}, ${label}, fontsize=${fs * .9}, color=${py(item.color)}, zorder=5)`]
 }
@@ -183,7 +191,11 @@ export function matplotlibScript(model: FigureModel, options: CodeOptions): {scr
       if (options.grid === 'minor') lines.push(`${gridAxis}.grid(axis="y", which="minor", color="#f0f0f0", lw=0.35)`)
       lines.push(`${ax}.set_axisbelow(True)`)
     }
-    if (panel.letter) lines.push(`${ax}.set_title(${py(panel.letter)}, loc="left", fontweight="bold", fontsize=${fs})`)
+    const phases = phaseLabels(panel, model, options)
+    const above = `textcoords="offset points", va="bottom", fontsize=${fs * phaseStrip.size}, color="#555555"`
+    if (phases.length) lines.push(`${ax}.annotate(${py(phaseStrip.unit)}, xy=(0, 1), xycoords="axes fraction", xytext=(-4, 3), ha="right", ${above})`)
+    for (const {at, label} of phases) lines.push(`${ax}.annotate(${py(label)}, xy=(${pyNumber(at)}, 1), xycoords=("data", "axes fraction"), xytext=(0, 3), ha="center", ${above})`)
+    if (panel.letter) lines.push(`${ax}.set_title(${py(panel.letter)}, loc="left", fontweight="bold", fontsize=${fs}${phases.length ? `, pad=${(6 + fs * phaseStrip.height).toFixed(1)}` : ''})`)
   }
   const position = options.settings.legend
   const legendSize = options.settings.legendFontSize ?? fs
@@ -252,10 +264,9 @@ export function pgfplotsSnippet(model: FigureModel, options: CodeOptions): {tex:
   const colors = [...new Set([...columns.map(item => item.series.style.color), ...model.panels.flatMap(panel => panel.annotations.map(item => item.color)), ...model.panels.flatMap(panel => [panel.left?.color, panel.right?.color].filter((value): value is string => Boolean(value)))])]
   const multi = model.panels.length > 1
   const sharedX = multi && model.panels.every(panel => panel.x.scale.lower === model.panels[0].x.scale.lower && panel.x.scale.upper === model.panels[0].x.scale.upper)
-  // Plot box per panel: the cell minus room for tick labels and axis titles.
   const cellWidth = options.width / model.columns
   const cellHeight = (options.height - fs * (options.settings.legend === 'top' || options.settings.legend === 'bottom' ? 2.4 : 0.8)) / model.rows
-  const boxWidth = Math.max(36, cellWidth - fs * (model.panels.some(panel => panel.right) ? 8.4 : 5.2))
+  const boxWidth = plotWidth(model, options)
   const boxHeight = Math.max(30, cellHeight - fs * 3.9)
   const table = (x: string, y: string) => `table[x=${x}, y=${y}, col sep=comma] {${csvName}}`
   const lines: string[] = [
@@ -273,7 +284,10 @@ export function pgfplotsSnippet(model: FigureModel, options: CodeOptions): {tex:
     const at = `at={(${(column * cellWidth / 72).toFixed(3)}in, ${(-row * cellHeight / 72).toFixed(3)}in)}`
     const showX = !sharedX || row === model.rows - 1
     const base = [`name=panel${panel.index + 1}`, at, ...pgfAxisOptions(panel.x, 'x', showX), ...(panel.left ? pgfAxisOptions(panel.left, 'y', true) : ['ytick=\\empty'])]
-    if (panel.letter) base.push(`title={\\textbf{${panel.letter}}}`, 'title style={at={(0,1)}, anchor=south west}')
+    const phases = phaseLabels(panel, model, options)
+    if (panel.letter) base.push(`title={\\textbf{${panel.letter}}}`, `title style={at={(0,1)}, anchor=south west${phases.length ? `, yshift=${(fs * phaseStrip.height).toFixed(1)}pt` : ''}}`)
+    // Drawn after the axis, which clips what is outside the plot.
+    if (phases.length) base.push(`after end axis/.append code={${[`\\node[above left, inner sep=2pt, font=\\tiny, text=black!67] at (rel axis cs:0,1) {${tex(phaseStrip.unit)}};`, ...phases.map(({at, label}) => `\\node[above, inner sep=2pt, font=\\tiny, text=black!67] at ({axis cs:${texNumber(at)},0} |- {rel axis cs:0,1}) {${tex(label)}};`)].join(' ')}}`)
     // Bottom legend: under the bottom-left panel so it never lands inside a lower panel.
     const legendPanel = options.settings.legend === 'bottom' ? (model.rows - 1) * model.columns : 0
     const legendHere = panel.index === legendPanel && options.settings.legend !== 'none' && model.legend.length > 1
@@ -298,7 +312,7 @@ export function pgfplotsSnippet(model: FigureModel, options: CodeOptions): {tex:
         if (item.kind === 'hline' && item.axis === side) lines.push(`\\draw[${color}, line width=${item.source === 'slo' ? 0.9 : 0.7}pt, dash pattern=on ${item.source === 'slo' ? 4 : 3}pt off ${item.source === 'slo' ? 3 : 2}pt] ({rel axis cs:0,0} |- {axis cs:0,${texNumber(item.y!)}}) -- ({rel axis cs:1,0} |- {axis cs:0,${texNumber(item.y!)}})${item.label ? ` node[pos=1, above left, inner sep=1pt, font=\\scriptsize, text=${color}] {${tex(item.label)}}` : ''};`)
         if (item.kind === 'text' && item.axis === side) lines.push(`\\node[anchor=base west, inner sep=0pt, text=${color}] at (axis cs:${texNumber(item.x!)},${texNumber(item.y!)}) {${tex(item.label ?? '')}};`)
         if (side !== 'left') continue
-        if (item.kind === 'vline') lines.push(`\\draw[${color}, line width=0.5pt, dash pattern=${item.source === 'user' ? 'on 3pt off 2pt' : 'on 1pt off 1.6pt'}] ({axis cs:${texNumber(item.x!)},0} |- {rel axis cs:0,0}) -- ({axis cs:${texNumber(item.x!)},0} |- {rel axis cs:0,1})${item.label ? ` node[below right, inner sep=1pt, font=\\tiny, text=black!67${item.source === 'warmup' ? `, yshift=-${fs}pt` : ''}] {${tex(item.label)}}` : ''};`)
+        if (item.kind === 'vline') lines.push(`\\draw[${color}, line width=0.5pt, dash pattern=${item.source === 'user' ? 'on 3pt off 2pt' : 'on 1pt off 1.6pt'}] ({axis cs:${texNumber(item.x!)},0} |- {rel axis cs:0,0}) -- ({axis cs:${texNumber(item.x!)},0} |- {rel axis cs:0,1})${item.label ? ` node[below right, inner sep=1pt, font=\\tiny, text=black!67] {${tex(item.label)}}` : ''};`)
         if (item.kind === 'xrange') lines.push(`\\fill[black, fill opacity=0.07] ({axis cs:${texNumber(item.x!)},0} |- {rel axis cs:0,0}) rectangle ({axis cs:${texNumber(item.x2!)},0} |- {rel axis cs:0,1});${item.label ? `\n\\node[below, inner sep=1pt, font=\\scriptsize] at ({axis cs:${texNumber((item.x! + item.x2!) / 2)},0} |- {rel axis cs:0,1}) {${tex(item.label)}};` : ''}`)
       }
     }
