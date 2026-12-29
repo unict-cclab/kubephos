@@ -1,7 +1,7 @@
 import {TimeChart} from '../components/results/TimeChart'
 import '../components/results/results.css'
 import {NumberField} from './NumberField'
-import {describeLoad, maxRPS, rateAt, shapes, validLoad, type Load} from './model'
+import {describeLoad, maxPeriod, maxRPS, rateAt, shapes, validLoad, type Load} from './model'
 
 function LoadShape({shape}: {shape: string}) {
   // Three periods; those of the mixed load are of different shapes.
@@ -21,12 +21,13 @@ export function LoadFields({load, hours, change}: {load: Load; hours: number; ch
     <div className="simulator-fields">
       {!steady && <NumberField label="Lowest (req/s)" value={low} min={1} max={high} change={value => change({low: value})} />}
       <NumberField label={steady ? 'Load (req/s)' : 'Highest (req/s)'} value={high} min={steady ? 1 : low} max={maxRPS} change={value => change({high: value})} />
-      {!steady && <NumberField label="Repeats every (minutes)" value={period} min={2} max={600} change={value => change({period: value})} />}
+      {!steady && <NumberField label="Repeats every (minutes)" value={period} min={2} max={maxPeriod} change={value => change({period: value})} />}
       {load.shape === 'spikes' && <NumberField label="Spike lasts (minutes)" value={spike} min={1} max={period} change={value => change({spike: value})} />}
     </div>
+    {hours >= 24 && !steady && period < maxPeriod && <p className="field-hint">For a daily cycle, repeat every {maxPeriod} minutes.</p>}
     {validLoad(load) && <div className="results-page simulator-load-preview">
-      <TimeChart ariaLabel="Load over time" axisLabel={`${describeLoad(load)}.`} panels={[{id: 'load', title: 'Requests per second', unit: 'requests_per_second',
-        series: [{id: 'load', label: 'Load', color: 'var(--chart-1)', points: Array.from({length: 60 * hours + 1}, (_, minute) => ({t: minute * 60_000, v: rateAt(load, minute)}))}]}]} />
+      <TimeChart ariaLabel="Load over time" axisLabel={`${describeLoad(load)}.${hours > 24 ? ' The first day.' : ''}`} panels={[{id: 'load', title: 'Requests per second', unit: 'requests_per_second',
+        series: [{id: 'load', label: 'Load', color: 'var(--chart-1)', points: Array.from({length: 60 * Math.min(hours, 24) + 1}, (_, minute) => ({t: minute * 60_000, v: rateAt(load, minute)}))}]}]} />
     </div>}
   </>
 }

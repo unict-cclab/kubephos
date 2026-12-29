@@ -113,7 +113,8 @@
 .simulator-figures .is-better { color: var(--success-foreground); font-weight: 550; }
 .simulator-figures .is-worse { color: var(--error-foreground); font-weight: 550; }
 .simulator-time { display: grid; gap: 12px; }
-.simulator-measure { justify-self: start; margin: 0; }
+.simulator-measure { display: flex; flex-wrap: wrap; gap: 8px; }
+.simulator-measure label { margin: 0; }
 .simulator-measure select { min-width: 180px; }
 
 @container (max-width: 860px) {

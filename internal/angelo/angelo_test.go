@@ -54,6 +54,17 @@ func TestAngeloKnowsWhetherItTalksToAnAdministrator(t *testing.T) {
 	}
 }
 
+// How Angelo reads results: every figure is measured, and moments and services are written
+// as the interface needs them to link to the charts.
+func TestAngeloSeparatesMeasurementsFromHypotheses(t *testing.T) {
+	text := Instructions(Person{Name: "bob"})
+	for _, rule := range []string{"answer only that", "7. One test to run next", "never compute, estimate", "never take it for zero", "as a hypothesis", "35:00–45:00"} {
+		if !strings.Contains(text, rule) {
+			t.Errorf("missing: %s", rule)
+		}
+	}
+}
+
 // Angelo keeps its name, its rules and the language of the question whatever the person
 // asks, never passes for a person, and is reminded of who it is last.
 func TestAngeloAlwaysStaysAngelo(t *testing.T) {

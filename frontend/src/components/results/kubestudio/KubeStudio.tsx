@@ -968,7 +968,8 @@ export function KubeStudio({open, onClose, request, data, groups, settings, onSe
           </>}
         }
         if (auto) return {kind: 'Annotation', title: auto.label, body: <>
-          <p className="ks-hint">From the experiment’s load profile. Click a label on the chart to rename it.</p>
+          {auto.key === 'phases' && <Toggle label="Show the load of each phase" checked={spec.auto.phaseLabels} onChange={phaseLabels => setChartSpec(view)(current => ({...current, auto: {...current.auto, phaseLabels}}))} />}
+          <p className="ks-hint">From the experiment’s load profile.{(auto.key !== 'phases' || spec.auto.phaseLabels) && ' Click a label on the chart to rename it.'}{auto.key === 'phases' && spec.auto.phaseLabels && ' Phases too short for a label have none.'}</p>
           <div className="ks-actions"><button type="button" className="ks-button ks-danger" onClick={() => removeAutoLine(view, auto.key)}>Delete {auto.label.toLowerCase()}</button></div>
         </>}
         const item = spec.panels[target.panel].annotations.find(entry => entry.id === target.id)!

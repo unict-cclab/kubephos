@@ -327,6 +327,30 @@ describe('statistics CSV', () => {
   })
 })
 
+describe('slow requests', () => {
+  const withSlow = (rates?: number[]) => {
+    const item = run('slow', [1, 1, 1])
+    item.dataset.spec.series.push({metric: 'load.slow_percentage', unit: 'percent', aggregation: 'mean', labels: {}, points: windowed([0, 10, 50], 100)})
+    if (rates) item.dataset.spec.series.push({metric: 'load.achieved_rps', unit: 'requests_per_second', aggregation: 'sum', labels: {}, points: windowed(rates)})
+    return item
+  }
+
+  it('weights the run percentage by requests, not by windows', () => {
+    // 10 % of 300 plus 50 % of 100, over 500 requests per second: 16 %, while the windows average 20 %.
+    const item = withSlow([100, 300, 100])
+    expect(variantStatistics(suite(item), [item], ['load.slow_percentage'])[0].summary.mean).toBeCloseTo(16)
+    const row = statisticsCSV([item], ['load.slow_percentage']).split('\n').find(line => line.includes('load.slow_percentage'))!.split(',')
+    const cell = (name: string) => row[statisticsCSVHeader.indexOf(name)]
+    expect(Number(cell('mean'))).toBeCloseTo(16)
+    expect([cell('max'), cell('ci95_low'), cell('ci95_high')]).toEqual(['50', '', ''])
+  })
+
+  it('has no run percentage without the request rate, never a zero', () => {
+    const item = withSlow()
+    expect(variantStatistics(suite(item), [item], ['load.slow_percentage'])).toEqual([])
+  })
+})
+
 describe('provenance', () => {
   it('reads the dataset catalog when present', () => {
     const item = run('new', [1, 1, 1])

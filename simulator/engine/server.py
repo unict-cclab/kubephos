@@ -21,7 +21,8 @@ import cluster
 HERE = os.path.dirname(os.path.abspath(__file__))
 SOCKET = os.environ.get('SIMULATOR_SOCKET', '/run/simulator/simulator.sock')
 WORKERS = max(1, min(8, (os.cpu_count() or 2) // 2))   # half of the machine, which runs KubePhos too
-TRIAL_TIMEOUT = 300                                    # seconds
+TRIAL_TIMEOUT = 300      # seconds for one repetition, and more for every hour it simulates
+TRIAL_TIMEOUT_PER_HOUR = 5
 BODY_LIMIT = 32 << 20
 SHOWN = ('slow', 'cores', 'pods', 'nodeWaiting')       # the series people see
 
@@ -37,6 +38,7 @@ class Trials:
         self.lock, self.running, self.stopped = threading.Lock(), set(), False
 
     def run(self, name, job, environment):
+        limit = TRIAL_TIMEOUT + TRIAL_TIMEOUT_PER_HOUR * job['hours']
         with self.lock:
             if self.stopped:
                 return None
@@ -46,9 +48,9 @@ class Trials:
                 env={'PATH': os.environ.get('PATH', ''), 'HOME': '/tmp', **environment, 'OPENBLAS_NUM_THREADS': '1'})
             self.running.add(process)
         try:
-            output, errors = process.communicate(json.dumps(job), timeout=TRIAL_TIMEOUT)
+            output, errors = process.communicate(json.dumps(job), timeout=limit)
         except subprocess.TimeoutExpired:
-            raise Failure(f'{name} took more than {TRIAL_TIMEOUT // 60} minutes for one repetition.') from None
+            raise Failure(f'{name} took more than {limit // 60:.0f} minutes for one repetition.') from None
         finally:
             kill(process)
             with self.lock:
@@ -73,6 +75,14 @@ def kill(process):
         os.killpg(process.pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
+
+
+def progress_of(path, hours):
+    """The share of a repetition that is done. The code of the autoscaler could change the file: it is never read."""
+    try:
+        return min(os.path.getsize(path) / hours, .99)
+    except OSError:   # it has not started
+        return 0
 
 
 def write_files(folder, files):
@@ -103,10 +113,10 @@ def simulate(request, progress):
                 environment = {**autoscaler.get('environment', {}), 'KUBEPHOS_TARGETS': ','.join(services),
                                'KUBEPHOS_INTERVAL_SECONDS': str(autoscaler['interval'])}
             for trial in range(request['trials']):
-                job = {**job, 'seed': 100 + trial, 'app': trial if request.get('otherApps') else None,
+                job = {**job, 'progress': os.path.join(folder, f'progress-{index}-{trial}'), 'seed': 100 + trial, 'app': trial if request.get('otherApps') else None,
                        'hours': request['hours'] + cluster.SETTLING / 3600,
                        **{key: request.get(key) for key in ('load', 'appChanges', 'sharedNodes')}}
-                jobs[pool.submit(trials.run, autoscaler['name'], job, environment)] = (index, trial)
+                jobs[pool.submit(trials.run, autoscaler['name'], job, environment)] = (index, trial, job['progress'])
         runs = [[None] * request['trials'] for _ in request['autoscalers']]
         waiting = set(jobs)
         try:
@@ -114,27 +124,28 @@ def simulate(request, progress):
             while waiting:
                 finished, waiting = wait(waiting, timeout=1, return_when=FIRST_COMPLETED)
                 for future in finished:
-                    index, trial = jobs[future]
+                    index, trial, _ = jobs[future]
                     runs[index][trial] = future.result()
-                progress(len(jobs) - len(waiting), len(jobs))
+                progress(round(len(jobs) - len(waiting) + sum(progress_of(jobs[future][2], request['hours']) for future in waiting), 2), len(jobs))
         finally:
             trials.stop()
             for future in waiting:
                 future.cancel()
     return {
+        'pointMinutes': runs[0][0]['pointMinutes'],
         'load': np.round(np.median([run['series']['load'] for run in runs[0]], axis=0), 1).tolist(),
         'autoscalers': [{'name': autoscaler['name'], **summary(runs[index], services)} for index, autoscaler in enumerate(request['autoscalers'])],
     }
 
 
 def summary(runs, services):
-    """The means of every repetition, and what is typical minute by minute and service by service."""
+    """The means of every repetition, and what is typical over time and service by service."""
     rows = [{'name': name, **{key: round(float(np.mean([run['services'][k][key] for run in runs])), 4)
                               for key in ('pods', 'cpuRequest', 'utilization')}} for k, name in enumerate(services)]
     share = lambda pick: round(float(np.mean([pick(run['unknown']) for run in runs])), 4)
     return {
         'trials': [{key: run[key] for key in ('slow', 'cost', 'cores', 'memory', 'pods', 'born')} for run in runs],
-        'series': {name: typical(name, np.array([run['series'][name] for run in runs])) for name in SHOWN},
+        'series': {name: typical(np.array([run['series'][name] for run in runs]), name == 'slow', runs[0]['pointMinutes']) for name in SHOWN},
         'services': rows,
         # the share of the time spent beyond what the profile has seen
         'unknown': {**{key: share(lambda unknown: unknown[key]) for key in ('load', 'nodes', 'newPods')},
@@ -142,10 +153,10 @@ def summary(runs, services):
     }
 
 
-def typical(name, values):
-    if name == 'slow':   # single minutes jump too much to be read
+def typical(values, slow, minutes):
+    if slow and minutes < 5:   # single minutes jump too much to be read
         values = np.array([np.convolve(np.pad(row, 2, mode='edge'), np.ones(5) / 5, 'valid') for row in values])
-    middle = values.mean(axis=0) if name == 'slow' else np.median(values, axis=0)
+    middle = values.mean(axis=0) if slow else np.median(values, axis=0)
     low, high = np.percentile(values, [25, 75], axis=0)
     return {key: np.round(row, 4).tolist() for key, row in (('middle', middle), ('low', low), ('high', high))}
 

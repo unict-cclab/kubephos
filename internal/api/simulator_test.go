@@ -80,7 +80,7 @@ func TestTheSimulatorKnowsTheSizeOfSingleClusters(t *testing.T) {
 }
 
 func TestACalibrationRunHasItsOwnComponents(t *testing.T) {
-	run := simulator.CalibrationRun{HPA: simulator.HPA{CPUUtilization: 70, MinReplicas: 1, MaxReplicas: 15}, Phases: []simulator.Phase{{From: 50, To: 50, Minutes: 4}, {From: 50, To: 400, Minutes: 8}}}
+	run := simulator.CalibrationRuns{HPA: simulator.HPA{CPUUtilization: 70, MinReplicas: 1, MaxReplicas: 15}, Phases: []simulator.Phase{{From: 50, To: 50, Minutes: 4}, {From: 50, To: 400, Minutes: 8}}}
 	var descriptor catalog.Descriptor
 	descriptor.Spec.Interface.LoadScenarios = []catalog.LoadScenario{{ID: "browse"}, {ID: "shop"}}
 	for name, test := range map[string]struct {
@@ -115,7 +115,7 @@ func TestACalibrationRunHasItsOwnComponents(t *testing.T) {
 func TestThePluginsAcceptTheComponentsOfACalibration(t *testing.T) {
 	var descriptor catalog.Descriptor
 	descriptor.Spec.Interface.LoadScenarios = []catalog.LoadScenario{{ID: "browse"}}
-	components, err := calibrationComponents(nil, descriptor, simulator.CalibrationRun{HPA: simulator.HPA{CPUUtilization: 70, MinReplicas: 1, MaxReplicas: 15}, Phases: []simulator.Phase{{From: 1, To: 9, Minutes: 1}}})
+	components, err := calibrationComponents(nil, descriptor, simulator.CalibrationRuns{HPA: simulator.HPA{CPUUtilization: 70, MinReplicas: 1, MaxReplicas: 15}, Phases: []simulator.Phase{{From: 1, To: 9, Minutes: 1}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,12 +175,16 @@ func TestACalibrationIsQueuedWithoutASavedConfiguration(t *testing.T) {
 		COMMIT`); err != nil {
 		t.Fatal(err)
 	}
-	configuration, failure := simulatorHost{s}.calibrationConfiguration(ctx, simulator.CalibrationRun{
-		Cluster: simulator.Cluster{ID: "lab"}, ApplicationID: simulator.ReferenceApplication, Runs: 1,
+	configurations, failure := simulatorHost{s}.calibrationConfigurations(ctx, simulator.CalibrationRuns{
+		Cluster: simulator.Cluster{ID: "lab"}, ApplicationID: simulator.ReferenceApplication, CPURequests: []float64{1},
 		HPA: simulator.HPA{CPUUtilization: 70, MinReplicas: 1, MaxReplicas: 15}, Phases: []simulator.Phase{{From: 1, To: 9, Minutes: 1}},
 	})
 	if failure != nil {
 		t.Fatalf("%+v", failure)
+	}
+	configuration := configurations[0]
+	if len(configurations) != 1 || !strings.Contains(string(configuration.Definition), `"packageResources":true`) {
+		t.Fatalf("the HPA would have no CPU requests: %+v", configurations)
 	}
 	hash := strings.Repeat("a", 64)
 	_, err = s.store.CreatePipelineExperiment(ctx, domain.Experiment{
@@ -189,5 +193,33 @@ func TestACalibrationIsQueuedWithoutASavedConfiguration(t *testing.T) {
 	}, map[string]domain.PipelineRun{"t": {ID: "run", PipelineID: "p", WorkspaceID: "ws_default", ClusterResourceID: "lab", OwnerUserID: "admin", Name: configuration.Name + " · Run 1", PipelineHash: hash, ResultType: "T", ResultVersion: "1"}})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestTheRunsOfACalibrationChangeOnlyTheCPURequests(t *testing.T) {
+	workload := func(name, resources string) string {
+		return "---\nkind: Deployment\nmetadata: {name: " + name + "}\nspec: {template: {spec: {containers: [{resources: " + resources + "}]}}}\n"
+	}
+	usual := applicationPreview{
+		Content: workload("web", "{requests: {cpu: 100m, memory: 64Mi}, limits: {cpu: 1}}") + workload("cart", "{requests: {cpu: 0.2}}") + workload("free", "{}") + workload("db", "{requests: {cpu: 1}}"),
+		WorkloadTargets: []applicationWorkloadPreview{{ID: "front", Kind: "Deployment", Name: "web", Traits: []string{"scalable"}}, {ID: "cart", Kind: "Deployment", Name: "cart", Traits: []string{"scalable"}},
+			{ID: "free", Kind: "Deployment", Name: "free", Traits: []string{"scalable"}}, {ID: "db", Kind: "Deployment", Name: "db", Traits: []string{"stateful"}}},
+	}
+	values := map[string]any{"packageResources": true, "resourceOverrides": map[string]any{"front": map[string]any{"memoryRequest": "64Mi"}}}
+	before := string(marshalRaw(values))
+	for share, want := range map[float64]string{
+		.5:  `{"packageResources":true,"resourceOverrides":{"cart":{"cpuRequest":"100m"},"front":{"cpuLimit":"1000m","cpuRequest":"50m","memoryRequest":"64Mi"}}}`,
+		1.5: `{"packageResources":true,"resourceOverrides":{"cart":{"cpuRequest":"300m"},"front":{"cpuLimit":"1500m","cpuRequest":"150m","memoryRequest":"64Mi"}}}`,
+	} {
+		changed, err := withCPURequests(values, usual, share)
+		if got := string(marshalRaw(changed)); err != nil || got != want {
+			t.Fatalf("%v: %s %v", share, got, err)
+		}
+	}
+	if after := string(marshalRaw(values)); after != before {
+		t.Fatalf("the settings of the first run changed: %s", after)
+	}
+	if _, err := withCPURequests(values, applicationPreview{Content: workload("web", "{}"), WorkloadTargets: usual.WorkloadTargets}, .5); err == nil {
+		t.Fatal("an application without CPU requests was accepted")
 	}
 }

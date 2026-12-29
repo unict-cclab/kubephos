@@ -65,3 +65,11 @@ func TestServiceOverridesInheritUnspecifiedDefaults(t *testing.T) {
 		}
 	}
 }
+
+func TestScaleCPU(t *testing.T) {
+	for text, want := range map[string]string{"100m": "150m", "0.5": "750m", "2": "3000m", "0": "1m", "lots": ""} {
+		if got := ScaleCPU(text, 1.5); got != want {
+			t.Errorf("%s: %s, not %s", text, got, want)
+		}
+	}
+}

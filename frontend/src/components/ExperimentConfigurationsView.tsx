@@ -125,7 +125,7 @@ export function ExperimentConfigurationsView(props: Props) {
   const selectedExperiment = detail.route?.kind === 'instance' ? props.experiments.find(item => item.id === detail.route?.id) : undefined
   const selectedConfiguration = detail.route?.kind === 'configuration' ? props.items.find(item => item.id === detail.route?.id) : undefined
   const visibleItems = props.items.filter(item => !owner || item.ownerUserId === owner)
-  if (selectedExperiment) return <ResultsView artifacts={props.artifacts ?? []} experiments={props.experiments} operations={props.operations ?? []} workspaces={props.workspaces} session={props.session} changed={props.changed} openOperation={props.openOperation} focusedExperiment={selectedExperiment} onBack={detail.close} />
+  if (selectedExperiment) return <ResultsView key={selectedExperiment.id} artifacts={props.artifacts ?? []} experiments={props.experiments} operations={props.operations ?? []} workspaces={props.workspaces} session={props.session} changed={props.changed} openOperation={props.openOperation} focusedExperiment={selectedExperiment} onBack={detail.close} />
   if (selectedConfiguration?.kind === 'suite' && (viewing || editing)) return <ComparativeConfigurationDialog {...props} configurations={props.items} item={selectedConfiguration} readOnly={viewing} open close={() => {setViewing(false); setEditing(false)}} />
   if (selectedConfiguration && viewing) return <ExperimentConfigurationDialog {...props} item={selectedConfiguration} readOnly open close={() => setViewing(false)} />
   if (selectedConfiguration && editing) return <ExperimentConfigurationDialog {...props} item={selectedConfiguration} open close={() => setEditing(false)} />

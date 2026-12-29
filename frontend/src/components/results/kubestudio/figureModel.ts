@@ -4,6 +4,7 @@ import {quantileSorted, summarize, tCritical} from '../../../statistics'
 import type {FigureLabelOverrides} from '../chartKit'
 import {exportColor} from '../chartColor'
 import {compactLabel, formatMetric, metricAxisLabel, metricTitle, provenanceSentence, toCSV} from '../format'
+import {hasPhaseStrip} from './phaseStrip'
 import {displayUnit, formatTick, formatTime, gridShape, relabelUnit, resolveStyle, seriesKey, timeAxisLabel, type Annotation, type AxisSide, type AxisSpec, type FigureSpec, type ResolvedStyle, type RunMode, type TimeFormat} from './figureSpec'
 import type {ResolvedProvenance} from '../runs'
 import {extent, linearScale, type Scale} from '../scales'
@@ -14,7 +15,8 @@ import {buildXY, fitSummary, fitXY, type XYOptions, type XYRunInput, type XYSour
 // annotations. The SVG figure, the CSV files and the matplotlib/pgfplots exports all draw
 // from this one model, so they cannot disagree.
 
-export interface LoadProfile {warmupSeconds: number; steps: Array<{label: string; durationSeconds: number}>}
+// load: the label without its unit, for the strip above the plot.
+export interface LoadProfile {warmupSeconds: number; steps: Array<{label: string; load: string; durationSeconds: number}>}
 
 export interface ModelData {
   plot: (metric: string) => AggregateSeries[]
@@ -63,8 +65,9 @@ export interface ModelAxis {
 }
 
 // shares (SLO line): per latency series, the fraction of its measured windows above the line.
-// labelKey: what the user's text for this label is kept under (see FigureSpec auto.labels).
-export interface ModelAnnotation {kind: 'vline' | 'hline' | 'xrange' | 'text'; axis: AxisSide; x?: number; x2?: number; y?: number; label?: string; labelKey?: string; source: 'phase' | 'warmup' | 'slo' | 'user'; color: string; id?: string; shares?: Array<{label: string; above: number}>}
+// labelKey: what the user's text for this label is kept under (see FigureSpec auto.labels);
+// written: the label is that text. span: a phase of the load, in the strip above the plot.
+export interface ModelAnnotation {kind: 'vline' | 'hline' | 'xrange' | 'text' | 'span'; axis: AxisSide; x?: number; x2?: number; y?: number; label?: string; labelKey?: string; written?: boolean; source: 'phase' | 'warmup' | 'slo' | 'user'; color: string; id?: string; shares?: Array<{label: string; above: number}>}
 
 export interface ModelPanel {index: number; letter?: string; x: ModelAxis; left?: ModelAxis; right?: ModelAxis; series: ModelSeries[]; annotations: ModelAnnotation[]; title: string; metrics: string[]}
 
@@ -221,11 +224,13 @@ function phaseAnnotations(profile: LoadProfile | undefined, spec: FigureSpec, fo
   if (spec.auto.warmup && profile.warmupSeconds > 0) out.push({kind: 'vline', axis: 'left', x: 0, label: `after ${profile.warmupSeconds} s warm-up`, labelKey: 'warmup', source: 'warmup', color: '#6b6b6b'})
   if (spec.auto.phases && profile.steps.length) {
     let at = 0
+    const line = () => out.push({kind: 'vline', axis: 'left', x: xValue(at, format), source: 'phase', color: '#8a8a8a'})
     profile.steps.forEach((step, index) => {
-      if (profile.steps.length > 1 || index > 0) out.push({kind: 'vline', axis: 'left', x: xValue(at, format), label: step.label, labelKey: step.label, source: 'phase', color: '#8a8a8a'})
+      if (profile.steps.length > 1 || index > 0) line()
+      if (spec.auto.phaseLabels) out.push({kind: 'span', axis: 'left', x: xValue(at, format), x2: xValue(at + step.durationSeconds, format), label: step.load, labelKey: step.label, source: 'phase', color: '#555555'})
       at += step.durationSeconds
     })
-    out.push({kind: 'vline', axis: 'left', x: xValue(at, format), label: 'end of load', labelKey: 'end of load', source: 'phase', color: '#8a8a8a'})
+    line()
   }
   return out
 }
@@ -408,7 +413,7 @@ function timeModel(spec: FigureSpec, data: ModelData, fontSize: number, hidden: 
     }
     const suffixOf = (side: AxisSide) => {const metric = metricsOn(side)[0]; return metric ? unitSuffix(unitOf(metric), panel[side].unit) : ''}
     // The user's own text for automatic labels.
-    const relabelled = annotations.map(item => item.labelKey && spec.auto.labels?.[item.labelKey] !== undefined ? {...item, label: spec.auto.labels[item.labelKey]} : item)
+    const relabelled = annotations.map(item => item.labelKey && spec.auto.labels?.[item.labelKey] !== undefined ? {...item, label: spec.auto.labels[item.labelKey], written: true} : item)
     annotations.splice(0, annotations.length, ...fillValue(relabelled, suffixOf))
     const extra = (side: AxisSide) => annotations.filter(item => item.axis === side && (item.kind === 'hline' || item.kind === 'text')).map(item => item.y!)
     const yAxis = (side: AxisSide): ModelAxis | undefined => {
@@ -440,6 +445,7 @@ function timeModel(spec: FigureSpec, data: ModelData, fontSize: number, hidden: 
     fallback ? 'Individual repetitions are not available for this view; the 95% CI of the mean is shown instead.' : '',
     modelPanels.some(panel => panel.annotations.some(item => item.source === 'slo')) ? `Dashed red line: SLO of ${formatMetric(slo, 'milliseconds')}.` : '',
     modelPanels.some(panel => panel.annotations.some(item => item.source === 'phase')) ? 'Dotted vertical lines: load-profile phase boundaries.' : '',
+    modelPanels.some(hasPhaseStrip) ? 'Above the plot: the load of each phase, in requests per second.' : '',
     modelPanels.some(panel => panel.left?.spec.log || panel.right?.spec.log) ? 'Logarithmic y axis.' : ''
   ].filter(Boolean).join(' ')
   const methods = metricsUsed.map(metric => provenanceSentence(metric, data.provenance(metric))).join(' ')

@@ -32,11 +32,11 @@ func TestASimulationReportsItsProgressThenItsResult(t *testing.T) {
 	var request Request
 	client := listen(t, func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&request)
-		_, _ = w.Write([]byte(`{"done":0,"total":2}` + "\n" + `{"done":2,"total":2}` + "\n" + `{"result":{"load":[1,2],"autoscalers":[{"name":"HPA","trials":[{"slow":0.01}]}]}}` + "\n"))
+		_, _ = w.Write([]byte(`{"done":0,"total":2}` + "\n" + `{"done":1.5,"total":2}` + "\n" + `{"result":{"load":[1,2],"autoscalers":[{"name":"HPA","trials":[{"slow":0.01}]}]}}` + "\n"))
 	})
-	seen := []int{}
-	result, err := client.Simulate(context.Background(), Request{Conditions: Conditions{Load: Load{Shape: "wave"}}, Autoscalers: []Autoscaler{{Name: "HPA", HPA: &HPA{CPUUtilization: 70}}}}, func(done, _ int) { seen = append(seen, done) })
-	if err != nil || len(result.Load) != 2 || result.Autoscalers[0].Trials[0].Slow != 0.01 || len(seen) != 2 || seen[1] != 2 {
+	seen := []float64{}
+	result, err := client.Simulate(context.Background(), Request{Conditions: Conditions{Load: Load{Shape: "wave"}}, Autoscalers: []Autoscaler{{Name: "HPA", HPA: &HPA{CPUUtilization: 70}}}}, func(done float64, _ int) { seen = append(seen, done) })
+	if err != nil || len(result.Load) != 2 || result.Autoscalers[0].Trials[0].Slow != 0.01 || len(seen) != 2 || seen[1] != 1.5 {
 		t.Fatalf("%+v %v %v", result, seen, err)
 	}
 	if request.Load.Shape != "wave" || request.Autoscalers[0].HPA.CPUUtilization != 70 {
@@ -46,7 +46,7 @@ func TestASimulationReportsItsProgressThenItsResult(t *testing.T) {
 
 func TestAFailedStoppedOrMissingSimulatorIsExplained(t *testing.T) {
 	failing := listen(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"error":"bandit stopped"}`)) })
-	if _, err := failing.Simulate(context.Background(), Request{}, func(int, int) {}); err == nil || err.Error() != "bandit stopped" {
+	if _, err := failing.Simulate(context.Background(), Request{}, func(float64, int) {}); err == nil || err.Error() != "bandit stopped" {
 		t.Fatalf("%v", err)
 	}
 	gone := make(chan struct{})
@@ -58,7 +58,7 @@ func TestAFailedStoppedOrMissingSimulatorIsExplained(t *testing.T) {
 		close(gone)
 	})
 	ctx, cancel := context.WithCancel(context.Background())
-	if _, err := endless.Simulate(ctx, Request{}, func(int, int) { cancel() }); !errors.Is(err, context.Canceled) {
+	if _, err := endless.Simulate(ctx, Request{}, func(float64, int) { cancel() }); !errors.Is(err, context.Canceled) {
 		t.Fatalf("%v", err)
 	}
 	select {

@@ -88,12 +88,9 @@ spec:
 }
 
 func TestPluginOutputLimitSupportsMetricsDatasets(t *testing.T) {
-	if pluginOutputLimit != 64*commandOutputLimit {
-		t.Fatalf("plugin output limit = %d, command output limit = %d", pluginOutputLimit, commandOutputLimit)
-	}
 	buffer := &limitedBuffer{limit: pluginOutputLimit}
-	// Larger than the previous 16 MiB limit, which long metrics runs exceeded.
-	payload := make([]byte, 20<<20)
+	// An 8 hour run sampled every 15 seconds weighs about 107 MiB.
+	payload := make([]byte, 110<<20)
 	if _, err := buffer.Write(payload); err != nil {
 		t.Fatal(err)
 	}

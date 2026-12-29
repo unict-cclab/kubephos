@@ -25,11 +25,16 @@ type Stored struct {
 	Size   int64
 }
 
+// transferTimeout leaves a slow disk the time to store or return the largest artifact.
+const transferTimeout = 2 * time.Minute
+
 func New(endpoint string) *Client {
-	return &Client{endpoint: strings.TrimRight(endpoint, "/"), client: &http.Client{Timeout: 15 * time.Second}}
+	return &Client{endpoint: strings.TrimRight(endpoint, "/"), client: &http.Client{Timeout: transferTimeout}}
 }
 
 func (c *Client) Health(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint+"/", nil)
 	if err != nil {
 		return err

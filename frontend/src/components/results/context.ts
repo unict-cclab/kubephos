@@ -88,14 +88,15 @@ function describeStep(step: LoadStep): string {
 }
 
 // Load profile for figure annotations: warm-up and the phases of the measured window.
-export function loadProfileOf(configuration: Record<string, unknown> | undefined): {warmupSeconds: number; steps: Array<{label: string; durationSeconds: number}>} | undefined {
+export function loadProfileOf(configuration: Record<string, unknown> | undefined): {warmupSeconds: number; steps: Array<{label: string; load: string; durationSeconds: number}>} | undefined {
   const steps = loadSteps(configuration)
   if (!steps.length) return undefined
   const components = Array.isArray(configuration?.components) ? configuration.components as Array<Record<string, unknown>> : []
   const load = components.find(item => item && String(item.capability ?? '').startsWith('load.'))?.configuration as Record<string, unknown> | undefined
   const rate = (value?: number) => `${+Number(value ?? 0).toFixed(1)}`
-  const label = (step: LoadStep) => step.type === 'sinusoidal' ? `sine ${rate(step.baselineRps)}±${rate(step.amplitudeRps)} req/s` : step.type === 'ramp' || step.type === 'exponential' ? `${step.type} ${rate(step.startRps)}→${rate(step.endRps)} req/s` : `${rate(step.rps)} req/s`
-  return {warmupSeconds: Math.max(0, Number(load?.warmupSeconds) || 0), steps: steps.map(step => ({label: label(step), durationSeconds: Number(step.durationSeconds)}))}
+  const amount = (step: LoadStep) => step.type === 'sinusoidal' ? `${rate(step.baselineRps)}±${rate(step.amplitudeRps)}` : step.type === 'ramp' || step.type === 'exponential' ? `${rate(step.startRps)}→${rate(step.endRps)}` : rate(step.rps)
+  const label = (step: LoadStep) => `${step.type === 'sinusoidal' ? 'sine ' : step.type === 'ramp' || step.type === 'exponential' ? `${step.type} ` : ''}${amount(step)} req/s`
+  return {warmupSeconds: Math.max(0, Number(load?.warmupSeconds) || 0), steps: steps.map(step => ({label: label(step), load: amount(step), durationSeconds: Number(step.durationSeconds)}))}
 }
 
 export function describeLoadProfile(configuration: Record<string, unknown> | undefined): string | undefined {

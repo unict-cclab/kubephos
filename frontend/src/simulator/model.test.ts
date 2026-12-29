@@ -1,5 +1,5 @@
 import {expect, it} from 'vitest'
-import {compare, describeLoad, rateAt, requestOf, shapes, simulationTitle, verdict, type Outcome, type SavedSettings, type Trial} from './model'
+import {byDay, compare, daysOf, describeLoad, rateAt, requestOf, shapes, simulationTitle, verdict, type Outcome, type SavedSettings, type Trial} from './model'
 
 const trial = (slow: number, cost: number): Trial => ({slow, cost, cores: cost, memory: 8, pods: 40, born: 10})
 const outcome = (...trials: Trial[]) => ({name: 'x', trials, series: {}, services: []}) as unknown as Outcome
@@ -27,6 +27,12 @@ it('judges speed and cost together', () => {
   expect(judge(faster, 7).text).toBe('It is faster and costs 30% less. 1.00% slow requests against 2.00% of the HPA, fewer in 4 of 4 repetitions.')
 })
 
+it('splits long simulations into days, after the first hour', () => {
+  expect([72, 168].map(byDay)).toEqual([false, true])
+  const days = daysOf([9, 9, ...Array<number>(48).fill(1), ...Array<number>(47).fill(2)], 30)
+  expect(days.map(day => [day.length, day[0], day.at(-1)])).toEqual([[48, 1, 1], [47, 2, 2]])
+})
+
 it('draws the loads as the simulator makes them', () => {
   const at = (shape: string, ...minutes: number[]) => minutes.map(minute => Math.round(rateAt({shape, low: 100, high: 300, period: 20, spike: 5}, minute)))
   expect(at('wave', 3.5, 8.5, 18.5)).toEqual([200, 300, 100])
@@ -52,7 +58,8 @@ it('asks for a saved simulation again, unless its load no longer exists', () => 
 
 it('describes a load, and those saved by name', () => {
   const load = {shape: 'spikes', low: 50, high: 400, period: 30, spike: 5}
-  expect(describeLoad(load)).toBe('A spike of 5 minutes every 30, 50 to 400 requests per second')
+  expect(describeLoad(load)).toBe('A spike of 5 minutes every 30 minutes, 50 to 400 requests per second')
   expect(describeLoad({...load, shape: 'steady'})).toBe('Steady at 400 requests per second')
+  expect(describeLoad({...load, shape: 'wave', period: 1440})).toBe('Rises and falls every 24 hours, 50 to 400 requests per second')
   expect(describeLoad('slow-wave')).toBe('Load: slow-wave')
 })

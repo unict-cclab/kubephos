@@ -67,7 +67,21 @@ export interface Outcome {
   unknown?: {load: number; nodes: number; newPods: number; services?: Record<string, number>}
 }
 // The first autoscaler is the HPA the others are compared with.
-export interface SimulationResult {load: number[]; autoscalers: Outcome[]}
+// pointMinutes is how many minutes each number of a series is the mean of, 1 when missing.
+export interface SimulationResult {pointMinutes?: number; load: number[]; autoscalers: Outcome[]}
+
+// Beyond three days, a chart of every point is only a stain: it shows the mean of each day,
+// and one day at a time in detail.
+export const byDay = (hours: number) => hours > 72
+
+// daysOf splits a series into days, after the first hour as the averages do.
+export function daysOf(values: number[], pointMinutes: number): number[][] {
+  const first = 60 / pointMinutes, size = 24 * 60 / pointMinutes
+  return Array.from({length: Math.max(0, Math.ceil((values.length - first) / size))}, (_, day) => values.slice(first + day * size, first + (day + 1) * size))
+}
+
+export const mean = (values: number[]) => values.reduce((total, value) => total + value, 0) / Math.max(1, values.length)
+
 // The first simulations had fixed loads and no cluster.
 export type SavedSettings = Omit<Conditions, 'load'> & {load: Load | string; autoscalers: Entry[]; cluster?: Entry; application?: Entry; calibration?: ProfileSummary | null}
 export interface Simulation {
@@ -114,8 +128,12 @@ export const shapes = [
 ]
 
 export const maxRPS = 100_000
+export const maxPeriod = 24 * 60
 
-export const validLoad = ({low, high, period, spike}: Load) => low >= 1 && high >= low && high <= maxRPS && period >= 2 && period <= 600 && spike >= 1 && spike <= period
+export const describeHours = (hours: number) => hours < 24 ? `${hours} hours` : hours === 24 ? '1 day' : `${hours / 24} days`
+const describeMinutes = (minutes: number) => minutes >= 120 && minutes % 60 === 0 ? `${minutes / 60} hours` : `${minutes} minutes`
+
+export const validLoad = ({low, high, period, spike}: Load) => low >= 1 && high >= low && high <= maxRPS && period >= 2 && period <= maxPeriod && spike >= 1 && spike <= period
 
 // rateAt is the load at a minute, as the simulator makes it (shape, in engine/cluster.py)
 // without its noise.
@@ -137,10 +155,10 @@ export function describeLoad(load: Load | string) {
   if (shape === 'steady') return `Steady at ${high} requests per second`
   const range = `${low} to ${high} requests per second`
   switch (shape) {
-    case 'wave': return `Rises and falls every ${period} minutes, ${range}`
-    case 'steps': return `Jumps every ${period / 2} minutes, ${range}`
-    case 'spikes': return `A spike of ${spike} minutes every ${period}, ${range}`
-    case 'ramp': return `Grows for ${period} minutes, then drops, ${range}`
+    case 'wave': return `Rises and falls every ${describeMinutes(period)}, ${range}`
+    case 'steps': return `Jumps every ${describeMinutes(period / 2)}, ${range}`
+    case 'spikes': return `A spike of ${describeMinutes(spike)} every ${describeMinutes(period)}, ${range}`
+    case 'ramp': return `Grows for ${describeMinutes(period)}, then drops, ${range}`
     default: return `All the others in turn, in random order, ${range}`
   }
 }
@@ -170,7 +188,6 @@ export interface Comparison {
 }
 
 export function compare(autoscaler: Pick<Outcome, 'trials'>, hpa: Pick<Outcome, 'trials'>): Comparison {
-  const mean = (values: number[]) => values.reduce((total, value) => total + value, 0) / Math.max(1, values.length)
   const means = (trials: Trial[]): Trial => ({slow: mean(trials.map(t => t.slow)), cost: mean(trials.map(t => t.cost)), cores: mean(trials.map(t => t.cores)), memory: mean(trials.map(t => t.memory)), pods: mean(trials.map(t => t.pods)), born: mean(trials.map(t => t.born))})
   return {
     autoscaler: means(autoscaler.trials),

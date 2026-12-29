@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"net/http"
 
 	"kubephos.dev/kubephos/internal/angelo/mcp"
 	"kubephos.dev/kubephos/internal/domain"
@@ -13,8 +14,9 @@ import (
 // the same way, as that person sees through the API. Nothing secret is reachable from
 // here: no credentials, connection details or sensitive artifacts.
 type assistantData struct {
-	s    *Server
-	user domain.User
+	s       *Server
+	user    domain.User
+	request *http.Request
 }
 
 var _ mcp.Data = assistantData{}
@@ -74,4 +76,34 @@ func (d assistantData) Dataset(ctx context.Context, artifactID string) ([]byte, 
 
 func (d assistantData) Comparisons(ctx context.Context) ([]domain.ResultComparison, error) {
 	return d.s.store.ListResultComparisons(ctx, d.user.ID)
+}
+
+// Comparison follows the rules of the comparison's page: it belongs to the person, who must
+// still be able to see every experiment it compares.
+func (d assistantData) Comparison(ctx context.Context, id string) (domain.Experiment, error) {
+	item, err := d.s.store.GetResultComparison(ctx, id, d.user.ID)
+	if errors.Is(err, storage.ErrNotFound) {
+		return domain.Experiment{}, mcp.ErrNotFound
+	}
+	if err != nil {
+		return domain.Experiment{}, err
+	}
+	resolve := d.s.liveComparisonView
+	if item.Snapshot != nil {
+		resolve = d.s.comparisonSnapshotView
+	}
+	view, err := resolve(d.request.WithContext(ctx), item)
+	if err != nil {
+		return domain.Experiment{}, mcp.ErrNotFound
+	}
+	view.Result.ID, view.Result.Kind, view.Result.Name = item.ID, "comparison", item.Name
+	return view.Result, nil
+}
+
+func (d assistantData) StrategyName(ctx context.Context, id string) string {
+	strategy, err := d.s.store.GetCatalogStrategy(ctx, id)
+	if err != nil {
+		return ""
+	}
+	return strategy.Name
 }

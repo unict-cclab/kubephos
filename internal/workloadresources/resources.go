@@ -2,12 +2,46 @@ package workloadresources
 
 import (
 	"fmt"
+	"math"
 	"math/big"
 	"regexp"
 	"strings"
 )
 
 var quantity = regexp.MustCompile(`^([0-9]+(?:\.[0-9]+)?)(m|[KMGTPE]i|[kKMGTPE])?$`)
+
+// parse returns nil when the text is not a quantity.
+func parse(text string) *big.Rat {
+	match := quantity.FindStringSubmatch(text)
+	if match == nil {
+		return nil
+	}
+	number, _ := new(big.Rat).SetString(match[1])
+	suffix := match[2]
+	switch {
+	case suffix == "m":
+		number.Quo(number, big.NewRat(1000, 1))
+	case suffix != "":
+		power := strings.Index("KMGTPE", strings.ToUpper(suffix[:1])) + 1
+		base := int64(1000)
+		if strings.HasSuffix(suffix, "i") {
+			base = 1024
+		}
+		factor := new(big.Int).Exp(big.NewInt(base), big.NewInt(int64(power)), nil)
+		number.Mul(number, new(big.Rat).SetInt(factor))
+	}
+	return number
+}
+
+// ScaleCPU multiplies a CPU quantity, to the millicore. It is empty when the text is not one.
+func ScaleCPU(text string, factor float64) string {
+	number := parse(text)
+	if number == nil {
+		return ""
+	}
+	cores, _ := number.Float64()
+	return fmt.Sprintf("%dm", max(1, int64(math.Round(cores*factor*1000))))
+}
 
 // Build omits unspecified resources and validates the quantities used by generators.
 func Build(values map[string]any) (map[string]any, error) {
@@ -25,23 +59,9 @@ func Build(values map[string]any) (map[string]any, error) {
 			if !ok {
 				return nil, fmt.Errorf("%s must be a Kubernetes quantity", key)
 			}
-			match := quantity.FindStringSubmatch(text)
-			if match == nil {
+			number := parse(text)
+			if number == nil {
 				return nil, fmt.Errorf("%s must be a Kubernetes quantity such as 500m or 512Mi", key)
-			}
-			number, _ := new(big.Rat).SetString(match[1])
-			suffix := match[2]
-			switch {
-			case suffix == "m":
-				number.Quo(number, big.NewRat(1000, 1))
-			case suffix != "":
-				power := strings.Index("KMGTPE", strings.ToUpper(suffix[:1])) + 1
-				base := int64(1000)
-				if strings.HasSuffix(suffix, "i") {
-					base = 1024
-				}
-				factor := new(big.Int).Exp(big.NewInt(base), big.NewInt(int64(power)), nil)
-				number.Mul(number, new(big.Rat).SetInt(factor))
 			}
 			if kind == "Limit" && number.Sign() == 0 {
 				return nil, fmt.Errorf("%s must be greater than zero", key)

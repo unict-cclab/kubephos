@@ -1,4 +1,5 @@
 import {useEffect, useState} from 'react'
+import {savedLinks} from './answerLinks'
 import {newMessageId, visibleAnswer, type Message} from './conversation'
 
 // The conversation with Angelo survives a reload of the tab, not the closing of the browser:
@@ -6,7 +7,7 @@ import {newMessageId, visibleAnswer, type Message} from './conversation'
 const key = 'kubephos.angelo.conversation'
 const keptMessages = 40
 
-interface Saved {user: string; messages: Pick<Message, 'role' | 'content' | 'error'>[]}
+interface Saved {user: string; messages: Pick<Message, 'role' | 'content' | 'error' | 'links'>[]}
 
 // loadConversation returns what the user said with Angelo in this tab, or nothing when the
 // tab holds another user's conversation, which is then forgotten.
@@ -19,7 +20,7 @@ export function loadConversation(user: string): Message[] {
     }
     return saved.messages
       .filter(message => (message.role === 'user' || message.role === 'assistant') && typeof message.content === 'string')
-      .map(({role, content, error}) => ({id: newMessageId(), role, content, ...(typeof error === 'string' && {error})}))
+      .map(({role, content, error, links}) => ({id: newMessageId(), role, content, links: savedLinks(links), ...(typeof error === 'string' && {error})}))
   } catch {
     return []
   }
@@ -30,7 +31,7 @@ export function loadConversation(user: string): Message[] {
 export function saveConversation(user: string, messages: Message[]) {
   try {
     if (!messages.length) return forgetConversation()
-    const saved: Saved = {user, messages: messages.filter(shown).slice(-keptMessages).map(({role, content, error}) => ({role, content, ...(error && {error})}))}
+    const saved: Saved = {user, messages: messages.filter(shown).slice(-keptMessages).map(({role, content, error, links}) => ({role, content, links, ...(error && {error})}))}
     window.sessionStorage.setItem(key, JSON.stringify(saved))
   } catch {
     // Storage is full or blocked: the conversation then lasts as long as the page.

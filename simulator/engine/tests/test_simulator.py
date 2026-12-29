@@ -67,6 +67,16 @@ class ClusterTests(unittest.TestCase):
         result = cluster.simulate({'seed': 100, 'hours': 4, 'load': WAVE, 'hpa': HPA})
         self.assertEqual((result['slow'], result['cost']), (0.01203, 5.2382))
 
+    def test_long_simulations_have_fewer_points_and_close_with_a_day(self):
+        cluster_of = lambda hours: cluster.Cluster(cluster.application(), np.zeros(hours * 720), np.random.default_rng(1))
+        self.assertEqual([cluster_of(hours).closing for hours in (3, 24, 25, 721)], [3600, 3600, 86400, 86400])
+        hours = []
+        result = cluster.simulate({'seed': 1, 'hours': 49, 'load': {**WAVE, 'period': 1440}, 'hpa': HPA}, lambda: hours.append(1))
+        self.assertEqual((result['pointMinutes'], len(result['series']['load'])), (2, 49 * 30))
+        self.assertAlmostEqual(float(np.mean(result['series']['pods'][30:])), result['pods'], delta=.2)
+        self.assertAlmostEqual(sum(service['pods'] for service in result['services']), np.mean(result['series']['pods'][-720:]), delta=.1)
+        self.assertEqual(len(hours), 48)
+
     def test_too_many_requests_for_a_pod_of_cartservice_slow_it_down(self):
         cart = cluster.SERVICES.index('cartservice')
 
@@ -138,6 +148,27 @@ class CalibrationTests(unittest.TestCase):
         self.assertLess(abs(expected / real - 1), .15)
         self.assertLess(profile['slow']['share'][1], .005)   # the nodes are not to blame
 
+    def test_runs_with_other_requests_tell_what_requests_do(self):
+        truth = recorder.world(cores=16, memory=32, speed=1.2, crowding=1)
+        truth['serviceWaiting'] = [1, 7.5, -.1]   # unlike the reference, small requests alone slow nothing down
+        load = recorder.plan_load(100, 300)
+        learned = lambda shares: calibrate.calibrate(cluster.REFERENCE, [recorder.record(truth, load, seed, requests=share)
+                                                                         for seed, share in enumerate(shares)][::-1])
+        same, different = learned([1, 1, 1]), learned([1, .5, 1.5])
+        wrong = lambda profile: abs(profile['serviceWaiting'][2] - truth['serviceWaiting'][2])
+        self.assertLess(wrong(different), wrong(same) / 2)
+
+    def test_the_cpu_of_a_slow_start_is_not_a_cost_of_every_pod(self):
+        truth = recorder.world(cores=16, memory=32, speed=1.2, crowding=1)
+        runs = [recorder.record(truth, recorder.plan_load(100, 300), seed, requests=.5) for seed in range(3)]
+        java = calibrate.calibrate(cluster.REFERENCE, runs)['services']['adservice']
+        self.assertLess(abs(java['cpuPod'] / truth['services']['adservice']['cpuPod'] - 1), .3)
+
+    def test_a_simulation_starts_from_the_usual_requests(self):
+        run = lambda request: {'pods': [{'service': 'web', 'first': 0, 'request': [None, request]}, {'service': 'web', 'first': 30, 'request': [9]}]}
+        for newest_first, usual in (([.1], .1), ([.05, .1], .1), ([.15, .1], .1), ([.15, .05, .1], .1), ([.1, .15, .05, .1], .1), ([None], None)):
+            self.assertEqual(calibrate.deployed([run(value) for value in newest_first], 'web', 'request'), usual)
+
     def test_runs_that_teach_nothing_are_refused(self):
         truth = recorder.world()
         run = recorder.record(truth, recorder.plan_load(100, 200)[:180])
@@ -155,7 +186,7 @@ class SimulationTests(unittest.TestCase):
     def test_a_repository_autoscaler_runs_beside_the_hpa(self):
         steps = []
         result = server.simulate(request(code(FIXED, PODS='3')), lambda *step: steps.append(step))
-        self.assertEqual((steps[0], steps[-1]), ((0, 4), (4, 4)))
+        self.assertEqual((steps[0], steps[-1], steps), ((0, 4), (4, 4), sorted(steps)))
         hpa, mine = result['autoscalers']
         self.assertEqual([mine['name'], len(mine['trials']), len(result['load'])], ['mine', 2, 120])
         self.assertTrue(all(service['pods'] > 2.9 and service['cpuRequest'] == 0.2 for service in mine['services'][:3]))
@@ -165,6 +196,15 @@ class SimulationTests(unittest.TestCase):
         self.assertEqual(set(pods[70:]), {3 * cluster.N})
         self.assertNotEqual(hpa['series']['pods'], mine['series']['pods'])
         self.assertLess(len(json.dumps(result)), 200_000)
+
+    def test_a_repetition_tells_how_far_it_is(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'progress')
+            self.assertEqual(server.progress_of(path, 4), 0)
+            for size, share in ((0, 0), (1, .25), (400, .99)):
+                with open(path, 'wb') as file:
+                    file.write(b'.' * size)
+                self.assertEqual(server.progress_of(path, 4), share)
 
     def test_errors_of_the_code_are_reported_with_its_name(self):
         for source, message in (('def decide(services, node, seconds): return missing', "mine stopped with an error: NameError"),

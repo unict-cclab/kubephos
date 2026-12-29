@@ -28,7 +28,7 @@ const runs = (metric: string): XYRunInput[] => metric in series ? (['Alpha', 'Be
 const data: StudioData = {
   metrics: ['load.p95_response_time', 'load.achieved_rps'], plot, runLevel: [], ladder: [], fidelity: [], services: () => undefined, serviceMetrics: [], provenance: name => provenanceFor([], name), omitSLO: false,
   xy: {metrics: ['load.p95_response_time', 'load.achieved_rps'], level: 'run', provenance: name => provenanceFor([], name), services: () => undefined, runs: ({metric}) => runs(metric)},
-  profile: {warmupSeconds: 60, steps: [{label: 'ramp 10→20 req/s', durationSeconds: 30}, {label: '20 req/s', durationSeconds: 30}]}
+  profile: {warmupSeconds: 60, steps: [{label: 'ramp 10→20 req/s', load: '10→20', durationSeconds: 30}, {label: '20 req/s', load: '20', durationSeconds: 30}]}
 }
 const groups = [{id: 'a', label: 'Alpha', color: '#1f77b4'}, {id: 'b', label: 'Beta', color: '#d55e00'}]
 
@@ -221,7 +221,12 @@ describe('Spec-driven KubeStudio figures', () => {
 
   it('draws automatic and user annotations', () => {
     render(<Studio />)
-    expect(figure().querySelector('.annotation-phase')).toHaveTextContent('20 req/s')
+    // The load phases are lines; their load, above the plot, is asked for.
+    expect(figure().querySelector('.annotation-phase text')).toBeNull()
+    layer('Load phases')
+    fireEvent.click(right().getByRole('checkbox', {name: 'Show the load of each phase'}))
+    expect([...figure().querySelectorAll('.annotation-phase text, .phase-unit')].map(item => item.textContent)).toEqual(['req/s', '10→20', '20'])
+    expect(figure().querySelectorAll('.annotation-phase line')).toHaveLength(3)
     expect(figure().querySelector('.annotation-slo')).toHaveTextContent('SLO 180 ms')
     // An automatic line that is off waits in the + menu.
     expect(layers().queryByRole('button', {name: 'Warm-up end'})).not.toBeInTheDocument()
@@ -379,19 +384,22 @@ describe('Spec-driven KubeStudio figures', () => {
 
   it('hides automatic lines and deletes the user’s from their right-click menu; renames their labels in place', () => {
     render(<Studio />)
-    // Rename "end of load" by clicking its text; an empty text restores it.
-    const endOfLoad = () => [...figure().querySelectorAll('.annotation-phase text')].find(item => /end of load|finish/.test(item.textContent ?? ''))!
-    fireEvent.click(endOfLoad())
+    layer('Load phases')
+    fireEvent.click(right().getByRole('checkbox', {name: 'Show the load of each phase'}))
+    // Rename a phase by clicking its text; an empty text restores it.
+    const phase = () => [...figure().querySelectorAll('.annotation-phase text')].at(-1)!
+    fireEvent.click(phase())
     const field = within(studio()).getByRole('textbox', {name: 'Line label'})
-    expect(field).toHaveValue('end of load')
-    fireEvent.change(field, {target: {value: 'finish'}})
+    expect(field).toHaveValue('20')
+    fireEvent.change(field, {target: {value: 'steady, as every evening'}})
     fireEvent.keyDown(field, {key: 'Enter'})
     fireEvent.blur(field)
-    expect(figure().querySelector('.annotation-phase')?.parentElement).toHaveTextContent('finish')
-    fireEvent.click(endOfLoad())
+    // What the user writes shows even when the phase is short.
+    expect(phase()).toHaveTextContent('steady, as every evening')
+    fireEvent.click(phase())
     fireEvent.change(within(studio()).getByRole('textbox', {name: 'Line label'}), {target: {value: ''}})
     fireEvent.blur(within(studio()).getByRole('textbox', {name: 'Line label'}))
-    expect(figure()).toHaveTextContent('end of load')
+    expect(phase()).toHaveTextContent(/^20$/)
     // Right-click the load phases on the chart: delete them.
     fireEvent.contextMenu(figure().querySelector('.annotation-phase line')!)
     fireEvent.click(within(studio()).getByRole('menuitem', {name: /^Delete load phases/}))
@@ -522,6 +530,14 @@ describe('code exports', () => {
     expect(out.tex).toContain('\\addlegendentry{P95 latency (left):}')
     expect(out.tex).toMatch(/\\fill\[black, fill opacity=0\.07\]/)
     expect(out.tex).toContain('\\fontsize{8}')
+  })
+
+  it('writes the load of each phase above the plot in both scripts', () => {
+    const spec = dualSpec()
+    spec.auto.phaseLabels = true
+    const phases = model(spec, {profile: data.profile})
+    expect(matplotlibScript(phases, options).script).toContain('ax1.annotate("10→20", xy=(0.25, 1), xycoords=("data", "axes fraction"), xytext=(0, 3), ha="center"')
+    expect(pgfplotsSnippet(phases, options).tex).toMatch(/after end axis\/\.append code=\{.*req\/s.*axis cs:0\.25,0/)
   })
 
   it('pads the wide CSV with nan and keeps the band outline per segment', () => {

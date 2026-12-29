@@ -23,7 +23,7 @@ func scopeReusableNamespaceMetrics(definitions []metricDefinition, deployment ap
 	pods := "(max by (pod) (kube_pod_created{namespace=" + namespace + "} >= " + strconv.FormatInt(scope.Unix(), 10) + "))"
 	for i := range definitions {
 		id := definitions[i].ID
-		if !(strings.HasPrefix(id, "load.") || strings.HasPrefix(id, "application.") || strings.HasPrefix(id, "redis.") || id == "cpu.cores" || id == "cpu.limit_cores" || id == "cpu.request_cores" || id == "memory.working_set" || id == "pod.restarts") {
+		if !(strings.HasPrefix(id, "load.") || strings.HasPrefix(id, "application.") || strings.HasPrefix(id, "redis.") || id == "cpu.cores" || id == "cpu.limit_cores" || id == "cpu.request_cores" || id == "memory.working_set" || id == "memory.limit_bytes" || id == "memory.request_bytes" || id == "pod.restarts") {
 			continue
 		}
 		query := definitions[i].Query

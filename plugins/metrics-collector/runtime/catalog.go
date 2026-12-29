@@ -30,7 +30,7 @@ func configuredLoadCatalogEntry() metricCatalogEntry {
 
 func sloCatalogEntry(p95 metricDefinition, sloMilliseconds int) metricCatalogEntry {
 	return metricCatalogEntry{Metric: "load.slo_violation_percentage", Source: sourceKubePhos, Vantage: vantageClient, Collector: collectorKubePhos, Query: p95.Query, RateWindowSeconds: p95.RateWindowSeconds,
-		Description: "Derived from load.p95_response_time (Locust, client side): 100 for each step whose p95 exceeds the " + strconv.Itoa(sloMilliseconds) + " ms objective, otherwise 0; its mean is the share of windows violating the objective."}
+		Description: "Derived from load.p95_response_time (Locust, client side): 100 for each step whose p95 exceeds the " + strconv.Itoa(sloMilliseconds) + " ms objective, otherwise 0; its mean is the share of time windows violating the objective, not of requests (see load.slow_percentage)."}
 }
 
 // buildCatalog keeps the first entry of each metric that has series, sorted by id.

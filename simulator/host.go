@@ -20,9 +20,9 @@ type Host interface {
 	// RunData returns the application of a result and what it holds to calibrate the
 	// simulator, nil when it holds nothing. A Problem tells why the result would mislead it.
 	RunData(ctx context.Context, artifactID string) (string, json.RawMessage, error)
-	// StartCalibration queues a real experiment, made only for the simulator, and returns its
-	// ID. Its errors may be Problems.
-	StartCalibration(r *http.Request, run CalibrationRun) (string, error)
+	// StartCalibration queues real experiments, made only for the simulator, and returns the
+	// IDs of those queued, also with an error. Its errors may be Problems.
+	StartCalibration(r *http.Request, runs CalibrationRuns) ([]string, error)
 }
 
 // Entry names a Catalog entry or a cluster. Commit is the code of the autoscaler that ran.
@@ -50,14 +50,15 @@ type Cluster struct {
 	Hardware Hardware `json:"hardware"`
 }
 
-// CalibrationRun is an experiment that teaches a cluster to the simulator: the HPA scales
-// the application while the load goes through the phases, once for each of the Runs.
-type CalibrationRun struct {
+// CalibrationRuns are experiments that teach a cluster to the simulator: in each one the HPA
+// scales the application while the load goes through the phases.
+type CalibrationRuns struct {
 	Cluster       Cluster
 	ApplicationID string
 	HPA           HPA
 	Phases        []Phase
-	Runs          int
+	// CPURequests has, for each run, the CPU requests of the pods as a share of the usual ones.
+	CPURequests []float64
 }
 
 // Phase is a load that goes from a rate to another, in requests per second.
