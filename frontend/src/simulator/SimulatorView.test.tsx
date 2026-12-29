@@ -20,7 +20,7 @@ const series = {middle: [.01, .02], low: [.01, .01], high: [.02, .03]}
 const outcome = (name: string, slow: number, cost: number): Outcome => ({name, trials: [{slow, cost, cores: cost, memory: 8, pods: 40, born: 12}], series: {slow: series, pods: series, cores: series, nodeWaiting: series}, services: [{name: 'frontend', pods: 4, cpuRequest: .1, utilization: .7}]})
 const load = {shape: 'wave', low: 100, high: 270, period: 20, spike: 5}
 const conditions = {load, hours: 3, trials: 8, appChanges: false, sharedNodes: false, otherApps: false, hpa: {cpuUtilization: 70, minReplicas: 1, maxReplicas: 10}}
-const done: Simulation = {id: 'sim_1', name: '', kept: false, status: 'succeeded', percent: 100, startedAt: '2026-12-22T10:00:00Z', settings: {...conditions, cluster: {id: '', name: ''}, application: {id: 'dev.kubephos.online-boutique', name: 'Online Boutique'}, autoscalers: [{id: 'a', name: 'bandit', commit: 'f3e3d6a'.padEnd(40, '0')}]},
+const done: Simulation = {id: 'sim_1', name: '', kept: false, status: 'succeeded', percent: 100, startedAt: '2026-12-22T10:00:00Z', settings: {...conditions, cluster: {id: 'lab', name: 'Lab'}, application: {id: 'dev.kubephos.online-boutique', name: 'Online Boutique'}, autoscalers: [{id: 'a', name: 'bandit', commit: 'f3e3d6a'.padEnd(40, '0')}]},
   result: {load: [100, 200], autoscalers: [outcome('Kubernetes HPA', .02, 10), outcome('bandit', .01, 7)]}}
 
 function serve(items: Simulation[], more: (path: string, method: string) => unknown = () => undefined) {
@@ -70,13 +70,36 @@ it('runs the chosen autoscalers and follows the simulation to its end', async ()
   fireEvent.change(screen.getByLabelText('Max replicas'), {target: {value: '15'}})
   await userEvent.click(screen.getByRole('button', {name: 'Run simulation'}))
   const start = vi.mocked(request).mock.calls.find(([, options]) => options?.method === 'POST')!
-  expect(JSON.parse(start[1]!.body as string)).toEqual({...conditions, load: {...load, shape: 'spikes', high: 400, spike: 3}, hpa: {...conditions.hpa, maxReplicas: 15}, clusterId: '', applicationId: 'dev.kubephos.online-boutique', autoscalerIds: ['a', 'b']})
+  expect(JSON.parse(start[1]!.body as string)).toEqual({...conditions, load: {...load, shape: 'spikes', high: 400, spike: 3}, hpa: {...conditions.hpa, maxReplicas: 15}, clusterId: 'lab', applicationId: 'dev.kubephos.online-boutique', autoscalerIds: ['a', 'b']})
   expect(await screen.findByRole('progressbar', {name: 'Simulation progress'})).toHaveAttribute('aria-valuenow', '40')
   finished = true
   await waitFor(() => expect(screen.getByRole('heading', {name: 'Beats the HPA'})).toBeInTheDocument(), {timeout: 4000})
   await press('Back to Simulations')
   await press('New simulation')
   expect(screen.getByRole('button', {name: 'Run simulation'})).toBeEnabled()
+})
+
+it('starts the pods with the recommended resources, or with others', async () => {
+  const usual = {request: .1, memoryRequest: 64, memory: 30}
+  const advised = {cpuRequest: 100, cpuLimit: 200, memoryRequest: 64, memoryLimit: 128}
+  serve([], (path, method) => method === 'POST' ? {id: 'sim_1'} : path.endsWith('sim_1') ? done : path.endsWith('/status')
+    ? {...state, reference: {...state.reference!, services: {frontend: usual, cartservice: {...usual, request: .2}}}, applications: [{...state.applications[0], recommended: {frontend: advised, cartservice: advised}}]} : undefined)
+  render(<SimulatorView session={session} />)
+  await press('New simulation')
+  expect(screen.getByRole('radio', {name: /As in the real runs/})).toBeChecked()
+  expect(screen.queryByRole('table', {name: 'Resources of a pod'})).not.toBeInTheDocument()
+  await userEvent.click(screen.getByRole('radio', {name: /Recommended/}))
+  expect(screen.getByRole('row', {name: 'frontend 100 200 64 128'})).toBeInTheDocument()
+  expect(screen.getByLabelText('Summary')).toHaveTextContent('CPU 100 m (limit 200 m), memory 64 MiB (limit 128 MiB) per pod')
+  await userEvent.click(screen.getByRole('radio', {name: /Custom/}))
+  fireEvent.change(screen.getByLabelText('CPU limit of all services'), {target: {value: '400'}})
+  fireEvent.change(screen.getByLabelText('CPU limit of frontend'), {target: {value: ''}})
+  fireEvent.change(screen.getByLabelText('Memory request of cartservice'), {target: {value: '16'}})
+  fireEvent.change(screen.getByLabelText('Memory limit of cartservice'), {target: {value: '20'}})
+  expect(screen.getByText(/cartservice used more memory than this limit/)).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', {name: 'Run simulation'}))
+  const start = vi.mocked(request).mock.calls.find(([, options]) => options?.method === 'POST')!
+  expect(JSON.parse(start[1]!.body as string).resources).toEqual({frontend: {cpuRequest: 100, memoryRequest: 64, memoryLimit: 128}, cartservice: {cpuRequest: 100, cpuLimit: 400, memoryRequest: 16, memoryLimit: 20}})
 })
 
 it('explains a failed simulation, and that the simulator is not running', async () => {
@@ -99,9 +122,20 @@ it('runs a simulation again against another HPA, or from its settings', async ()
   fireEvent.change(dialog.getByLabelText('Max replicas'), {target: {value: '15'}})
   await userEvent.click(dialog.getByRole('button', {name: 'Run again', hidden: true}))
   const start = await waitFor(() => vi.mocked(request).mock.calls.find(([, options]) => options?.method === 'POST')!)
-  expect(JSON.parse(start[1]!.body as string)).toEqual({...conditions, hours: 6, hpa: {...conditions.hpa, maxReplicas: 15}, clusterId: '', applicationId: 'dev.kubephos.online-boutique', autoscalerIds: ['a']})
+  expect(JSON.parse(start[1]!.body as string)).toEqual({...conditions, hours: 6, hpa: {...conditions.hpa, maxReplicas: 15}, clusterId: 'lab', applicationId: 'dev.kubephos.online-boutique', autoscalerIds: ['a']})
   await userEvent.click(screen.getByRole('button', {name: 'Edit and run again'}))
   expect(screen.getByLabelText('Simulated time')).toHaveValue('6')
+})
+
+it('moves a simulation without a cluster of yours to one of them', async () => {
+  serve([{...done, settings: {...done.settings, cluster: {id: '', name: ''}}}])
+  render(<SimulatorView session={session} />)
+  await openResult()
+  expect(screen.queryByRole('button', {name: 'Change the HPA'})).not.toBeInTheDocument()
+  await press('Edit and run again')
+  expect(within(screen.getByLabelText('Cluster')).getAllByRole('option')).toHaveLength(1)
+  expect(screen.getByLabelText('Cluster')).toHaveValue('lab')
+  expect(screen.getByLabelText('Summary')).toHaveTextContent('Online Boutique on Lab')
 })
 
 it('keeps, names, filters and deletes the simulations of the history', async () => {

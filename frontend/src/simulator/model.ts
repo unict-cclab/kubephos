@@ -12,11 +12,17 @@ export interface Conditions {
   sharedNodes: boolean
   otherApps: boolean
   hpa: HPASettings
+  // What the pods of each service start with, when not as in the real runs.
+  resources?: Record<string, Resources>
 }
+// Of a pod, in millicores and MiB. Without a limit nothing holds it back.
+export interface Resources {cpuRequest: number; cpuLimit?: number; memoryRequest: number; memoryLimit?: number}
+// Cores and MiB of a pod in the real runs; memory is what it used.
+export type Services = Record<string, {request: number; memoryRequest: number; memory: number}>
 export type SimulationRequest = Conditions & {clusterId: string; applicationId: string; autoscalerIds: string[]}
 export interface AutoscalerOption {id: string; name: string; type: string; unavailable?: string}
 // The runs of an application that needs Istio teach the simulator only with it.
-export interface Entry {id: string; name: string; commit?: string; needsIstio?: boolean}
+export interface Entry {id: string; name: string; commit?: string; needsIstio?: boolean; recommended?: Record<string, Resources>}
 export interface Hardware {nodes: number; cores: number; memoryGiB: number; cpu?: string}
 export interface Cluster {id: string; name: string; ready: boolean; hardware: Hardware}
 // What the real runs showed, beyond which a simulation guesses.
@@ -29,6 +35,7 @@ export interface Profile {
   clusterId: string
   applicationId: string
   profile?: ProfileSummary
+  services?: Services
   calibratedAt?: string
   experimentId?: string
   experimentStatus?: string
@@ -40,6 +47,7 @@ export interface Reference {
   description: string
   hardware: Hardware
   coverage: Coverage
+  services?: Services
   validation: Array<{name: string; slow: [number, number]; slowRange: [number, number]; pods: [number, number]; born: [number, number]}>
 }
 export interface SimulatorState {
@@ -110,12 +118,31 @@ export const shortHPA = ({cpuUtilization, minReplicas, maxReplicas}: HPASettings
 
 export const simulationTitle = ({name, settings}: Pick<Simulation, 'name' | 'settings'>) => name || `${settings.autoscalers.map(item => item.name).join(', ')} vs ${shortHPA(settings.hpa)}`
 
-export const describePlace = ({cluster, application}: SavedSettings) => cluster && `${application?.name} on ${cluster.name || 'the reference cluster'}`
+export const resourceMeasures: Array<{key: keyof Resources; name: string; unit: string; limitOf?: keyof Resources}> = [
+  {key: 'cpuRequest', name: 'CPU request', unit: 'm'}, {key: 'cpuLimit', name: 'CPU limit', unit: 'm', limitOf: 'cpuRequest'},
+  {key: 'memoryRequest', name: 'Memory request', unit: 'MiB'}, {key: 'memoryLimit', name: 'Memory limit', unit: 'MiB', limitOf: 'memoryRequest'},
+]
+
+export const usualResources = (services: Services): Record<string, Resources> => Object.fromEntries(Object.entries(services).map(([name, {request, memoryRequest}]) =>
+  [name, {cpuRequest: Math.max(1, Math.round(1000 * request)), memoryRequest: Math.max(1, Math.round(memoryRequest))}]))
+
+// describeResources gives the range over the services.
+export function describeResources(resources?: Record<string, Resources>) {
+  const all = Object.values(resources ?? {})
+  if (!all.length) return 'As in the real runs'
+  const range = (key: keyof Resources, unit: string) => {
+    const values = all.map(item => item[key] ?? Infinity), low = Math.min(...values), high = Math.max(...values)
+    return low === Infinity ? 'none' : high === Infinity ? `from ${low} ${unit}` : low === high ? `${low} ${unit}` : `${low}–${high} ${unit}`
+  }
+  return `CPU ${range('cpuRequest', 'm')} (limit ${range('cpuLimit', 'm')}), memory ${range('memoryRequest', 'MiB')} (limit ${range('memoryLimit', 'MiB')}) per pod`
+}
+
+export const describePlace = ({cluster, application}: SavedSettings) => cluster && [application?.name, cluster.name].filter(Boolean).join(' on ')
 
 // requestOf asks for a saved simulation again, undefined when its load no longer exists.
-export function requestOf({load, hours, trials, appChanges, sharedNodes, otherApps, hpa, cluster, application, autoscalers}: SavedSettings): SimulationRequest | undefined {
+export function requestOf({load, hours, trials, appChanges, sharedNodes, otherApps, hpa, resources, cluster, application, autoscalers}: SavedSettings): SimulationRequest | undefined {
   if (typeof load === 'string' || !application) return undefined
-  return {load, hours, trials, appChanges, sharedNodes, otherApps, hpa, clusterId: cluster?.id ?? '', applicationId: application.id, autoscalerIds: autoscalers.map(item => item.id)}
+  return {load, hours, trials, appChanges, sharedNodes, otherApps, hpa, resources, clusterId: cluster?.id ?? '', applicationId: application.id, autoscalerIds: autoscalers.map(item => item.id)}
 }
 
 export const shapes = [

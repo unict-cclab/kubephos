@@ -32,6 +32,8 @@ type Entry struct {
 	Commit string `json:"commit,omitempty"`
 	// NeedsIstio marks an application whose runs teach the simulator only with Istio.
 	NeedsIstio bool `json:"needsIstio,omitempty"`
+	// Recommended are resources to start the pods of each service of an application with.
+	Recommended map[string]Resources `json:"recommended,omitempty"`
 }
 
 // Option is an autoscaler of the Catalog and, when it cannot be simulated, why.
@@ -57,7 +59,8 @@ type CalibrationRuns struct {
 	ApplicationID string
 	HPA           HPA
 	Phases        []Phase
-	// CPURequests has, for each run, the CPU requests of the pods as a share of the usual ones.
+	// CPURequests has, for each run, the CPU requests of the pods as a share of the usual
+	// ones, or of a small one for the services that have none.
 	CPURequests []float64
 }
 

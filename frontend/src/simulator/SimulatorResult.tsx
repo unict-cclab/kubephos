@@ -5,7 +5,7 @@ import {TimeChart, type ChartPanel, type ChartPoint, type ChartSeries} from '../
 import '../components/results/results.css'
 import {formatDate} from '../lib'
 import {confidence, describeCalibration, type Confidence} from './confidence'
-import {byDay, compare, daysOf, describeHours, describeHPA, describeLoad, describePlace, mean, percent, simulationTitle, verdict, type Comparison, type Measure, type Outcome, type ProfileSummary, type Reference, type SavedSettings, type Series, type Simulation, type SimulationResult} from './model'
+import {byDay, compare, daysOf, describeHours, describeHPA, describeLoad, describePlace, describeResources, mean, percent, simulationTitle, verdict, type Comparison, type Measure, type Outcome, type ProfileSummary, type Reference, type SavedSettings, type Series, type Simulation, type SimulationResult} from './model'
 
 const measures: Array<{id: Measure; name: string; unit: string; factor: number; description: string}> = [
   {id: 'slow', name: 'Slow requests', unit: 'percent', factor: 100, description: 'Requests that take over half a second. Lower is better.'},
@@ -40,7 +40,7 @@ export interface ResultActions {
 
 export function SimulatorResult({simulation, reference, actions}: {simulation: Simulation; reference?: Reference; actions: ResultActions}) {
   const {settings, status, kept} = simulation
-  const facts = [describePlace(settings), describeLoad(settings.load), `${describeHours(settings.hours)} after the first hour`, `${settings.trials} repetitions`, settings.appChanges && 'application changes halfway', settings.sharedNodes && 'shared nodes', settings.otherApps && 'other applications'].filter(Boolean)
+  const facts = [describePlace(settings), settings.resources && describeResources(settings.resources), describeLoad(settings.load), `${describeHours(settings.hours)} after the first hour`, `${settings.trials} repetitions`, settings.appChanges && 'application changes halfway', settings.sharedNodes && 'shared nodes', settings.otherApps && 'other applications'].filter(Boolean)
   return <section className="simulator-result" aria-label="Result">
     <header className="simulator-heading">
       <div><h2>{simulationTitle(simulation)}</h2><p>{formatDate(simulation.startedAt)} · {facts.join(' · ')}{settings.autoscalers.filter(item => item.commit).map(item => <span key={item.id}> · {item.name} at <code>{item.commit!.slice(0, 7)}</code></span>)}</p></div>
@@ -188,6 +188,6 @@ function Trust({reference: {description, hardware, validation}}: {reference: Ref
   return <><div className="performance-table-wrap"><table className="performance-table" aria-label="Real and simulated runs">
     <thead><tr><th scope="col">Real run</th><th scope="col">Slow requests</th><th scope="col">Simulated</th><th scope="col">Pods</th><th scope="col">Simulated</th><th scope="col">New pods per hour</th><th scope="col">Simulated</th></tr></thead>
     <tbody>{validation.map(run => <tr key={run.name}><th scope="row">{run.name}</th><td>{percent(run.slow[0], 1)}</td><td>{percent(run.slow[1], 1)} <small>({percent(run.slowRange[0], 0)}–{percent(run.slowRange[1], 0)})</small></td><td>{run.pods[0]}</td><td>{run.pods[1]}</td><td>{run.born[0]}</td><td>{run.born[1]}</td></tr>)}</tbody></table></div>
-    <p className="field-hint">The simulated cluster copies {hardware.nodes} nodes with {hardware.cores} cores and {hardware.memoryGiB} GiB in all ({hardware.cpu}). {description}</p>
+    <p className="field-hint">Real runs on {hardware.nodes} nodes with {hardware.cores} cores and {hardware.memoryGiB} GiB in all ({hardware.cpu}). {description}</p>
     <p className="field-hint">The simulator recognizes the versions that do much worse than the others, but is optimistic: a little about the latest ones, a lot about the worst run. Use it to choose between autoscalers, not to predict exact values.</p></>
 }

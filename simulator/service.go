@@ -85,7 +85,7 @@ func (s *Service) status(w http.ResponseWriter, r *http.Request) {
 		if err == nil && reference.outdates(profile.Profile) {
 			profiles[index].Profile, profiles[index].Outdated = nil, true
 		} else {
-			profiles[index].Profile = summary(profile.Profile)
+			profiles[index].Profile, profiles[index].Services = summary(profile.Profile), servicesOf(profile.Profile)
 		}
 	}
 	reply(w, http.StatusOK, answer)

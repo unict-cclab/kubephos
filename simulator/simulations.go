@@ -21,6 +21,7 @@ const (
 	// simulationsSaved are the latest ones that stay, beside those kept.
 	simulationsSaved = 30
 	nameLimit        = 80
+	servicesLimit    = 500
 	// comparisonName is the HPA every simulation is compared with, always first.
 	comparisonName = "Kubernetes HPA"
 )
@@ -34,8 +35,8 @@ func timeout(conditions Conditions) time.Duration {
 type settings struct {
 	Conditions
 	Autoscalers []Entry `json:"autoscalers"`
-	// Cluster is empty for the reference cluster. Calibration is what the simulator knew
-	// of it then, null when it only knew its size.
+	// Cluster is empty in the first simulations. Calibration is what the simulator knew of
+	// it then, null when it only knew its size.
 	Cluster     Entry           `json:"cluster"`
 	Application Entry           `json:"application"`
 	Calibration json.RawMessage `json:"calibration,omitempty"`
@@ -117,14 +118,10 @@ func (s *Service) checkSimulation(ctx context.Context, conditions Conditions, cl
 		return asked, World{}, err
 	}
 	at := slices.IndexFunc(applications, func(application Entry) bool { return application.ID == applicationID })
-	switch {
-	case at >= 0:
-		asked.Application = applications[at]
-	case applicationID == ReferenceApplication:
-		asked.Application = Entry{ID: applicationID, Name: "Online Boutique"}
-	default:
+	if at < 0 {
 		return asked, World{}, refused("Choose an application of the Catalog.")
 	}
+	asked.Application = Entry{ID: applicationID, Name: applications[at].Name}
 	var world World
 	asked.Cluster, world, err = s.world(ctx, clusterID, asked.Application)
 	asked.Calibration = summary(world.Profile)
@@ -134,15 +131,6 @@ func (s *Service) checkSimulation(ctx context.Context, conditions Conditions, cl
 // world is what the simulator imitates: the profile of a cluster and an application, or the
 // size of a cluster without runs, or whose profile is outdated, for the application it already knows.
 func (s *Service) world(ctx context.Context, clusterID string, application Entry) (Entry, World, error) {
-	unknown := func(cluster string) error {
-		return Problem{http.StatusConflict, "needs_calibration", fmt.Sprintf("The simulator does not know %s on %s yet. Run a calibration first.", application.Name, cluster)}
-	}
-	if clusterID == "" {
-		if application.ID != ReferenceApplication {
-			return Entry{}, World{}, unknown("the reference cluster")
-		}
-		return Entry{}, World{}, nil
-	}
 	cluster, err := s.cluster(ctx, clusterID)
 	if err != nil {
 		return Entry{}, World{}, err
@@ -162,7 +150,7 @@ func (s *Service) world(ctx context.Context, clusterID string, application Entry
 		}
 	}
 	if application.ID != ReferenceApplication {
-		return entry, World{}, unknown(cluster.Name)
+		return entry, World{}, Problem{http.StatusConflict, "needs_calibration", fmt.Sprintf("The simulator does not know %s on %s yet. Run a calibration first.", application.Name, cluster.Name)}
 	}
 	return entry, World{Hardware: &cluster.Hardware}, nil
 }
@@ -200,6 +188,13 @@ func invalid(conditions Conditions) string {
 		return "Repeat the simulation from 1 to 20 times."
 	case !conditions.HPA.Valid():
 		return "The HPA to compare with needs a CPU target from 1 to 500% and from 1 to 1000 replicas."
+	case len(conditions.Resources) > servicesLimit:
+		return fmt.Sprintf("Set the resources of up to %d services.", servicesLimit)
+	}
+	for service, resources := range conditions.Resources {
+		if !resources.Valid() {
+			return service + " needs a CPU and a memory request, and limits that are not below them."
+		}
 	}
 	return ""
 }

@@ -33,14 +33,22 @@ func parse(text string) *big.Rat {
 	return number
 }
 
-// ScaleCPU multiplies a CPU quantity, to the millicore. It is empty when the text is not one.
-func ScaleCPU(text string, factor float64) string {
+// Amount is a quantity in cores or bytes, zero when the text is not one.
+func Amount(text string) float64 {
 	number := parse(text)
 	if number == nil {
+		return 0
+	}
+	amount, _ := number.Float64()
+	return amount
+}
+
+// ScaleCPU multiplies a CPU quantity, to the millicore. It is empty when the text is not one.
+func ScaleCPU(text string, factor float64) string {
+	if parse(text) == nil {
 		return ""
 	}
-	cores, _ := number.Float64()
-	return fmt.Sprintf("%dm", max(1, int64(math.Round(cores*factor*1000))))
+	return fmt.Sprintf("%dm", max(1, int64(math.Round(Amount(text)*factor*1000))))
 }
 
 // Build omits unspecified resources and validates the quantities used by generators.

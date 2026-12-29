@@ -34,9 +34,9 @@ var calibrationPhases = []Phase{{0, 0, 4}, {0, 1, 8}, {1, 1, 4}, {0, 0, 6}, {1, 
 var calibrationHPA = HPA{CPUUtilization: 70, MinReplicas: 1, MaxReplicas: 15}
 
 // calibrationRequests are the CPU requests of the pods in each run, as a share of those the
-// application is deployed with. The first run changes nothing. The others give the same load
-// to many small pods and to a few big ones: they tell what a pod costs from what the load
-// does, and what an autoscaler that changes the requests will find.
+// application is deployed with, or of a small one when it has none. The runs after the first
+// give the same load to many small pods and to a few big ones: they tell what a pod costs from
+// what the load does, and what an autoscaler that changes the requests will find.
 var calibrationRequests = [calibrationRuns]float64{1, 0.5, 1.5}
 
 // calibrationMinutes is how long the load of one run of a calibration lasts.
@@ -181,6 +181,15 @@ func summary(profile json.RawMessage) json.RawMessage {
 		return nil
 	}
 	return raw(read)
+}
+
+// servicesOf are the services of a profile, nil when it cannot be read.
+func servicesOf(profile json.RawMessage) Services {
+	var read struct{ Services Services }
+	if len(profile) == 0 || json.Unmarshal(profile, &read) != nil {
+		return nil
+	}
+	return read.Services
 }
 
 // startCalibration runs, on the chosen cluster, an experiment made only to teach it to the

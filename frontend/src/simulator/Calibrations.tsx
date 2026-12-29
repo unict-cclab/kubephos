@@ -3,7 +3,7 @@ import {describeHardware, profileOf, type SimulatorState} from './model'
 
 // What the simulator learned of every cluster from its real runs.
 export function Calibrations({state, calibrate}: {state: SimulatorState; calibrate: (clusterId: string, applicationId: string) => void}) {
-  if (!state.clusters.length) return <div className="performance-empty"><strong>No clusters yet</strong><p>Simulations use the reference cluster until you add one.</p></div>
+  if (!state.clusters.length) return <div className="performance-empty"><strong>No clusters yet</strong><p>Add one to simulate on it.</p></div>
   return <section className="simulator-calibrations" aria-label="Calibration">
     <p className="field-hint">A calibration is a real run that teaches the simulator how a cluster performs. After the first one, your experiments keep it up to date.</p>
     {state.clusters.map(cluster => {

@@ -165,7 +165,7 @@ export function SimulatorView({session}: {session: Session}) {
     const place = target(settings.cluster?.id, settings.application?.id)
     return {
       calibrate: place?.cluster.ready && !calibrating(place.profile) ? () => setCalibration({clusterId: place.cluster.id, applicationId: place.application.id, load: settings.load}) : undefined,
-      changeHPA: again && state?.available && !running ? () => setRival(again) : undefined,
+      changeHPA: again && place && state?.available && !running ? () => setRival(again) : undefined,
       reuse: again && (() => {
         create(again)
       }),

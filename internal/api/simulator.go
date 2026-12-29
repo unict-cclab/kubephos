@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -33,6 +34,9 @@ const (
 	// workerRPS is what a load worker sends without slowing the requests down: the pages of the
 	// site advise the same (LoadGeneratorAdvice.tsx).
 	workerRPS = 150
+	// calibrationCPURequest is for the services of a calibration that declare none, since the
+	// HPA needs one: applications are deployed without by default.
+	calibrationCPURequest = "100m"
 )
 
 // simulatorHandler serves the simulator, a beta, to administrators only.
@@ -142,10 +146,31 @@ func (s simulatorHost) Applications(ctx context.Context) ([]simulator.Entry, err
 	applications := []simulator.Entry{}
 	for _, application := range catalogued {
 		if application.Enabled {
-			applications = append(applications, simulator.Entry{ID: application.ID, Name: application.Name, NeedsIstio: needsIstio(application.ID)})
+			recommended, err := recommendedResources(application.Descriptor)
+			if err != nil {
+				return nil, err
+			}
+			applications = append(applications, simulator.Entry{ID: application.ID, Name: application.Name, NeedsIstio: needsIstio(application.ID), Recommended: recommended})
 		}
 	}
 	return applications, err
+}
+
+// recommendedResources are those of the Catalog, by the name of the workload as in the runs.
+func recommendedResources(raw json.RawMessage) (map[string]simulator.Resources, error) {
+	var descriptor catalog.Descriptor
+	if err := json.Unmarshal(raw, &descriptor); err != nil {
+		return nil, err
+	}
+	millicores := func(text string) int { return int(math.Round(workloadresources.Amount(text) * 1000)) }
+	mebibytes := func(text string) int { return int(math.Round(workloadresources.Amount(text) / (1 << 20))) }
+	recommended := map[string]simulator.Resources{}
+	for _, component := range descriptor.Spec.Interface.Components {
+		if resources, ok := descriptor.Spec.RecommendedResources[component.ID]; ok {
+			recommended[component.Workload.Name] = simulator.Resources{CPURequest: millicores(resources.CPURequest), CPULimit: millicores(resources.CPULimit), MemoryRequest: mebibytes(resources.MemoryRequest), MemoryLimit: mebibytes(resources.MemoryLimit)}
+		}
+	}
+	return recommended, nil
 }
 
 func (s simulatorHost) Clusters(ctx context.Context) ([]simulator.Cluster, error) {
@@ -265,24 +290,21 @@ func (s simulatorHost) calibrationConfigurations(ctx context.Context, runs simul
 	if len(definition.ApplicationValues) > 0 && json.Unmarshal(definition.ApplicationValues, &values) != nil {
 		return nil, &managedOperationFailure{status: http.StatusConflict, code: "invalid_application", message: "The latest settings of " + application.Name + " are invalid."}
 	}
-	var usual applicationPreview
-	if slices.ContainsFunc(runs.CPURequests, func(share float64) bool { return share != 1 }) {
-		var failure *managedOperationFailure
-		if usual, failure = s.buildApplicationPreviewWithValues(ctx, application, values); failure != nil {
-			return nil, failure
-		}
+	usual, failure := s.buildApplicationPreviewWithValues(ctx, application, values)
+	if failure != nil {
+		return nil, failure
 	}
 	calibration := []domain.ExperimentConfiguration{}
 	for _, share := range runs.CPURequests {
 		name, suffix := []rune("Simulator calibration · "+cluster.Name+" · "+application.Name), ""
 		if share != 1 {
 			suffix = fmt.Sprintf(" · CPU requests at %.0f%%", 100*share)
-			changed, err := withCPURequests(values, usual, share)
-			if err != nil {
-				return nil, &managedOperationFailure{status: http.StatusConflict, code: "invalid_application", message: application.Name + " cannot calibrate the simulator: " + err.Error() + "."}
-			}
-			definition.ApplicationValues = marshalRaw(changed)
 		}
+		changed, err := withCPURequests(values, usual, share)
+		if err != nil {
+			return nil, &managedOperationFailure{status: http.StatusConflict, code: "invalid_application", message: application.Name + " cannot calibrate the simulator: " + err.Error() + "."}
+		}
+		definition.ApplicationValues = marshalRaw(changed)
 		configuration, failure := s.validatedExperimentConfiguration(ctx, experimentConfigurationInput{
 			WorkspaceID: cluster.WorkspaceID, ClusterResourceID: cluster.ID, ApplicationRef: application.Reference, Definition: definition,
 			Name:        string(name[:min(120-len([]rune(suffix)), len(name))]) + suffix,
@@ -299,8 +321,8 @@ func (s simulatorHost) calibrationConfigurations(ctx context.Context, runs simul
 }
 
 // withCPURequests returns the settings of an application with the CPU requests of the services
-// that scale multiplied by share. Limits grow with the requests but never shrink, since a pod
-// needs them to start.
+// that scale multiplied by share, from calibrationCPURequest for those without any. Limits
+// grow with the requests but never shrink, since a pod needs them to start.
 func withCPURequests(values map[string]any, usual applicationPreview, share float64) (map[string]any, error) {
 	services := map[string]string{}
 	for _, workload := range usual.WorkloadTargets {
@@ -309,10 +331,8 @@ func withCPURequests(values map[string]any, usual applicationPreview, share floa
 		}
 	}
 	saved, _ := values["resourceOverrides"].(map[string]any)
-	overrides, found := maps.Clone(saved), false
-	if overrides == nil {
-		overrides = map[string]any{}
-	}
+	overrides, scaled := map[string]any{}, 0
+	maps.Copy(overrides, saved)
 	for decoder := yaml.NewDecoder(strings.NewReader(usual.Content)); ; {
 		var workload struct {
 			Kind     string
@@ -334,25 +354,33 @@ func withCPURequests(values map[string]any, usual applicationPreview, share floa
 		}
 		service, scales := services[workload.Kind+"/"+workload.Metadata.Name]
 		containers := workload.Spec.Template.Spec.Containers
-		if !scales || len(containers) != 1 || containers[0].Resources.Requests.CPU == "" {
+		if !scales || len(containers) != 1 {
 			continue // The settings of a service are those of all its containers.
+		}
+		scaled++
+		limit := containers[0].Resources.Limits.CPU
+		request := cmp.Or(containers[0].Resources.Requests.CPU, limit) // As Kubernetes does.
+		if request != "" && share == 1 {
+			continue
 		}
 		before, _ := saved[service].(map[string]any)
 		override := maps.Clone(before)
 		if override == nil {
 			override = map[string]any{}
 		}
-		override["cpuRequest"] = workloadresources.ScaleCPU(containers[0].Resources.Requests.CPU, share)
-		if limit := containers[0].Resources.Limits.CPU; limit != "" {
+		override["cpuRequest"] = workloadresources.ScaleCPU(cmp.Or(request, calibrationCPURequest), share)
+		if limit != "" {
 			override["cpuLimit"] = workloadresources.ScaleCPU(limit, max(1, share))
 		}
-		overrides[service], found = override, true
+		overrides[service] = override
 	}
-	if !found {
-		return nil, errors.New("its services have no CPU requests, which the HPA needs")
+	if scaled == 0 {
+		return nil, errors.New("it has no service that the HPA can scale")
 	}
 	changed := maps.Clone(values)
-	changed["resourceOverrides"] = overrides
+	if len(overrides) > 0 {
+		changed["resourceOverrides"] = overrides
+	}
 	return changed, nil
 }
 

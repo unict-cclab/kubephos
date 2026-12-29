@@ -13,6 +13,20 @@ spec:
     path: socialNetwork/helm-chart/socialnetwork
     entrypoint: values.yaml
     values:
+      # The chart gives every container 100m of CPU and 128Mi of memory, too little
+      # for databases, traces and downloads. Used only with packageResources.
+      social-graph-redis: &database
+        container:
+          resources: &database-resources
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: 400m, memory: 1Gi}
+      user-timeline-redis: *database
+      media-mongodb: *database
+      post-storage-mongodb: *database
+      social-graph-mongodb: *database
+      url-shorten-mongodb: *database
+      user-mongodb: *database
+      user-timeline-mongodb: *database
       # The Lua code comes from the same revision as the chart. Services are
       # resolved by full name: the suffix is the search domain of the namespace.
       nginx-thrift:
@@ -25,6 +39,9 @@ spec:
               export fqdn_suffix=.$(awk '/^search/ {print $2}' /etc/resolv.conf) &&
               exec /usr/local/openresty/bin/openresty -g 'daemon off;'
         initContainer:
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: "1", memory: 512Mi}
           args:
             - -c
             - >-
@@ -49,6 +66,9 @@ spec:
               export fqdn_suffix=.$(awk '/^search/ {print $2}' /etc/resolv.conf) &&
               exec /usr/local/openresty/bin/openresty -g 'daemon off;'
         initContainer:
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: "1", memory: 512Mi}
           args:
             - -c
             - >-
@@ -62,6 +82,9 @@ spec:
       # the latest 100 posts per feed are kept, or Redis runs out of memory.
       home-timeline-redis:
         container:
+          resources:
+            requests: {cpu: 200m, memory: 256Mi}
+            limits: {cpu: 800m, memory: 1Gi}
           command: /bin/sh
           args:
             - -c
@@ -72,6 +95,7 @@ spec:
               exec redis-server /social-network-microservices/config/redis.conf --maxmemory 800mb --maxmemory-policy allkeys-lru
       jaeger:
         container:
+          resources: *database-resources
           env:
             - {name: COLLECTOR_ZIPKIN_HTTP_PORT, value: "9411"}
             - {name: MEMORY_MAX_TRACES, value: "20000"}
@@ -302,6 +326,35 @@ spec:
                   )
         runtimeImage: locustio/locust:2.42.6
         targetEndpoint: node-proxy-http
+  # Those of the chart, with the values above.
+  recommendedResources:
+    compose-post-service: &service {cpuRequest: 100m, cpuLimit: 100m, memoryRequest: 128Mi, memoryLimit: 128Mi}
+    home-timeline-redis: {cpuRequest: 200m, cpuLimit: 800m, memoryRequest: 256Mi, memoryLimit: 1Gi}
+    home-timeline-service: *service
+    jaeger: &store {cpuRequest: 100m, cpuLimit: 400m, memoryRequest: 256Mi, memoryLimit: 1Gi}
+    media-frontend: *service
+    media-memcached: *service
+    media-mongodb: *store
+    media-service: *service
+    nginx-thrift: *service
+    post-storage-memcached: *service
+    post-storage-mongodb: *store
+    post-storage-service: *service
+    social-graph-mongodb: *store
+    social-graph-redis: *store
+    social-graph-service: *service
+    text-service: *service
+    unique-id-service: *service
+    url-shorten-memcached: *service
+    url-shorten-mongodb: *store
+    url-shorten-service: *service
+    user-memcached: *service
+    user-mention-service: *service
+    user-mongodb: *store
+    user-service: *service
+    user-timeline-mongodb: *store
+    user-timeline-redis: *store
+    user-timeline-service: *service
   additionalManifests:
     - id: node-proxy
       content: |
@@ -478,35 +531,41 @@ spec:
         type: object
         title: Initial replicas by service
         additionalProperties: true
-      cpuRequest:
+      packageResources:
         x-kubephos-order: 3
+        type: boolean
+        title: Use recommended requests and limits
+        description: Start from the CPU and memory requests and limits of the DeathStarBench chart, with more memory for databases and Jaeger. Explicit values below replace only the fields they set.
+      cpuRequest:
+        x-kubephos-order: 4
         type: string
         title: CPU request per service (optional)
         minLength: 1
         maxLength: 16
       memoryRequest:
-        x-kubephos-order: 4
+        x-kubephos-order: 5
         type: string
         title: Memory request per service (optional)
         minLength: 1
         maxLength: 16
       cpuLimit:
-        x-kubephos-order: 5
+        x-kubephos-order: 6
         type: string
         title: CPU limit per service (optional)
         minLength: 1
         maxLength: 16
       memoryLimit:
-        x-kubephos-order: 6
+        x-kubephos-order: 7
         type: string
         title: Memory limit per service (optional)
         minLength: 1
         maxLength: 16
       resourceOverrides:
-        x-kubephos-order: 7
+        x-kubephos-order: 8
         type: object
         title: Resource overrides by service
         additionalProperties: true
   defaults:
     initialReplicas: 1
     replicaOverrides: {}
+    packageResources: false

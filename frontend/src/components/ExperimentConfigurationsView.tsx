@@ -520,7 +520,7 @@ export function ExperimentConfigurationDialog({open, close, clusters, workspaces
 
             <InitialReplicaEditor prefix="applicationValues" components={effectiveApplicationComponents} values={applicationValues} resetKey={`${item?.id ?? 'new'}-${applicationRef}`}>{replicaAvailability}</InitialReplicaEditor>
           </>}] : []),
-          ...(Object.keys(resourcesSchema.properties ?? {}).length ? [{id: 'resources', title: 'Resources', content: <div className="application-resources"><SchemaFields schema={resourcesSchema} prefix="applicationValues" values={applicationValues} serviceTargets={effectiveApplicationComponents} applications={availableApplications} artifacts={[]} connections={[]} credentials={[]} /></div>}] : []),
+          ...(Object.keys(resourcesSchema.properties ?? {}).length ? [{id: 'resources', title: 'Resources', content: <div className="application-resources"><SchemaFields schema={resourcesSchema} prefix="applicationValues" values={applicationValues} serviceTargets={effectiveApplicationComponents} recommendedResources={application?.descriptor.spec?.recommendedResources} applications={availableApplications} artifacts={[]} connections={[]} credentials={[]} /></div>}] : []),
           {id: 'topology', title: 'Topology', content: <>
 
         {application && !topologyError && <ApplicationTopologyGraph components={effectiveApplicationComponents} />}

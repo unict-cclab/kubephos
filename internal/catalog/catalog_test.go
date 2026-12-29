@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -56,6 +57,24 @@ spec:
   defaults:
     replicas: 1
 `
+
+func TestRecommendedResourcesAreValidAndOfAComponent(t *testing.T) {
+	apps, err := LoadDirectory("../../catalog/applications")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := slices.IndexFunc(apps, func(app domain.CatalogApplication) bool { return app.ID == "dev.kubephos.social-network" })
+	for name, change := range map[string][2]string{
+		"unknown component":   {`"recommendedResources":{`, `"recommendedResources":{"missing":{"cpuRequest":"100m"},`},
+		"invalid quantity":    {`"cpuLimit":"800m"`, `"cpuLimit":"many"`},
+		"limit under request": {`"cpuLimit":"800m"`, `"cpuLimit":"1m"`},
+	} {
+		raw := strings.Replace(string(apps[at].Descriptor), change[0], change[1], 1)
+		if _, err := Parse([]byte(raw), "built-in"); err == nil || !strings.Contains(err.Error(), "recommendedResources") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
 
 func TestCatalogComputeResourcesAreOptionalWithoutDefaults(t *testing.T) {
 	apps, err := LoadDirectory("../../catalog/applications")

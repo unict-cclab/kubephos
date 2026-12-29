@@ -458,6 +458,8 @@ input[type="file"]:disabled::file-selector-button { background: var(--muted); co
 .pool-placement-layout .placement-field-actions { justify-content: flex-start; }
 .deployment-placement-fields { min-width: 0; margin: 0; padding: 0; border: 0; background: transparent; }
 
+.recommended-resources > :not(summary) { margin-block-start: 12px; }
+
 /* Service resources: label, request and limit per row, aligned to the top. */
 .service-resources .form-tab-panel > .form-stack { gap: 12px; }
 .service-resources .service-resource-grid { margin-block: 0; }

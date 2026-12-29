@@ -17,6 +17,15 @@ describe('SchemaFields', () => {
     expect(screen.getByLabelText('Storage')).toHaveValue('local-lvm')
   })
 
+  it('shows the recommended resources of an application, when it has them', () => {
+    const schema: JsonSchema = {type: 'object', properties: {packageResources: {type: 'boolean', title: 'Use recommended requests and limits'}}}
+    const props = {schema, applications: [], artifacts: [], connections: [], credentials: []}
+    const {rerender} = render(<SchemaFields {...props} recommendedResources={{frontend: {cpuRequest: '100m', cpuLimit: '200m', memoryRequest: '64Mi', memoryLimit: '128Mi'}}} />)
+    expect(screen.getByRole('table', {name: 'Recommended values', hidden: true})).toHaveTextContent('frontend100m200m64Mi128Mi')
+    rerender(<SchemaFields {...props} />)
+    expect(screen.queryByText('Recommended values')).not.toBeInTheDocument()
+  })
+
   it('keeps advanced settings collapsed and submits saved values and resource overrides', () => {
     const schema: JsonSchema = {type: 'object', properties: {
       primaries: {type: 'integer', title: 'Primary shards'},

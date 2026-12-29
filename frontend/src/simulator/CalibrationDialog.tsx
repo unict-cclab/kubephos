@@ -22,6 +22,6 @@ export function CalibrationDialog({cluster, applications, initial, load, minutes
       <NumberField label="Highest load (req/s)" value={high} min={low + 1} max={maxRPS} change={setHigh} />
       <label>Runs<select value={runs} onChange={event => setRuns(Number(event.target.value))}>{Array.from({length: runsLimit}, (_, index) => <option key={index} value={index + 1}>{index + 1} ({(index + 1) * minutes} minutes)</option>)}</select></label>
     </div>
-    <p className="field-hint">Cover the loads you want to simulate. Each run gives the pods other CPU requests: the usual ones, half, and one and a half times.{application.needsIstio && ` Runs of ${application.name} without Istio are left out: new pods would get no requests.`}</p>
+    <p className="field-hint">Cover the loads you want to simulate. Each run gives the pods other CPU requests: the usual ones (100m where there are none), half, and one and a half times.{application.needsIstio && ` Runs of ${application.name} without Istio are left out: new pods would get no requests.`}</p>
   </FormDialog>
 }

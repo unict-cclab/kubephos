@@ -115,7 +115,7 @@ def simulate(request, progress):
             for trial in range(request['trials']):
                 job = {**job, 'progress': os.path.join(folder, f'progress-{index}-{trial}'), 'seed': 100 + trial, 'app': trial if request.get('otherApps') else None,
                        'hours': request['hours'] + cluster.SETTLING / 3600,
-                       **{key: request.get(key) for key in ('load', 'appChanges', 'sharedNodes')}}
+                       **{key: request.get(key) for key in ('load', 'resources', 'appChanges', 'sharedNodes')}}
                 jobs[pool.submit(trials.run, autoscaler['name'], job, environment)] = (index, trial, job['progress'])
         runs = [[None] * request['trials'] for _ in request['autoscalers']]
         waiting = set(jobs)
@@ -173,7 +173,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == '/reference':
             reference = cluster.REFERENCE
-            self.answer(200, {key: reference[key] for key in ('version', 'description', 'hardware', 'coverage', 'validation')})
+            self.answer(200, {key: reference[key] for key in ('version', 'description', 'hardware', 'coverage', 'services', 'validation')})
         else:
             self.answer(404, {'error': 'not found'})
 

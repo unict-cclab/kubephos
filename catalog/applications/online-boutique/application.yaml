@@ -105,6 +105,19 @@ spec:
         script: src/loadgenerator/locustfile.py
         runtimeImage: us-central1-docker.pkg.dev/google-samples/microservices-demo/loadgenerator:v0.10.5
         targetEndpoint: node-proxy-http
+  # Those of the upstream manifests.
+  recommendedResources:
+    adservice: {cpuRequest: 200m, cpuLimit: 300m, memoryRequest: 180Mi, memoryLimit: 300Mi}
+    cartservice: {cpuRequest: 200m, cpuLimit: 300m, memoryRequest: 64Mi, memoryLimit: 128Mi}
+    checkoutservice: &service {cpuRequest: 100m, cpuLimit: 200m, memoryRequest: 64Mi, memoryLimit: 128Mi}
+    currencyservice: *service
+    emailservice: *service
+    frontend: *service
+    paymentservice: *service
+    productcatalogservice: *service
+    recommendationservice: {cpuRequest: 100m, cpuLimit: 200m, memoryRequest: 220Mi, memoryLimit: 450Mi}
+    redis-cart: {cpuRequest: 70m, cpuLimit: 125m, memoryRequest: 200Mi, memoryLimit: 256Mi}
+    shippingservice: *service
   excludeResources:
     - {apiVersion: apps/v1, kind: Deployment, name: loadgenerator}
     - {apiVersion: v1, kind: ServiceAccount, name: loadgenerator}
@@ -287,7 +300,7 @@ spec:
       packageResources:
         x-kubephos-order: 5
         type: boolean
-        title: Use default requests and limits
+        title: Use recommended requests and limits
         description: Start from the CPU and memory requests and limits declared in the upstream Online Boutique manifests. Explicit values below replace only the fields they set.
       cpuRequest:
         x-kubephos-order: 6

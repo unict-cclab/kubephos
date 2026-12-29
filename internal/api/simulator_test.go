@@ -155,9 +155,27 @@ func TestACalibrationDeploysTheApplicationAsItWasLastConfigured(t *testing.T) {
 	}
 }
 
+// bareApplication materializes an application whose only service has no CPU request.
+type bareApplication struct{ manifestOnlyPlugin }
+
+func (bareApplication) Plan(context.Context, json.RawMessage) (domain.Plan, error) {
+	return domain.Plan{Steps: []domain.PlanStep{{}}}, nil
+}
+func (bareApplication) Precheck(context.Context, domain.PlanStep, plugins.Logger) (domain.HealthReport, error) {
+	return domain.HealthReport{Status: domain.HealthHealthy}, nil
+}
+func (bareApplication) Execute(context.Context, domain.PlanStep, plugins.Logger) (json.RawMessage, error) {
+	return json.RawMessage(`{"manifestSet":{"metadata":{"digest":"sha256:x"},"spec":{"content":"kind: Deployment\nmetadata: {name: web}\nspec: {template: {spec: {containers: [{}]}}}\n"}},
+		"workloadTargets":[{"id":"frontend","apiVersion":"apps/v1","kind":"Deployment","name":"web","traits":["scalable"]}]}`), nil
+}
+func (bareApplication) Verify(context.Context, domain.PlanStep, json.RawMessage, plugins.Logger) (domain.HealthReport, error) {
+	return domain.HealthReport{Status: domain.HealthHealthy}, nil
+}
+
 func TestACalibrationIsQueuedWithoutASavedConfiguration(t *testing.T) {
 	s, pool := transferServer(t, "")
-	s.registry = plugins.NewRegistry(manifestOnlyPlugin{hpa.Plugin{}.Manifest()}, manifestOnlyPlugin{loadsession.Plugin{}.Manifest()}, manifestOnlyPlugin{metricscollector.Plugin{}.Manifest()})
+	s.registry = plugins.NewRegistry(manifestOnlyPlugin{hpa.Plugin{}.Manifest()}, manifestOnlyPlugin{loadsession.Plugin{}.Manifest()}, manifestOnlyPlugin{metricscollector.Plugin{}.Manifest()},
+		bareApplication{manifestOnlyPlugin{plugins.Manifest{ID: "inspector", Version: "1", Capabilities: []string{"applications.inspect"}, Schema: json.RawMessage(`{"type":"object"}`)}}})
 	ctx := context.Background()
 	applications, err := catalog.LoadDirectory("../../catalog/applications")
 	if err != nil {
@@ -183,7 +201,7 @@ func TestACalibrationIsQueuedWithoutASavedConfiguration(t *testing.T) {
 		t.Fatalf("%+v", failure)
 	}
 	configuration := configurations[0]
-	if len(configurations) != 1 || !strings.Contains(string(configuration.Definition), `"packageResources":true`) {
+	if len(configurations) != 1 || !strings.Contains(string(configuration.Definition), `"packageResources":true,"resourceOverrides":{"frontend":{"cpuRequest":"100m"}}`) {
 		t.Fatalf("the HPA would have no CPU requests: %+v", configurations)
 	}
 	hash := strings.Repeat("a", 64)
@@ -201,15 +219,16 @@ func TestTheRunsOfACalibrationChangeOnlyTheCPURequests(t *testing.T) {
 		return "---\nkind: Deployment\nmetadata: {name: " + name + "}\nspec: {template: {spec: {containers: [{resources: " + resources + "}]}}}\n"
 	}
 	usual := applicationPreview{
-		Content: workload("web", "{requests: {cpu: 100m, memory: 64Mi}, limits: {cpu: 1}}") + workload("cart", "{requests: {cpu: 0.2}}") + workload("free", "{}") + workload("db", "{requests: {cpu: 1}}"),
+		Content: workload("web", "{requests: {cpu: 100m, memory: 64Mi}, limits: {cpu: 1}}") + workload("cart", "{requests: {cpu: 0.2}}") + workload("free", "{}") + workload("capped", "{limits: {cpu: 400m}}") + workload("db", "{requests: {cpu: 1}}"),
 		WorkloadTargets: []applicationWorkloadPreview{{ID: "front", Kind: "Deployment", Name: "web", Traits: []string{"scalable"}}, {ID: "cart", Kind: "Deployment", Name: "cart", Traits: []string{"scalable"}},
-			{ID: "free", Kind: "Deployment", Name: "free", Traits: []string{"scalable"}}, {ID: "db", Kind: "Deployment", Name: "db", Traits: []string{"stateful"}}},
+			{ID: "free", Kind: "Deployment", Name: "free", Traits: []string{"scalable"}}, {ID: "capped", Kind: "Deployment", Name: "capped", Traits: []string{"scalable"}}, {ID: "db", Kind: "Deployment", Name: "db", Traits: []string{"stateful"}}},
 	}
 	values := map[string]any{"packageResources": true, "resourceOverrides": map[string]any{"front": map[string]any{"memoryRequest": "64Mi"}}}
 	before := string(marshalRaw(values))
 	for share, want := range map[float64]string{
-		.5:  `{"packageResources":true,"resourceOverrides":{"cart":{"cpuRequest":"100m"},"front":{"cpuLimit":"1000m","cpuRequest":"50m","memoryRequest":"64Mi"}}}`,
-		1.5: `{"packageResources":true,"resourceOverrides":{"cart":{"cpuRequest":"300m"},"front":{"cpuLimit":"1500m","cpuRequest":"150m","memoryRequest":"64Mi"}}}`,
+		.5:  `{"packageResources":true,"resourceOverrides":{"capped":{"cpuLimit":"400m","cpuRequest":"200m"},"cart":{"cpuRequest":"100m"},"free":{"cpuRequest":"50m"},"front":{"cpuLimit":"1000m","cpuRequest":"50m","memoryRequest":"64Mi"}}}`,
+		1:   `{"packageResources":true,"resourceOverrides":{"free":{"cpuRequest":"100m"},"front":{"memoryRequest":"64Mi"}}}`,
+		1.5: `{"packageResources":true,"resourceOverrides":{"capped":{"cpuLimit":"600m","cpuRequest":"600m"},"cart":{"cpuRequest":"300m"},"free":{"cpuRequest":"150m"},"front":{"cpuLimit":"1500m","cpuRequest":"150m","memoryRequest":"64Mi"}}}`,
 	} {
 		changed, err := withCPURequests(values, usual, share)
 		if got := string(marshalRaw(changed)); err != nil || got != want {
@@ -219,7 +238,15 @@ func TestTheRunsOfACalibrationChangeOnlyTheCPURequests(t *testing.T) {
 	if after := string(marshalRaw(values)); after != before {
 		t.Fatalf("the settings of the first run changed: %s", after)
 	}
-	if _, err := withCPURequests(values, applicationPreview{Content: workload("web", "{}"), WorkloadTargets: usual.WorkloadTargets}, .5); err == nil {
-		t.Fatal("an application without CPU requests was accepted")
+	if _, err := withCPURequests(values, applicationPreview{Content: workload("db", "{}"), WorkloadTargets: usual.WorkloadTargets}, .5); err == nil {
+		t.Fatal("an application without services that scale was accepted")
+	}
+}
+
+func TestRecommendedResourcesGoToTheSimulatorByWorkload(t *testing.T) {
+	recommended, err := recommendedResources(json.RawMessage(`{"spec":{"interface":{"components":[{"id":"front","workload":{"name":"frontend"}},{"id":"db","workload":{"name":"db"}}]},
+		"recommendedResources":{"front":{"cpuRequest":"0.1","cpuLimit":"1","memoryRequest":"64Mi","memoryLimit":"1Gi"}}}}`))
+	if want := (simulator.Resources{CPURequest: 100, CPULimit: 1000, MemoryRequest: 64, MemoryLimit: 1024}); err != nil || len(recommended) != 1 || recommended["frontend"] != want {
+		t.Fatalf("%+v %v", recommended, err)
 	}
 }
