@@ -27,7 +27,7 @@ export function CalibrationDialog({cluster, applications, initial, load, minutes
     setApplication(applications.find(item => item.id === id)!)
     setPods(undefined)
   }
-  return <FormDialog title="Calibrate the simulator" action="Start the calibration" ready={Boolean(pods)} submit={() => start({clusterId: cluster.id, applicationId: application.id, low, high, runs, ...pods})} close={close}>
+  return <FormDialog title="Calibrate the simulator" action="Start the calibration" progress="Starting…" ready={Boolean(pods)} submit={() => start({clusterId: cluster.id, applicationId: application.id, low, high, runs, ...pods})} close={close}>
     <p>Each run deploys <strong>{application.name}</strong> on <strong>{cluster.name}</strong> and loads it for {minutes} minutes{application.needsIstio && ', with Istio'}. It waits in the queue like any other run.</p>
     <label>Application<select value={application.id} onChange={event => choose(event.target.value)}>{applications.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
     <div className="simulator-fields">

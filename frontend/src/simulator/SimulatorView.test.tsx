@@ -171,13 +171,14 @@ it('keeps, names, filters and deletes the simulations of the history', async () 
 
 it('asks for the data it misses with a real experiment, only if the administrator agrees', async () => {
   let current = state
+  let answer = () => {}
   const lab = {...done.settings, load: {...load, high: 500}, cluster: {id: 'lab', name: 'Lab'}}
   const unknown = {load: 0, nodes: 0, newPods: 0}
   const blind = {...done, settings: lab, result: {...done.result!, autoscalers: done.result!.autoscalers.map(item => ({...item, unknown}))}}
   serve([blind], (path, method) => {
     if (path.endsWith('/calibrations')) {
       current = {...state, profiles: [{clusterId: 'lab', applicationId: 'dev.kubephos.online-boutique', experimentId: 'exp_1', experimentStatus: 'queued'}]}
-      return {experimentIds: ['exp_1']}
+      return new Promise(resolve => {answer = () => resolve({experimentIds: ['exp_1']})})
     }
     if (path.endsWith('/status') && method === 'GET') return current
   })
@@ -197,6 +198,12 @@ it('asks for the data it misses with a real experiment, only if the administrato
   await waitFor(() => expect(calls()).toHaveLength(1))
   expect(JSON.parse(calls()[0][1]!.body as string)).toEqual({clusterId: 'lab', applicationId: 'dev.kubephos.online-boutique', low: 100, high: 500, runs: 3, nodePool: '',
     resources: {frontend: {cpuRequest: 100, cpuLimit: 1000, memoryRequest: 64, memoryLimit: 128}}})
+  const starting = () => screen.queryByRole('dialog', {name: 'Calibrate the simulator', hidden: true})
+  expect(within(starting()!).getByRole('button', {name: 'Starting…', hidden: true})).toBeDisabled()
+  expect(within(starting()!).getByRole('button', {name: 'Cancel', hidden: true})).toBeDisabled()
+  expect(within(starting()!).queryByRole('button', {name: 'Close', hidden: true})).not.toBeInTheDocument()
+  answer()
+  await waitFor(() => expect(starting()).not.toBeInTheDocument())
   await waitFor(() => expect(screen.queryByRole('button', {name: 'Run a calibration'})).not.toBeInTheDocument())
   await press('Back to Simulations')
   await press('New simulation')
