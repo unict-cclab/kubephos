@@ -2,7 +2,7 @@ import {ValidationMessage} from './ValidationMessage'
 import {WizardNavigation} from './WizardReadout'
 import {ErrorFeedback} from './ToastRegion'
 import {ReadoutTable, type ReadoutTableData} from './ReadoutTable'
-import {Children, Fragment, createContext, useContext, useEffect, forwardRef, isValidElement, useId, useRef, useState, type SubmitEvent, type FormHTMLAttributes, type ReactElement, type ReactNode} from 'react'
+import {Children, Fragment, createContext, useContext, useEffect, useLayoutEffect, forwardRef, isValidElement, useId, useRef, useState, type SubmitEvent, type FormHTMLAttributes, type ReactElement, type ReactNode} from 'react'
 import {ActionIcon} from './ActionIcon'
 
 const WizardContext = createContext<{form: HTMLFormElement | null; step: number}>({form: null, step: 0})
@@ -60,6 +60,7 @@ type Props = FormHTMLAttributes<HTMLFormElement> & {children: ReactNode; pending
 export const WizardForm = forwardRef<HTMLFormElement, Props>(function WizardForm({children, pending = false, submitLabel, submitDisabled, onCancel, error, onSubmit, ...props}, forwardedRef) {
   const formRef = useRef<HTMLFormElement>(null)
   const [active, setActive] = useState(0)
+  const [arrival, setArrival] = useState<{step: number; invalid?: HTMLElement}>()
   const id = useId()
   const steps: ReactElement<WizardStepProps>[] = []
   const collect = (nodes: ReactNode) => Children.forEach(nodes, child => {
@@ -71,13 +72,17 @@ export const WizardForm = forwardRef<HTMLFormElement, Props>(function WizardForm
   const current = Math.min(active, Math.max(0, steps.length - 1))
   const move = (next: number, invalid?: HTMLElement) => {
     setActive(next)
-    requestAnimationFrame(() => {
-      const target = invalid ?? formRef.current?.querySelector<HTMLElement>(`[data-wizard-panel="${next}"] h3`)
-      target?.focus({preventScroll: true})
-      formRef.current?.closest('.editor-page')?.scrollIntoView?.({block: 'start', behavior: 'instant'})
-      if (invalid && 'reportValidity' in invalid) (invalid as HTMLInputElement).reportValidity()
-    })
+    setArrival({step: next, invalid})
   }
+  // The focus moves as the step appears: any later, it would leave a field someone is typing in.
+  useLayoutEffect(() => {
+    if (!arrival) return
+    const {step, invalid} = arrival
+    const target = invalid ?? formRef.current?.querySelector<HTMLElement>(`[data-wizard-panel="${step}"] h3`)
+    target?.focus({preventScroll: true})
+    formRef.current?.closest('.editor-page')?.scrollIntoView?.({block: 'start', behavior: 'instant'})
+    if (invalid && 'reportValidity' in invalid) (invalid as HTMLInputElement).reportValidity()
+  }, [arrival])
   const validate = (all: boolean) => {
     const controls = formRef.current?.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(all ? 'input, select, textarea' : `[data-wizard-panel="${current}"] input, [data-wizard-panel="${current}"] select, [data-wizard-panel="${current}"] textarea`)
     const invalid = [...(controls ?? [])].find(control => control.willValidate && !control.validity.valid)

@@ -93,6 +93,21 @@ describe('wizard task flows', () => {
   })
 })
 
+it('never takes the focus back from who is already typing in the new step', async () => {
+  const user = userEvent.setup()
+  const frames: FrameRequestCallback[] = []
+  const frame = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => frames.push(callback))
+  try {
+    render(<WizardForm onCancel={() => {}} submitLabel="Save"><WizardStep title="Name"><label>Name<input /></label></WizardStep><WizardStep title="Network"><label>Gateway<input /></label></WizardStep></WizardForm>)
+    await user.click(screen.getByRole('button', {name: 'Continue'}))
+    const gateway = screen.getByRole('textbox', {name: 'Gateway'})
+    await user.type(gateway, '10.')
+    frames.splice(0).forEach(callback => callback(0))
+    await user.keyboard('0.0.1')
+    expect(gateway).toHaveValue('10.0.0.1')
+  } finally {frame.mockRestore()}
+})
+
 it('keeps member edits when a multi cluster wizard gains another member', async () => {
   const user = userEvent.setup()
   const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
