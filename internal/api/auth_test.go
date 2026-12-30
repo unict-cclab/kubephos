@@ -65,6 +65,9 @@ func TestUserMutationAllowed(t *testing.T) {
 		"/api/v1/catalog/applications/application-1",
 		"/api/v1/kubernetes-clusters/cluster-1/recreate",
 		"/api/v1/kubernetes-clusters/live-dashboard/recreate",
+		"/api/v1/kubernetes-clusters/cluster-1/members/live-dashboard",
+		"/api/v1/kubernetes-clusters/cluster-1%2Flive-dashboard",
+		"/api/v1/catalog/applications/application-1/resolve/resolve",
 		"/api/v1/users",
 	}
 	for _, path := range denied {

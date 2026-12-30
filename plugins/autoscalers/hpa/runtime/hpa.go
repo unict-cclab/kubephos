@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -224,6 +225,9 @@ func (plugin Plugin) Execute(ctx context.Context, step domain.PlanStep, log plug
 	if err != nil {
 		return nil, err
 	}
+	if err := plugin.raiseToMinimum(ctx, cluster, application, binding, input); err != nil {
+		return nil, err
+	}
 	if _, err := plugin.runner().Run(ctx, cluster.Spec.Kubeconfig, manifest, "apply", "-f", "-"); err != nil {
 		return nil, err
 	}
@@ -314,9 +318,50 @@ func (plugin Plugin) ownershipMarker(ctx context.Context, cluster clusterConnect
 	return strings.TrimSpace(value), err
 }
 
-// autoscalerManifest renders one HorizontalPodAutoscaler per target, applying the
-// per-target overrides over the spec settings.
-func autoscalerManifest(input stepInput, application applicationDeployment, binding targetBinding) ([]byte, error) {
+// raiseToMinimum gives every target its minimum replicas and waits for them, so that the
+// traffic never starts while they are still being added.
+func (plugin Plugin) raiseToMinimum(ctx context.Context, cluster clusterConnection, application applicationDeployment, binding targetBinding, input stepInput) error {
+	settings, err := targetSettings(input, binding)
+	if err != nil {
+		return err
+	}
+	run := func(args ...string) (string, error) {
+		return plugin.runner().Run(ctx, cluster.Spec.Kubeconfig, nil, append(args, "-n", application.Spec.Namespace)...)
+	}
+	raised := []string{}
+	for index, target := range binding.Spec.Targets {
+		minimum := settings[index].MinReplicas
+		if minimum == 1 {
+			continue
+		}
+		workload := strings.ToLower(target.Kind) + "/" + target.Name
+		value, err := run("get", workload, "-o", "jsonpath={.spec.replicas}")
+		if err != nil {
+			return err
+		}
+		replicas, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil {
+			return fmt.Errorf("replicas of %s: %w", workload, err)
+		}
+		if replicas >= minimum {
+			continue
+		}
+		if _, err := run("scale", workload, "--replicas="+strconv.Itoa(minimum)); err != nil {
+			return err
+		}
+		raised = append(raised, workload)
+	}
+	for _, workload := range raised {
+		if _, err := run("rollout", "status", workload, "--timeout=5m"); err != nil {
+			return fmt.Errorf("minimum replicas of %s: %w", workload, err)
+		}
+	}
+	return nil
+}
+
+// targetSettings returns the settings of every target, in order: its override, or the
+// spec settings.
+func targetSettings(input stepInput, binding targetBinding) ([]Settings, error) {
 	overrides, err := parseOverrides(input.TargetOverrides)
 	if err != nil {
 		return nil, err
@@ -326,7 +371,7 @@ func autoscalerManifest(input stepInput, application applicationDeployment, bind
 			return nil, fmt.Errorf("autoscaler override target %s is not selected", target)
 		}
 	}
-	documents := make([]string, 0, len(binding.Spec.Targets))
+	values := make([]Settings, 0, len(binding.Spec.Targets))
 	for _, target := range binding.Spec.Targets {
 		settings := input.Settings
 		if override, ok := overrides[target.ID]; ok {
@@ -335,6 +380,20 @@ func autoscalerManifest(input stepInput, application applicationDeployment, bind
 		if err := settings.validate(); err != nil {
 			return nil, fmt.Errorf("autoscaler settings for %s: %w", target.ID, err)
 		}
+		values = append(values, settings)
+	}
+	return values, nil
+}
+
+// autoscalerManifest renders one HorizontalPodAutoscaler per target.
+func autoscalerManifest(input stepInput, application applicationDeployment, binding targetBinding) ([]byte, error) {
+	values, err := targetSettings(input, binding)
+	if err != nil {
+		return nil, err
+	}
+	documents := make([]string, 0, len(binding.Spec.Targets))
+	for index, target := range binding.Spec.Targets {
+		settings := values[index]
 		object := map[string]any{
 			"apiVersion": "autoscaling/v2",
 			"kind":       "HorizontalPodAutoscaler",

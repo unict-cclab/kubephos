@@ -20,6 +20,8 @@ type Host interface {
 	// RunData returns the application of a result and what it holds to calibrate the
 	// simulator, nil when it holds nothing. A Problem tells why the result would mislead it.
 	RunData(ctx context.Context, artifactID string) (string, json.RawMessage, error)
+	// LatestConfiguration is how the users last configured an application, for a cluster.
+	LatestConfiguration(ctx context.Context, clusterID, applicationID string) (LatestConfiguration, error)
 	// StartCalibration queues real experiments, made only for the simulator, and returns the
 	// IDs of those queued, also with an error. Its errors may be Problems.
 	StartCalibration(r *http.Request, runs CalibrationRuns) ([]string, error)
@@ -32,6 +34,10 @@ type Entry struct {
 	Commit string `json:"commit,omitempty"`
 	// NeedsIstio marks an application whose runs teach the simulator only with Istio.
 	NeedsIstio bool `json:"needsIstio,omitempty"`
+	// Recommended are resources to start the pods of each service of an application with.
+	Recommended map[string]Resources `json:"recommended,omitempty"`
+	// Stateful are the services of an application that keep data, such as its databases.
+	Stateful []string `json:"stateful,omitempty"`
 }
 
 // Option is an autoscaler of the Catalog and, when it cannot be simulated, why.
@@ -48,6 +54,15 @@ type Cluster struct {
 	Name     string   `json:"name"`
 	Ready    bool     `json:"ready"`
 	Hardware Hardware `json:"hardware"`
+	// NodePools are the pools that applications can run on.
+	NodePools []string `json:"nodePools"`
+}
+
+// LatestConfiguration is empty when nobody configured the application. Placed tells whether
+// it chooses the nodes of the pods on the cluster.
+type LatestConfiguration struct {
+	Name   string `json:"name"`
+	Placed bool   `json:"placed"`
 }
 
 // CalibrationRuns are experiments that teach a cluster to the simulator: in each one the HPA
@@ -57,8 +72,17 @@ type CalibrationRuns struct {
 	ApplicationID string
 	HPA           HPA
 	Phases        []Phase
-	// CPURequests has, for each run, the CPU requests of the pods as a share of the usual ones.
+	// CPURequests has, for each run, the CPU requests of the pods as a share of the usual
+	// ones, or of a small one for the services that have none.
 	CPURequests []float64
+	// Resources are the usual ones of each service, by workload. Without any, they are those
+	// of the latest configuration.
+	Resources map[string]Resources
+	// NodePool is where the pods run: any pool when it is empty, and where the latest
+	// configuration puts them when it is nil. StatefulNodePool is another one, only for the
+	// stateful services; when it is empty they run with the others.
+	NodePool         *string
+	StatefulNodePool string
 }
 
 // Phase is a load that goes from a rate to another, in requests per second.

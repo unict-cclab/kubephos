@@ -45,6 +45,7 @@ type Profile struct {
 	ClusterID     string          `json:"clusterId"`
 	ApplicationID string          `json:"applicationId"`
 	Profile       json.RawMessage `json:"profile,omitempty"`
+	Services      Services        `json:"services,omitempty"`
 	CalibratedAt  *time.Time      `json:"calibratedAt,omitempty"`
 	// ExperimentID is the latest calibration run asked for from the page, first of those that
 	// have not ended.

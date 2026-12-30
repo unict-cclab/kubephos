@@ -32,10 +32,13 @@ func (*kubephos) Prepare(context.Context, string) (Autoscaler, string, error) {
 	return Autoscaler{Name: "hpa-50", HPA: &HPA{50, 2, 20}}, "abc", nil
 }
 func (*kubephos) Applications(context.Context) ([]Entry, error) {
-	return []Entry{{ID: ReferenceApplication, Name: "Online Boutique"}, {ID: "shop", Name: "Shop"}}, nil
+	return []Entry{{ID: ReferenceApplication, Name: "Online Boutique", Recommended: map[string]Resources{"web": {CPURequest: 100, MemoryRequest: 64}}}, {ID: "shop", Name: "Shop"}}, nil
 }
 func (*kubephos) Clusters(context.Context) ([]Cluster, error) {
-	return []Cluster{{ID: "lab", Name: "Lab", Ready: true, Hardware: Hardware{Nodes: 2, Cores: 12, MemoryGiB: 24}}, {ID: "off", Name: "Off"}}, nil
+	return []Cluster{{ID: "lab", Name: "Lab", Ready: true, Hardware: Hardware{Nodes: 2, Cores: 12, MemoryGiB: 24}, NodePools: []string{"fast", "data"}}, {ID: "off", Name: "Off"}}, nil
+}
+func (*kubephos) LatestConfiguration(_ context.Context, clusterID, applicationID string) (LatestConfiguration, error) {
+	return LatestConfiguration{Name: applicationID + " on " + clusterID, Placed: true}, nil
 }
 func (k *kubephos) RunData(_ context.Context, artifactID string) (string, json.RawMessage, error) {
 	if artifactID == "misleading" {
@@ -82,7 +85,7 @@ func call(s *Service, method, path, body string) *httptest.ResponseRecorder {
 }
 
 func body(cluster, application, autoscalers string) string {
-	return `{"load":{"shape":"wave","low":100,"high":270,"period":20,"spike":8},"hours":2,"trials":4,"appChanges":false,"sharedNodes":true,"otherApps":false,
+	return `{"load":{"shape":"wave","low":100,"high":270,"period":20,"spike":8},"hours":2,"trials":4,"appChanges":false,"sharedNodes":true,"otherApps":false,"resources":{"web":{"cpuRequest":100,"cpuLimit":200,"memoryRequest":64}},
 		"hpa":{"cpuUtilization":70,"minReplicas":1,"maxReplicas":10},"clusterId":"` + cluster + `","applicationId":"` + application + `","autoscalerIds":` + autoscalers + `}`
 }
 
@@ -90,7 +93,7 @@ func TestASimulationTriesCatalogAutoscalersOneAtATime(t *testing.T) {
 	requests, release := make(chan Request, 1), make(chan string)
 	s, pool := newService(t, &kubephos{}, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/reference" {
-			_, _ = w.Write([]byte(`{"description":"real runs"}`))
+			_, _ = w.Write([]byte(`{"description":"real runs","services":{"web":{"request":0.1,"memoryRequest":64,"cpuLoad":[1]}}}`))
 			return
 		}
 		var request Request
@@ -109,13 +112,14 @@ func TestASimulationTriesCatalogAutoscalersOneAtATime(t *testing.T) {
 		Autoscalers  []Option
 		Clusters     []Cluster
 		Applications []Entry
+		Reference    Reference
 	}
-	if w := call(s, "GET", "/status", ""); json.Unmarshal(w.Body.Bytes(), &state) != nil || !state.Available || len(state.Autoscalers) != 2 || len(state.Clusters) != 2 || len(state.Applications) != 2 {
+	if w := call(s, "GET", "/status", ""); json.Unmarshal(w.Body.Bytes(), &state) != nil || !state.Available || len(state.Autoscalers) != 2 || len(state.Clusters) != 2 || len(state.Applications) != 2 || state.Reference.Services["web"].Request != .1 || !state.Applications[0].Recommended["web"].Valid() {
 		t.Fatalf("status %s", w.Body)
 	}
-	valid := body("", ReferenceApplication, `["hpa"]`)
+	valid := body("lab", ReferenceApplication, `["hpa"]`)
 	for _, change := range [][2]string{{`["hpa"]`, `[]`}, {`["hpa"]`, `["image"]`}, {`["hpa"]`, `["hpa","hpa"]`}, {`["hpa"]`, `["missing"]`}, {`"wave"`, `"storm"`}, {`"trials":4`, `"trials":400`},
-		{`"low":100`, `"low":0`}, {`"low":100`, `"low":300`}, {`"high":270`, `"high":1e9`}, {`"period":20`, `"period":1`}, {`"period":20`, `"period":1441`}, {`"hours":2`, `"hours":721`}, {`"spike":8`, `"spike":21`}, {`"clusterId":""`, `"clusterId":"none"`}, {ReferenceApplication, "none"}} {
+		{`"low":100`, `"low":0`}, {`"low":100`, `"low":300`}, {`"high":270`, `"high":1e9`}, {`"period":20`, `"period":1`}, {`"period":20`, `"period":1441`}, {`"hours":2`, `"hours":721`}, {`"spike":8`, `"spike":21`}, {`"cpuRequest":100`, `"cpuRequest":0`}, {`"cpuLimit":200`, `"cpuLimit":50`}, {`"memoryRequest":64`, `"memoryLimit":64`}, {`"clusterId":"lab"`, `"clusterId":""`}, {ReferenceApplication, "none"}} {
 		if w := call(s, "POST", "/simulations", strings.Replace(valid, change[0], change[1], 1)); w.Code != 422 {
 			t.Fatalf("%v: %d %s", change, w.Code, w.Body)
 		}
@@ -151,7 +155,7 @@ func TestASimulationTriesCatalogAutoscalersOneAtATime(t *testing.T) {
 
 	id := start()
 	request := <-requests
-	if len(request.Autoscalers) != 2 || request.Autoscalers[0].Name != comparisonName || *request.Autoscalers[1].HPA != (HPA{50, 2, 20}) || !request.SharedNodes || request.Load.High != 270 {
+	if len(request.Autoscalers) != 2 || request.Autoscalers[0].Name != comparisonName || *request.Autoscalers[1].HPA != (HPA{50, 2, 20}) || !request.SharedNodes || request.Load.High != 270 || request.Resources["web"] != (Resources{100, 200, 64, 0}) {
 		t.Fatalf("request %+v", request)
 	}
 	if w := call(s, "POST", "/simulations", valid); w.Code != 409 {
@@ -410,6 +414,29 @@ func TestACalibrationRunCoversTheLoadAndRunsOnce(t *testing.T) {
 	}
 	if minutes := calibrationMinutes(); minutes != 40 || !slices.ContainsFunc(run.Phases, func(phase Phase) bool { return phase.From == 301 && phase.To == 301 }) {
 		t.Fatalf("%d minutes", minutes)
+	}
+}
+
+func TestACalibrationTakesTheChosenResourcesAndNodes(t *testing.T) {
+	host := &kubephos{}
+	s, _ := newService(t, host, nil)
+	if w := call(s, "GET", "/calibrations/latest-configuration?clusterId=lab&applicationId=shop", ""); w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"name":"shop on lab","placed":true}` {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	ask := func(choices string) int {
+		return call(s, "POST", "/calibrations", `{"clusterId":"lab","applicationId":"shop","low":1,"high":10,"runs":1,`+choices+`}`).Code
+	}
+	for _, choice := range []string{`"nodePool":"slow"`, `"nodePool":"fast","statefulNodePool":"fast"`, `"nodePool":"","statefulNodePool":"data"`, `"statefulNodePool":"data"`} {
+		if code := ask(choice); code != 422 {
+			t.Fatalf("%s: %d", choice, code)
+		}
+	}
+	if ask(`"resources":{"web":{"cpuRequest":200,"cpuLimit":100,"memoryRequest":64}}`) != 422 || len(host.started) != 0 {
+		t.Fatalf("an impossible calibration started: %+v", host.started)
+	}
+	ask(`"nodePool":"fast","statefulNodePool":"data","resources":{"web":{"cpuRequest":100,"cpuLimit":1000,"memoryRequest":64}}`)
+	if run := host.started[0]; *run.NodePool != "fast" || run.StatefulNodePool != "data" || run.Resources["web"] != (Resources{CPURequest: 100, CPULimit: 1000, MemoryRequest: 64}) {
+		t.Fatalf("%+v", run)
 	}
 }
 

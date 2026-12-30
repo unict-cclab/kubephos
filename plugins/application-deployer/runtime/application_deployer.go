@@ -38,6 +38,7 @@ type Plugin struct {
 	Runner            commandRunner
 	StabilityChecks   int
 	StabilityInterval time.Duration
+	BootstrapSettle   time.Duration
 }
 
 type Invocation struct {
@@ -615,8 +616,14 @@ func (plugin Plugin) Verify(ctx context.Context, step domain.PlanStep, raw json.
 	if err := plugin.verifyStableWorkloads(ctx, runner, cluster.Spec.Kubeconfig, input.Namespace, effectiveWorkloads, log); err != nil {
 		return unhealthy(err.Error(), "workloads", "unhealthy"), nil
 	}
-	if err := verifyBootstrapJobs(ctx, runner, cluster.Spec.Kubeconfig, input.Namespace, runtimeManifest, input.PlacementControlName != ""); err != nil {
+	bootstrapped, err := verifyBootstrapJobs(ctx, runner, cluster.Spec.Kubeconfig, input.Namespace, runtimeManifest, input.PlacementControlName != "")
+	if err != nil {
 		return unhealthy(err.Error(), "bootstrap", "unhealthy"), nil
+	}
+	if bootstrapped {
+		if err := plugin.settleBootstrap(ctx, log); err != nil {
+			return domain.HealthReport{}, err
+		}
 	}
 	if input.SchedulerName != "" {
 		if err := verifySchedulerAssignments(ctx, runner, cluster.Spec.Kubeconfig, input.Namespace, effectiveWorkloads, input.SchedulerName, input.SchedulerInclude, input.SchedulerExclude); err != nil {
@@ -1136,12 +1143,17 @@ func nativeTCPEndpoints(endpoints []serviceEndpoint) bool {
 	return true
 }
 
+// bootstrapTimeout covers the longest deadline of the bootstrap Jobs of the Catalog.
+const bootstrapTimeout = 15 * time.Minute
+
 // Explicit bootstrap Jobs gate readiness after pods are running and before any load begins.
-func verifyBootstrapJobs(ctx context.Context, runner commandRunner, kubeconfig, namespace, content string, followChanges ...bool) error {
+// It reports whether the application has any.
+func verifyBootstrapJobs(ctx context.Context, runner commandRunner, kubeconfig, namespace, content string, followChanges ...bool) (bool, error) {
 	resources, err := decodeManifestResources(content)
 	if err != nil {
-		return err
+		return false, err
 	}
+	found := false
 	for _, resource := range resources {
 		if resource["kind"] != "Job" {
 			continue
@@ -1151,16 +1163,35 @@ func verifyBootstrapJobs(ctx context.Context, runner commandRunner, kubeconfig, 
 		if annotations["kubephos.dev/bootstrap"] != "true" {
 			continue
 		}
+		found = true
 		name, _ := metadata["name"].(string)
 		var waitErr error
 		if len(followChanges) > 0 && followChanges[0] {
 			waitErr = waitBootstrapCompletion(ctx, runner, kubeconfig, namespace, name)
 		} else {
-			_, waitErr = runner.Run(ctx, kubeconfig, nil, "wait", "--for=condition=Complete", "job/"+name, "-n", namespace, "--timeout=10m")
+			_, waitErr = runner.Run(ctx, kubeconfig, nil, "wait", "--for=condition=Complete", "job/"+name, "-n", namespace, "--timeout="+bootstrapTimeout.String())
 		}
 		if waitErr != nil {
-			return fmt.Errorf("bootstrap Job %s failed: %w", name, waitErr)
+			return found, fmt.Errorf("bootstrap Job %s failed: %w", name, waitErr)
 		}
 	}
-	return nil
+	return found, nil
+}
+
+// settleBootstrap waits until the CPU spent on the bootstrap leaves the metrics, which
+// cover up to the last minute: an autoscaler started now would scale on it.
+func (plugin Plugin) settleBootstrap(ctx context.Context, log plugins.Logger) error {
+	settle := plugin.BootstrapSettle
+	if settle <= 0 {
+		settle = time.Minute
+	}
+	if err := log("info", fmt.Sprintf("Bootstrap completed; waiting %s for its CPU usage to leave the metrics", settle)); err != nil {
+		return err
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(settle):
+		return nil
+	}
 }

@@ -195,7 +195,7 @@ func livePlacementPatch(obj map[string]any, id string, baseline placement.Worklo
 	for key, value := range baseline.NodeSelector {
 		selector[key] = value
 	}
-	nextSelector, nextTolerations := placement.Effective(control.Settings, id)
+	nextSelector, nextTolerations := effectivePlacement(control.Settings, id, len(baseline.NodeSelector) > 0)
 	for key, value := range nextSelector {
 		if old, exists := baseline.NodeSelector[key]; exists && old != value {
 			return nil, fmt.Errorf("%s requires %s=%s.", id, key, old)

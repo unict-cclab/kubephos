@@ -699,6 +699,8 @@ export interface ApplicationLoadScenario {
   targetEndpoint?: string
 }
 
+export type ServiceResources = Record<'cpuRequest' | 'cpuLimit' | 'memoryRequest' | 'memoryLimit', string>
+
 export interface Application extends ResourceAttributionFields {
   id: string
   reference: string
@@ -714,6 +716,7 @@ export interface Application extends ResourceAttributionFields {
       interface?: {group?: string; components?: ApplicationComponent[]; endpoints?: ApplicationEndpoint[]; loadScenarios?: ApplicationLoadScenario[]}
       valuesSchema?: JsonSchema
       defaults?: Record<string, unknown>
+      recommendedResources?: Record<string, ServiceResources>
     }
   }
   createdAt?: string

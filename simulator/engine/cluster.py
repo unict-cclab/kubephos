@@ -125,14 +125,30 @@ def make_load(load, hours, rng):
     return np.maximum(rps * (1 + noise), 1)
 
 
+def deployment(app, resources):
+    """The cores and the MiB a pod of each service starts with: those of the real runs, or those asked for, in millicores
+    and MiB. Without a CPU limit nothing holds a pod back; autoscalers, which need a number, read twice the request."""
+    request, memory = app['request'].copy(), app['memory_request'].copy()
+    held, limit, memory_limit = 3 * request, 2 * request, 2 * memory
+    for k, name in enumerate(SERVICES):
+        if name in resources:
+            asked = resources[name]
+            request[k], memory[k] = asked['cpuRequest'] / 1000, asked['memoryRequest']
+            held[k] = asked['cpuLimit'] / 1000 if asked.get('cpuLimit') else np.inf
+            limit[k] = held[k] if asked.get('cpuLimit') else 2 * request[k]
+            memory_limit[k] = asked.get('memoryLimit') or 2 * memory[k]
+    return {'request': request, 'held': held, 'limit': limit, 'memory_request': memory, 'memory_limit': memory_limit}
+
+
 class Cluster:
-    def __init__(self, app, load, rng):
+    def __init__(self, app, load, rng, resources=None):
         self.app, self.load, self.rng = app, load, rng
+        self.deployment = deployment(app, resources or {})
         self.t = 0
         self.pods = [[(-999.0, -999.0)] for _ in SERVICES]   # (born, ready) of each pod
-        self.request = app['request'].copy()
-        self.limit = 3 * app['request']
-        self.memory_request = app['memory_request'].copy()
+        self.request = self.deployment['request'].copy()
+        self.limit = self.deployment['held'].copy()
+        self.memory_request = self.deployment['memory_request'].copy()
         self.more_cpu = np.ones(N)         # services that became heavier halfway
         self.neighbours = 0.0              # cores other workloads use on the same nodes
         self.noise_cpu, self.noise_wait, self.noise_node = np.zeros(N), np.zeros(N), 0.0
@@ -285,7 +301,7 @@ class RepositoryAutoscaler:
             self.hpa.act(cluster)
         if cluster.t < self.next:
             return
-        app = cluster.app
+        app, deployed = cluster.app, cluster.deployment
         cpu, waiting, ms, slow = cluster.read(CPU_SAMPLES, 3)
         slow_calls = slow * column('requestShare') * cluster.load[min(cluster.t // STEP, len(cluster.load) - 1)]
         ready, count = cluster.ready(), cluster.count()
@@ -294,9 +310,9 @@ class RepositoryAutoscaler:
             'replicas': int(ready[k]), 'cpu': float(cpu[k]), 'cpu_waiting': float(waiting[k]),
             'latency': None if np.isnan(ms[k]) else float(ms[k]),
             'slow_calls': None if np.isnan(ms[k]) else float(slow_calls[k]),
-            'cpu_request': float(app['request'][k]), 'cpu_limit': float(2 * app['request'][k]),
-            'memory': float(memory[k]), 'memory_request': float(app['memory_request'][k]),
-            'memory_limit': float(2 * app['memory_request'][k])} for k, name in enumerate(SERVICES)}
+            'cpu_request': float(deployed['request'][k]), 'cpu_limit': float(deployed['limit'][k]),
+            'memory': float(memory[k]), 'memory_request': float(deployed['memory_request'][k]),
+            'memory_limit': float(deployed['memory_limit'][k])} for k, name in enumerate(SERVICES)}
         node = {'free_cores': max(0.0, NODES['reservableCores'] - float((count * cluster.request).sum()))}
         answer = self.decide(services, node, cluster.t)
         if not isinstance(answer, dict):
@@ -335,7 +351,8 @@ def simulate(job, progress=lambda: None):
     np.random.seed(seed + 7)   # the choices of an autoscaler that explores
     app = application() if job.get('app') is None else random_app(job['app'])
     end = int(job['hours'] * 3600)
-    cluster = Cluster(app, make_load(job['load'], job['hours'], rng), rng)
+    resources = job.get('resources') if job.get('app') is None else None   # an invented application has its own
+    cluster = Cluster(app, make_load(job['load'], job['hours'], rng), rng, resources)
     if 'folder' in job:
         autoscaler = RepositoryAutoscaler(job['folder'], job['interval'], HPA(job['hpa']))
     else:

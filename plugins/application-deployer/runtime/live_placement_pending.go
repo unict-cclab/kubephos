@@ -142,7 +142,7 @@ func pendingJobReplacement(obj map[string]any, patch []map[string]any, namespace
 func positiveCount(value any) bool { number, ok := value.(float64); return ok && number > 0 }
 
 func waitBootstrapCompletion(ctx context.Context, runner commandRunner, kubeconfig, namespace, name string) error {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, bootstrapTimeout)
 	defer cancel()
 	deadline, _ := ctx.Deadline()
 	for {

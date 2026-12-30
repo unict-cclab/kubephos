@@ -2,14 +2,16 @@ import {ValidatedInput} from './ValidatedInput'
 import {standardFieldLabel} from '../fieldLabels'
 import {ResourceAction} from './ResourceAction'
 import {useEffect, useRef, useState} from 'react'
-import type {Application, ApplicationComponent, Artifact, Connection, Credential, JsonSchema, SchemaProperty} from '../types'
+import type {Application, ApplicationComponent, Artifact, Connection, Credential, JsonSchema, SchemaProperty, ServiceResources} from '../types'
 import {humanize} from '../lib'
+import {RecommendedResources} from './RecommendedResources'
 import {ServiceResourceEditor, serviceResourceFields} from './ServiceResourceEditor'
 
 interface SchemaFieldsProps {
   schema: JsonSchema
   layout?: 'network' | 'inline'
   serviceTargets?: ApplicationComponent[]
+  recommendedResources?: Record<string, ServiceResources>
   onValuesChange?: () => void
   prefix?: string
   values?: Record<string, unknown>
@@ -20,17 +22,17 @@ interface SchemaFieldsProps {
   credentials: Credential[]
 }
 
-export function SchemaFields({schema, prefix = 'schema', values = {}, suggestions, applications, artifacts, connections, credentials, onValuesChange, serviceTargets, layout}: SchemaFieldsProps) {
+export function SchemaFields({schema, prefix = 'schema', values = {}, suggestions, applications, artifacts, connections, credentials, onValuesChange, serviceTargets, recommendedResources, layout}: SchemaFieldsProps) {
 	const initialValues = schemaValues(schema, values, applications)
   const signature = JSON.stringify({schema, initialValues})
-  return <SchemaFieldSet layout={layout} key={signature} schema={schema} prefix={prefix} initialValues={initialValues} suggestions={suggestions} applications={applications} artifacts={artifacts} connections={connections} credentials={credentials} onValuesChange={onValuesChange} serviceTargets={serviceTargets} />
+  return <SchemaFieldSet layout={layout} key={signature} schema={schema} prefix={prefix} initialValues={initialValues} suggestions={suggestions} applications={applications} artifacts={artifacts} connections={connections} credentials={credentials} onValuesChange={onValuesChange} serviceTargets={serviceTargets} recommendedResources={recommendedResources} />
 }
 
 interface SchemaFieldSetProps extends Omit<SchemaFieldsProps, 'values'> {
   initialValues: Record<string, unknown>
 }
 
-function SchemaFieldSet({schema, prefix = 'schema', initialValues, suggestions, applications, artifacts, connections, credentials, onValuesChange, serviceTargets, layout}: SchemaFieldSetProps) {
+function SchemaFieldSet({schema, prefix = 'schema', initialValues, suggestions, applications, artifacts, connections, credentials, onValuesChange, serviceTargets, recommendedResources, layout}: SchemaFieldSetProps) {
   const required = new Set(schema.required ?? [])
   const [currentValues, setCurrentValues] = useState<Record<string, unknown>>(initialValues)
   const touched = useRef(new Set<string>())
@@ -63,6 +65,7 @@ function SchemaFieldSet({schema, prefix = 'schema', initialValues, suggestions, 
   const advancedFields = fields.filter(([, property]) => property['x-kubephos-advanced'])
   return <div className={`schema-fields${layout ? ` schema-fields-${layout}` : ''}`}>
     {fields.filter(([, property]) => !property['x-kubephos-advanced']).map(renderField)}
+    {recommendedResources && schema.properties?.packageResources && <RecommendedResources resources={recommendedResources} />}
     {!advancedResources && resourceEditor}
     {(advancedFields.length > 0 || advancedResources) && <details className="schema-advanced wide">
       <summary>Advanced settings</summary>

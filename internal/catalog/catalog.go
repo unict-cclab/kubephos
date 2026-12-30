@@ -22,6 +22,7 @@ import (
 
 	"kubephos.dev/kubephos/internal/domain"
 	"kubephos.dev/kubephos/internal/schema"
+	"kubephos.dev/kubephos/internal/workloadresources"
 )
 
 const maxDescriptorBytes = 512 * 1024
@@ -60,6 +61,16 @@ type Spec struct {
 	StorageClassMappings []StorageClassMapping `json:"storageClassMappings,omitempty" yaml:"storageClassMappings,omitempty"`
 	ImageMappings        []ImageMapping        `json:"imageMappings,omitempty" yaml:"imageMappings,omitempty"`
 	Overlays             []Overlay             `json:"overlays,omitempty" yaml:"overlays,omitempty"`
+	// RecommendedResources are the CPU and memory of a pod of each component when the
+	// packageResources setting keeps those of the package, to show before a run.
+	RecommendedResources map[string]Resources `json:"recommendedResources,omitempty" yaml:"recommendedResources,omitempty"`
+}
+
+type Resources struct {
+	CPURequest    string `json:"cpuRequest" yaml:"cpuRequest"`
+	CPULimit      string `json:"cpuLimit" yaml:"cpuLimit"`
+	MemoryRequest string `json:"memoryRequest" yaml:"memoryRequest"`
+	MemoryLimit   string `json:"memoryLimit" yaml:"memoryLimit"`
 }
 
 type Package struct {
@@ -71,6 +82,8 @@ type Package struct {
 	Reference             string   `json:"reference,omitempty" yaml:"reference,omitempty"`
 	Entrypoint            string   `json:"entrypoint,omitempty" yaml:"entrypoint,omitempty"`
 	AdditionalEntrypoints []string `json:"additionalEntrypoints,omitempty" yaml:"additionalEntrypoints,omitempty"`
+	// Values override the chart values files of a helm package.
+	Values map[string]any `json:"values,omitempty" yaml:"values,omitempty"`
 }
 
 type Interface struct {
@@ -319,6 +332,14 @@ func validate(descriptor Descriptor, origin string) error {
 	}
 	if err := validateComponentTopology(descriptor.Spec.Interface.Components, componentIDs); err != nil {
 		return err
+	}
+	for id, resources := range descriptor.Spec.RecommendedResources {
+		if !componentIDs[id] {
+			return fmt.Errorf("spec.recommendedResources.%s is not a component", id)
+		}
+		if _, err := workloadresources.Build(map[string]any{"cpuRequest": resources.CPURequest, "cpuLimit": resources.CPULimit, "memoryRequest": resources.MemoryRequest, "memoryLimit": resources.MemoryLimit}); err != nil {
+			return fmt.Errorf("spec.recommendedResources.%s: %w", id, err)
+		}
 	}
 	endpointIDs := map[string]bool{}
 	for position, endpoint := range descriptor.Spec.Interface.Endpoints {
@@ -616,6 +637,9 @@ func validatePackage(value Package, origin string) error {
 	formats := map[string]bool{"plain-yaml": true, "kustomize": true, "helm": true}
 	if !formats[value.Format] {
 		return errors.New("spec.package.format must be plain-yaml, kustomize or helm")
+	}
+	if len(value.Values) != 0 && value.Format != "helm" {
+		return errors.New("spec.package.values requires the helm format")
 	}
 	switch value.Type {
 	case "git":

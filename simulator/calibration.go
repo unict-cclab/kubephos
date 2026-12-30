@@ -34,9 +34,9 @@ var calibrationPhases = []Phase{{0, 0, 4}, {0, 1, 8}, {1, 1, 4}, {0, 0, 6}, {1, 
 var calibrationHPA = HPA{CPUUtilization: 70, MinReplicas: 1, MaxReplicas: 15}
 
 // calibrationRequests are the CPU requests of the pods in each run, as a share of those the
-// application is deployed with. The first run changes nothing. The others give the same load
-// to many small pods and to a few big ones: they tell what a pod costs from what the load
-// does, and what an autoscaler that changes the requests will find.
+// application is deployed with, or of a small one when it has none. The runs after the first
+// give the same load to many small pods and to a few big ones: they tell what a pod costs from
+// what the load does, and what an autoscaler that changes the requests will find.
 var calibrationRequests = [calibrationRuns]float64{1, 0.5, 1.5}
 
 // calibrationMinutes is how long the load of one run of a calibration lasts.
@@ -183,20 +183,45 @@ func summary(profile json.RawMessage) json.RawMessage {
 	return raw(read)
 }
 
+// servicesOf are the services of a profile, nil when it cannot be read.
+func servicesOf(profile json.RawMessage) Services {
+	var read struct{ Services Services }
+	if len(profile) == 0 || json.Unmarshal(profile, &read) != nil {
+		return nil
+	}
+	return read.Services
+}
+
+// latestConfiguration tells the page what a calibration can start from.
+func (s *Service) latestConfiguration(w http.ResponseWriter, r *http.Request) {
+	latest, err := s.host.LatestConfiguration(r.Context(), r.URL.Query().Get("clusterId"), r.URL.Query().Get("applicationId"))
+	if err != nil {
+		fail(w, err, "Could not read the latest configuration.")
+		return
+	}
+	reply(w, http.StatusOK, latest)
+}
+
+// calibrationInput is what the page asks for. The last three are as in CalibrationRuns.
+type calibrationInput struct {
+	ClusterID        string               `json:"clusterId"`
+	ApplicationID    string               `json:"applicationId"`
+	Low              float64              `json:"low"`
+	High             float64              `json:"high"`
+	Runs             int                  `json:"runs"`
+	Resources        map[string]Resources `json:"resources"`
+	NodePool         *string              `json:"nodePool"`
+	StatefulNodePool string               `json:"statefulNodePool"`
+}
+
 // startCalibration runs, on the chosen cluster, an experiment made only to teach it to the
 // simulator. The administrator agreed to it in the page.
 func (s *Service) startCalibration(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		ClusterID     string  `json:"clusterId"`
-		ApplicationID string  `json:"applicationId"`
-		Low           float64 `json:"low"`
-		High          float64 `json:"high"`
-		Runs          int     `json:"runs"`
-	}
+	var input calibrationInput
 	if !decode(w, r, &input) {
 		return
 	}
-	experimentIDs, err := s.queueCalibration(r, input.ClusterID, input.ApplicationID, input.Low, input.High, input.Runs)
+	experimentIDs, err := s.queueCalibration(r, input)
 	// Those queued before an error run anyway.
 	for _, experimentID := range experimentIDs {
 		if err := s.store.recordCalibration(r.Context(), input.ClusterID, input.ApplicationID, experimentID); err != nil {
@@ -211,25 +236,35 @@ func (s *Service) startCalibration(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusAccepted, map[string][]string{"experimentIds": experimentIDs})
 }
 
-func (s *Service) queueCalibration(r *http.Request, clusterID, applicationID string, low, high float64, runs int) ([]string, error) {
-	if !(low >= 1 && high > low && high <= maxRPS) || runs < 1 || runs > calibrationRuns {
+func (s *Service) queueCalibration(r *http.Request, input calibrationInput) ([]string, error) {
+	low, high := input.Low, input.High
+	if !(low >= 1 && high > low && high <= maxRPS) || input.Runs < 1 || input.Runs > calibrationRuns {
 		return nil, refused(fmt.Sprintf("Choose a load whose highest rate is above the lowest, and from 1 to %d runs.", calibrationRuns))
 	}
-	cluster, err := s.cluster(r.Context(), clusterID)
+	if message := invalidResources(input.Resources); message != "" {
+		return nil, refused(message)
+	}
+	cluster, err := s.cluster(r.Context(), input.ClusterID)
 	if err != nil {
 		return nil, err
 	}
 	if !cluster.Ready {
 		return nil, Problem{http.StatusConflict, "cluster_not_ready", "The cluster must be ready."}
 	}
-	profile, err := s.store.profile(r.Context(), clusterID, applicationID)
+	if input.NodePool != nil && *input.NodePool != "" && !slices.Contains(cluster.NodePools, *input.NodePool) {
+		return nil, refused("Choose a node pool of the cluster.")
+	}
+	if stateful := input.StatefulNodePool; stateful != "" && (input.NodePool == nil || *input.NodePool == "" || *input.NodePool == stateful || !slices.Contains(cluster.NodePools, stateful)) {
+		return nil, refused("Choose two different node pools of the cluster, one for the microservices and one for the stateful services.")
+	}
+	profile, err := s.store.profile(r.Context(), input.ClusterID, input.ApplicationID)
 	if err != nil {
 		return nil, err
 	}
 	if profile.calibrating() {
 		return nil, Problem{http.StatusConflict, "calibration_running", "A calibration of this cluster is already running."}
 	}
-	calibration := CalibrationRuns{Cluster: cluster, ApplicationID: applicationID, HPA: calibrationHPA, CPURequests: calibrationRequests[:runs]}
+	calibration := CalibrationRuns{Cluster: cluster, ApplicationID: input.ApplicationID, HPA: calibrationHPA, CPURequests: calibrationRequests[:input.Runs], Resources: input.Resources, NodePool: input.NodePool, StatefulNodePool: input.StatefulNodePool}
 	for _, phase := range calibrationPhases {
 		calibration.Phases = append(calibration.Phases, Phase{From: math.Round(low + (high-low)*phase.From), To: math.Round(low + (high-low)*phase.To), Minutes: phase.Minutes})
 	}

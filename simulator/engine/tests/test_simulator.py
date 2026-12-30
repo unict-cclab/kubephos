@@ -58,6 +58,18 @@ class ClusterTests(unittest.TestCase):
         fixed = cluster.simulate({'seed': 1, 'hours': 2, 'load': WAVE, 'hpa': {**HPA, 'minReplicas': 2, 'maxReplicas': 2}})
         self.assertEqual({service['pods'] for service in fixed['services']}, {2})
 
+    def test_pods_start_with_the_resources_asked_for(self):
+        run = lambda **resources: cluster.simulate({'seed': 1, 'hours': 2, 'load': WAVE, 'hpa': HPA, 'resources': resources})
+        asked = {'cpuRequest': 200, 'cpuLimit': 400, 'memoryRequest': 256}
+        usual, bigger = run(), run(frontend=asked, unknown=asked)
+        self.assertEqual([service['cpuRequest'] for service in bigger['services'][:2]], [0.2, usual['services'][1]['cpuRequest']])
+        self.assertLess(bigger['services'][0]['pods'], usual['services'][0]['pods'])
+        tight = run(**{name: {'cpuRequest': 100, 'cpuLimit': 100, 'memoryRequest': 64} for name in cluster.SERVICES})
+        free = run(**{name: {'cpuRequest': 100, 'memoryRequest': 64} for name in cluster.SERVICES})
+        self.assertGreater(tight['slow'], free['slow'])
+        start = cluster.deployment(cluster.application(), {'frontend': {'cpuRequest': 50, 'memoryRequest': 32, 'memoryLimit': 48}})
+        self.assertEqual([float(start[key][0]) for key in ('request', 'held', 'limit', 'memory_request', 'memory_limit')], [.05, np.inf, .1, 32, 48])
+
     def test_an_invalid_decision_is_refused(self):
         for key, value in (('replicas', -1), ('cpu_request', float('nan')), ('cpu_limit', '1'), ('speed', 1)):
             with self.assertRaises(ValueError):

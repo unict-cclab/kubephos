@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -56,6 +57,24 @@ spec:
   defaults:
     replicas: 1
 `
+
+func TestRecommendedResourcesAreValidAndOfAComponent(t *testing.T) {
+	apps, err := LoadDirectory("../../catalog/applications")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := slices.IndexFunc(apps, func(app domain.CatalogApplication) bool { return app.ID == "dev.kubephos.social-network" })
+	for name, change := range map[string][2]string{
+		"unknown component":   {`"recommendedResources":{`, `"recommendedResources":{"missing":{"cpuRequest":"100m"},`},
+		"invalid quantity":    {`"cpuLimit":"800m"`, `"cpuLimit":"many"`},
+		"limit under request": {`"cpuLimit":"800m"`, `"cpuLimit":"1m"`},
+	} {
+		raw := strings.Replace(string(apps[at].Descriptor), change[0], change[1], 1)
+		if _, err := Parse([]byte(raw), "built-in"); err == nil || !strings.Contains(err.Error(), "recommendedResources") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
 
 func TestCatalogComputeResourcesAreOptionalWithoutDefaults(t *testing.T) {
 	apps, err := LoadDirectory("../../catalog/applications")
@@ -331,14 +350,14 @@ func TestBuiltInCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(applications) != 7 {
+	if len(applications) != 8 {
 		t.Fatalf("unexpected built-in catalog: %#v", applications)
 	}
 	byID := map[string]domain.CatalogApplication{}
 	for _, application := range applications {
 		byID[application.ID] = application
 	}
-	for _, applicationID := range []string{"dev.kubephos.bank-of-anthos", "dev.kubephos.bookinfo", "dev.kubephos.mubench", "dev.kubephos.localai", "dev.kubephos.online-boutique", "dev.kubephos.train-ticket", "dev.kubephos.redis-cluster"} {
+	for _, applicationID := range []string{"dev.kubephos.bank-of-anthos", "dev.kubephos.bookinfo", "dev.kubephos.mubench", "dev.kubephos.localai", "dev.kubephos.online-boutique", "dev.kubephos.train-ticket", "dev.kubephos.social-network", "dev.kubephos.redis-cluster"} {
 		if byID[applicationID].ID == "" {
 			t.Fatalf("built-in application %s is missing", applicationID)
 		}
@@ -374,6 +393,12 @@ func TestBuiltInCatalog(t *testing.T) {
 	}
 	if len(descriptor.Spec.Interface.Components) != 64 || descriptor.Spec.Interface.Group != "train-ticket" || len(descriptor.Spec.Package.AdditionalEntrypoints) != 2 || len(descriptor.Spec.StorageClassMappings) != 1 || len(descriptor.Spec.ImageMappings) != 1 {
 		t.Fatalf("train ticket contract is incomplete: %#v", descriptor.Spec)
+	}
+	if err := json.Unmarshal(byID["dev.kubephos.social-network"].Descriptor, &descriptor); err != nil {
+		t.Fatal(err)
+	}
+	if len(descriptor.Spec.Interface.Components) != 28 || descriptor.Spec.Interface.Group != "social-network" || descriptor.Spec.Package.Format != "helm" || len(descriptor.Spec.Package.Values) == 0 || len(descriptor.Spec.AdditionalManifests) != 2 || len(descriptor.Spec.ImageMappings) != 3 {
+		t.Fatalf("social network contract is incomplete: %#v", descriptor.Spec)
 	}
 }
 

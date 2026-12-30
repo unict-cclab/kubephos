@@ -8,7 +8,7 @@ administrators see it. It simulates autoscalers only: schedulers are not support
 
 It is a beta version: use it to choose between autoscalers and to discard those that do
 badly, and confirm with a real run. Every result says how far to trust it, and why. Against
-the real runs of the reference cluster it recognizes the versions that do much worse than the
+the real runs it was built on it recognizes the versions that do much worse than the
 others, but it is optimistic, a little about the latest ones and a lot about the worst run: do
 not read its numbers as exact predictions.
 
@@ -54,7 +54,7 @@ milliseconds the service takes for a request, without those spent waiting for th
 it calls, or `None` when Istio does not measure it; `slow_calls`, the calls it answers in over
 half a second, for each second, without those slowed by the services it calls, or `None` when
 Istio does not measure it;
-`cpu_request` and `cpu_limit`, in cores, `memory_request` and `memory_limit`, in MiB, of the
+`cpu_request` and `cpu_limit`, in cores (twice the request when a pod has no limit), `memory_request` and `memory_limit`, in MiB, of the
 Deployment; `memory`, the MiB its largest pod uses. CPU metrics are late by about a
 minute, as those of Prometheus are. `node` holds `free_cores`, what pods can still
 reserve, and `seconds` is the time since the start.
@@ -74,12 +74,15 @@ Every cluster performs in its own way, so the simulator keeps a **profile** for 
 and application: how much CPU each service uses at every load, what a new pod costs, how
 work waits as nodes fill up, and how many requests that slows down. The latency of the
 services, and how much they suffer from too many requests per pod, are not learned yet: they
-are those of Online Boutique on the reference cluster, and other services have neither.
+are those of Online Boutique on the cluster the model was built on, and other services have neither.
 
 - **The first calibration is a run made for it.** **Calibrate**, in the **Calibration** tab, says where it runs, over which
   loads and for how long (40 minutes a run, up to three runs), and starts only if you agree. It
   deploys the application as its latest configuration does, or with its defaults, and
-  scales it with an HPA of 1 to 15 replicas. It adds no configuration to those of the users.
+  scales it with an HPA of 1 to 15 replicas. You choose the CPU and memory of the pods and the nodes they run on:
+  the recommended resources have a CPU limit of at least 1000m, since a pod held back teaches nothing. The
+  stateful services, such as databases and caches, can have a node pool of their own. Use the nodes of your
+  experiments: runs on different nodes do not add up. It adds no configuration to those of the users.
 - **Its runs differ in the CPU requests of the pods:** the usual ones, half of them, and one and
   a half times as much. The same load then meets many small pods or a few big ones, which
   tells the cost of a pod from that of the load, and what changing the requests does. Limits
@@ -101,13 +104,28 @@ are those of Online Boutique on the reference cluster, and other services have n
   from the saved runs, by itself. Where those runs no longer exist, the **Calibration** tab
   says **Out of date**: calibrate again. Meanwhile the cluster counts as one without runs.
 - **A cluster without runs** can be simulated with Online Boutique only: the simulator
-  adapts the reference cluster (`engine/reference.json`) to the size of its nodes.
+  adapts the cluster it was built on (`engine/reference.json`) to the size of its nodes.
 
 **It knows what it does not know.** Each result has a confidence, with its reasons: the
 cluster was never calibrated, the profile predicts its own runs badly, or the simulation met
 loads, crowded nodes, new pods or CPU use that no real run showed.
 
 Calibrating again, or an experiment with the missing load, fills the gaps.
+
+## CPU and memory
+
+The pods start with the requests of the real runs. **CPU and memory**, in a new simulation, changes
+them, with their limits:
+
+- **Recommended** takes the defaults of the application, `recommendedResources` in its Catalog
+  descriptor: those of the upstream manifests for Online Boutique, and of the DeathStarBench
+  chart for Social Network. The configurations of the experiments suggest the same ones.
+- **Custom** sets each service, or all of them at once. Without a CPU limit nothing holds a pod back.
+
+Only the services an autoscaler can scale are there: databases stay as in the real runs. A CPU
+limit slows the requests down when a pod reaches it. A memory limit is only told to the
+autoscaler: the model does not restart pods that run out of memory. An autoscaler may change all
+of them during the simulation, except the memory limit.
 
 ## Loads
 

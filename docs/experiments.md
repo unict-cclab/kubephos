@@ -114,6 +114,11 @@ minimum >= 0 and maximum > minimum. Period and phase offset retain their meaning
 Existing baseline/amplitude profiles keep their original curve until their range
 is edited.
 
+Autoscalers and deschedulers start once the application is ready, before the load.
+When an application loads its own data first, as Social Network does with its social
+graph, KubePhos also waits one minute after the loading, so that an autoscaler does not
+scale on it.
+
 While a run waits for its workloads, a pod the scheduler rejects on every node
 ends the wait early instead of after the ten-minute readiness timeout. Placement
 constraints that no node satisfies (node selector, affinity, taints) fail the run

@@ -45,7 +45,7 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 			writeError(response, http.StatusForbidden, "csrf_rejected", "The request security token is missing or invalid.")
 			return
 		}
-		if mutating(request.Method) && request.URL.Path != "/api/v1/auth/logout" && session.User.Role != "admin" && !userMutationAllowed(request.URL.Path) {
+		if mutating(request.Method) && request.URL.Path != "/api/v1/auth/logout" && session.User.Role != "admin" && !userMutationAllowed(request.URL.EscapedPath()) {
 			s.auditAuthenticationRejection(request, http.StatusForbidden)
 			writeError(response, http.StatusForbidden, "permission_denied", "Administrator access is required.")
 			return
@@ -55,7 +55,7 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 			writeError(response, http.StatusForbidden, "permission_denied", "Administrator access is required.")
 			return
 		}
-		if request.Method == http.MethodGet && session.User.Role != "admin" && adminReadPath(request.URL.Path) {
+		if !mutating(request.Method) && session.User.Role != "admin" && adminReadPath(request.URL.Path) {
 			s.auditAuthenticationRejection(request, http.StatusForbidden)
 			writeError(response, http.StatusForbidden, "permission_denied", "Administrator access is required.")
 			return
@@ -77,6 +77,7 @@ func adminReadPath(path string) bool {
 	return strings.HasSuffix(path, "/kubeconfig") || strings.HasSuffix(path, "/access") || strings.HasSuffix(path, "/ssh-key")
 }
 
+// The path is the escaped one, which the router reads: an escaped slash separates nothing.
 func userMutationAllowed(path string) bool {
 	// Members send requests to administrators and may edit or resolve their own;
 	// the handlers keep replying, reopening and deleting administrator-only.
@@ -90,8 +91,15 @@ func userMutationAllowed(path string) bool {
 		path == "/api/v1/experiment-suites" ||
 		strings.HasPrefix(path, "/api/v1/experiments") ||
 		// Opening the live dashboard installs it in Grafana; the handler checks cluster assignment.
-		strings.HasPrefix(path, "/api/v1/kubernetes-clusters/") && strings.HasSuffix(path, "/live-dashboard") ||
-		strings.HasPrefix(path, "/api/v1/catalog/applications/") && strings.HasSuffix(path, "/resolve")
+		actionPath(path, "/api/v1/kubernetes-clusters/", "/live-dashboard") ||
+		actionPath(path, "/api/v1/catalog/applications/", "/resolve")
+}
+
+// actionPath tells whether the path is this action of one resource, and nothing below it.
+func actionPath(path, collection, action string) bool {
+	id, found := strings.CutPrefix(path, collection)
+	id, ends := strings.CutSuffix(id, action)
+	return found && ends && id != "" && !strings.Contains(id, "/")
 }
 
 func (s *Server) auditAuthenticationRejection(request *http.Request, status int) {

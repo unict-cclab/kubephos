@@ -49,7 +49,7 @@ type Hardware struct {
 }
 
 // World is what a simulation imitates: the profile of a cluster, or its hardware when it
-// has none; empty for the reference cluster.
+// has none.
 type World struct {
 	Profile  json.RawMessage `json:"profile,omitempty"`
 	Hardware *Hardware       `json:"hardware,omitempty"`
@@ -76,6 +76,22 @@ type Autoscaler struct {
 	Interval    int               `json:"interval,omitempty"`
 }
 
+// Resources are those of a pod, in millicores and MiB. A limit of 0 is no limit.
+type Resources struct {
+	CPURequest    int `json:"cpuRequest"`
+	CPULimit      int `json:"cpuLimit,omitempty"`
+	MemoryRequest int `json:"memoryRequest"`
+	MemoryLimit   int `json:"memoryLimit,omitempty"`
+}
+
+// Valid tells whether Kubernetes would take them, within sensible bounds.
+func (r Resources) Valid() bool {
+	valid := func(request, limit, most int) bool {
+		return request >= 1 && request <= most && (limit == 0 || limit >= request && limit <= most)
+	}
+	return valid(r.CPURequest, r.CPULimit, 1_000_000) && valid(r.MemoryRequest, r.MemoryLimit, 10_000_000)
+}
+
 // Conditions are what every autoscaler of a simulation faces.
 type Conditions struct {
 	Load   Load `json:"load"`
@@ -88,6 +104,9 @@ type Conditions struct {
 	OtherApps   bool `json:"otherApps"`
 	// HPA is what the autoscalers are compared with.
 	HPA HPA `json:"hpa"`
+	// Resources are those the pods of each service start with. A service left out keeps those
+	// of the real runs.
+	Resources map[string]Resources `json:"resources,omitempty"`
 }
 
 type Request struct {
@@ -148,6 +167,14 @@ type ServiceUse struct {
 	Utilization float64 `json:"utilization"`
 }
 
+// Services are the cores and the MiB the pods of each service had in the real runs. Memory is
+// what the largest one used.
+type Services map[string]struct {
+	Request       float64 `json:"request"`
+	MemoryRequest float64 `json:"memoryRequest"`
+	Memory        float64 `json:"memory"`
+}
+
 // Reference is the cluster the model is calibrated on, and how close it gets to it.
 type Reference struct {
 	// Version is that of the model. The numbers of a profile of another version mean something else.
@@ -155,6 +182,7 @@ type Reference struct {
 	Description string          `json:"description"`
 	Hardware    Hardware        `json:"hardware"`
 	Coverage    json.RawMessage `json:"coverage"`
+	Services    Services        `json:"services"`
 	Validation  []struct {
 		Name      string     `json:"name"`
 		Slow      [2]float64 `json:"slow"`

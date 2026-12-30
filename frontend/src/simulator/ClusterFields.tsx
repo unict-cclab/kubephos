@@ -8,17 +8,18 @@ export function ClusterFields({state, cluster, application, profile, choose, cal
 }) {
   return <>
     <div className="simulator-fields">
-      <label>Cluster<select value={cluster?.id ?? ''} onChange={event => choose(event.target.value, event.target.value ? application?.id ?? '' : state.referenceApplication)}>
+      <label>Cluster<select value={cluster?.id ?? ''} onChange={event => choose(event.target.value, application?.id ?? '')}>
         {state.clusters.map(item => <option key={item.id} value={item.id}>{item.name} ({describeHardware(item.hardware)})</option>)}
-        <option value="">Reference cluster</option>
+        {!cluster && <option value="">No clusters yet</option>}
       </select></label>
       <label>Application<select value={application?.id ?? ''} disabled={!cluster} onChange={event => choose(cluster!.id, event.target.value)}>
+        {!application && <option value="">Choose one</option>}
         {state.applications.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select></label>
     </div>
-    {cluster ? <div className="simulator-knowledge">
+    {cluster && <div className="simulator-knowledge">
       <CalibrationStatus application={application} profile={profile} builtIn={application?.id === state.referenceApplication} />
       {!profile?.profile && !calibrating(profile) && <button type="button" className="button secondary compact" disabled={!cluster.ready || !application} title={cluster.ready ? undefined : 'The cluster must be ready.'} onClick={calibrate}>Calibrate</button>}
-    </div> : <p className="field-hint">The cluster the simulator was built on. Choose yours to imitate its performance.</p>}
+    </div>}
   </>
 }

@@ -216,5 +216,5 @@ async function renameCluster(resource: ManagedResource, name: string, session: S
 }
 
 function DisplayNameField({value, onChange}: {value: string; onChange: (value: string) => void}) {
-  return <label className="field-short">Name<ValidatedInput aria-label="Cluster name" value={value} onChange={event => onChange(event.target.value)} pattern="[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?" maxLength={32} required /><small>Changes the name shown in KubePhos. VMs, nodes, Cilium and kubeconfig contexts keep the name the cluster was created with.</small></label>
+  return <label className="field-name">Name<ValidatedInput aria-label="Cluster name" value={value} onChange={event => onChange(event.target.value)} pattern="[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?" maxLength={32} required /><small>Shown only in KubePhos: VMs, nodes, Cilium and kubeconfig contexts keep the original name.</small></label>
 }

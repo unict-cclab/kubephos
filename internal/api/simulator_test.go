@@ -9,8 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"kubephos.dev/kubephos/internal/catalog"
 	"kubephos.dev/kubephos/internal/domain"
+	"kubephos.dev/kubephos/internal/placement"
 	"kubephos.dev/kubephos/internal/plugins"
 	hpa "kubephos.dev/kubephos/plugins/autoscalers/hpa/runtime"
 	loadsession "kubephos.dev/kubephos/plugins/load-session/runtime"
@@ -136,28 +139,48 @@ func TestThePluginsAcceptTheComponentsOfACalibration(t *testing.T) {
 
 func TestACalibrationDeploysTheApplicationAsItWasLastConfigured(t *testing.T) {
 	configured := func(cluster, application string, day int, definition string) domain.ExperimentConfiguration {
-		return domain.ExperimentConfiguration{WorkspaceID: "w", ClusterResourceID: cluster, ApplicationRef: application, Definition: json.RawMessage(definition), UpdatedAt: time.Date(2026, 12, day, 0, 0, 0, 0, time.UTC)}
+		name := strings.TrimSuffix(definition[strings.LastIndex(definition, ":\"")+2:], "\"}]}")
+		return domain.ExperimentConfiguration{Name: name, WorkspaceID: "w", ClusterResourceID: cluster, ApplicationRef: application, Definition: json.RawMessage(definition), UpdatedAt: time.Date(2026, 12, day, 0, 0, 0, 0, time.UTC)}
 	}
 	pilot := func(name string) string {
-		return `{"twoPhaseStart":true,"restSecondsBetweenTrials":60,"components":[{"id":"` + name + `"}]}`
+		return `{"twoPhaseStart":true,"restSecondsBetweenTrials":60,"applicationPlacement":{"nodeSelector":{"disk":"fast"}},"components":[{"id":"` + name + `"}]}`
 	}
 	configurations := []domain.ExperimentConfiguration{
 		configured("lab", "shop", 1, pilot("old")), configured("lab", "shop", 2, pilot("here")), configured("edge", "shop", 9, pilot("newer elsewhere")),
 		configured("lab", "other", 9, pilot("another application")), configured("lab", "shop", 9, `{"destinationMode":"external"}`)}
 	for cluster, want := range map[string]string{"lab": "here", "new": "newer elsewhere"} {
-		definition := latestDefinition(configurations, domain.ManagedResource{ID: cluster, WorkspaceID: "w"}, "shop")
-		if len(definition.Components) != 1 || definition.Components[0].ID != want || definition.TwoPhaseStart || definition.RestSecondsBetweenTrials != 0 {
+		name, definition := latestDefinition(configurations, domain.ManagedResource{ID: cluster, WorkspaceID: "w"}, "shop")
+		if name != want || (definition.ApplicationPlacement != nil) != (cluster == "lab") || len(definition.Components) != 1 || definition.Components[0].ID != want || definition.TwoPhaseStart || definition.RestSecondsBetweenTrials != 0 {
 			t.Fatalf("%s: %+v", cluster, definition)
 		}
 	}
-	if definition := latestDefinition(nil, domain.ManagedResource{ID: "lab"}, "shop"); len(definition.Components) != 0 {
+	if name, definition := latestDefinition(nil, domain.ManagedResource{ID: "lab"}, "shop"); name != "" || len(definition.Components) != 0 {
 		t.Fatalf("%+v", definition)
 	}
 }
 
-func TestACalibrationIsQueuedWithoutASavedConfiguration(t *testing.T) {
+// bareApplication materializes an application whose only service has no CPU request.
+type bareApplication struct{ manifestOnlyPlugin }
+
+func (bareApplication) Plan(context.Context, json.RawMessage) (domain.Plan, error) {
+	return domain.Plan{Steps: []domain.PlanStep{{}}}, nil
+}
+func (bareApplication) Precheck(context.Context, domain.PlanStep, plugins.Logger) (domain.HealthReport, error) {
+	return domain.HealthReport{Status: domain.HealthHealthy}, nil
+}
+func (bareApplication) Execute(context.Context, domain.PlanStep, plugins.Logger) (json.RawMessage, error) {
+	return json.RawMessage(`{"manifestSet":{"metadata":{"digest":"sha256:x"},"spec":{"content":"kind: Deployment\nmetadata: {name: web}\nspec: {template: {spec: {containers: [{}]}}}\n"}},
+		"workloadTargets":[{"id":"frontend","apiVersion":"apps/v1","kind":"Deployment","name":"web","traits":["scalable"]}]}`), nil
+}
+func (bareApplication) Verify(context.Context, domain.PlanStep, json.RawMessage, plugins.Logger) (domain.HealthReport, error) {
+	return domain.HealthReport{Status: domain.HealthHealthy}, nil
+}
+
+// laboratory is a server with the catalog, these plugins and a ready cluster, lab.
+func laboratory(t *testing.T, components ...plugins.Plugin) (*Server, *pgxpool.Pool) {
+	t.Helper()
 	s, pool := transferServer(t, "")
-	s.registry = plugins.NewRegistry(manifestOnlyPlugin{hpa.Plugin{}.Manifest()}, manifestOnlyPlugin{loadsession.Plugin{}.Manifest()}, manifestOnlyPlugin{metricscollector.Plugin{}.Manifest()})
+	s.registry = plugins.NewRegistry(components...)
 	ctx := context.Background()
 	applications, err := catalog.LoadDirectory("../../catalog/applications")
 	if err != nil {
@@ -175,6 +198,13 @@ func TestACalibrationIsQueuedWithoutASavedConfiguration(t *testing.T) {
 		COMMIT`); err != nil {
 		t.Fatal(err)
 	}
+	return s, pool
+}
+
+func TestACalibrationIsQueuedWithoutASavedConfiguration(t *testing.T) {
+	s, _ := laboratory(t, manifestOnlyPlugin{hpa.Plugin{}.Manifest()}, manifestOnlyPlugin{loadsession.Plugin{}.Manifest()}, manifestOnlyPlugin{metricscollector.Plugin{}.Manifest()},
+		bareApplication{manifestOnlyPlugin{plugins.Manifest{ID: "inspector", Version: "1", Capabilities: []string{"applications.inspect"}, Schema: json.RawMessage(`{"type":"object"}`)}}})
+	ctx := context.Background()
 	configurations, failure := simulatorHost{s}.calibrationConfigurations(ctx, simulator.CalibrationRuns{
 		Cluster: simulator.Cluster{ID: "lab"}, ApplicationID: simulator.ReferenceApplication, CPURequests: []float64{1},
 		HPA: simulator.HPA{CPUUtilization: 70, MinReplicas: 1, MaxReplicas: 15}, Phases: []simulator.Phase{{From: 1, To: 9, Minutes: 1}},
@@ -183,11 +213,25 @@ func TestACalibrationIsQueuedWithoutASavedConfiguration(t *testing.T) {
 		t.Fatalf("%+v", failure)
 	}
 	configuration := configurations[0]
-	if len(configurations) != 1 || !strings.Contains(string(configuration.Definition), `"packageResources":true`) {
+	if len(configurations) != 1 || !strings.Contains(string(configuration.Definition), `"packageResources":true,"resourceOverrides":{"frontend":{"cpuRequest":"100m"}}`) {
 		t.Fatalf("the HPA would have no CPU requests: %+v", configurations)
 	}
+	nodePool := "fast"
+	chosen, failure := simulatorHost{s}.calibrationConfigurations(ctx, simulator.CalibrationRuns{
+		Cluster: simulator.Cluster{ID: "lab"}, ApplicationID: simulator.ReferenceApplication, CPURequests: []float64{0.5},
+		HPA: simulator.HPA{CPUUtilization: 70, MinReplicas: 1, MaxReplicas: 15}, Phases: []simulator.Phase{{From: 1, To: 9, Minutes: 1}},
+		Resources: map[string]simulator.Resources{"cartservice": {CPURequest: 200, CPULimit: 1000, MemoryRequest: 64}}, NodePool: &nodePool, StatefulNodePool: "data",
+	})
+	if failure != nil {
+		t.Fatalf("%+v", failure)
+	}
+	for _, want := range []string{`"packageResources":false`, `"cartservice":{"cpuLimit":"1000m","cpuRequest":"200m","memoryRequest":"64Mi"}`, `"redis-cart":{"nodeSelectorMode":"custom","nodeSelector":{"kubephos.dev/pool":"data"}`, `"node-proxy":{"nodeSelectorMode":"none"`} {
+		if !strings.Contains(string(chosen[0].Definition), want) {
+			t.Fatalf("%s is not in %s", want, chosen[0].Definition)
+		}
+	}
 	hash := strings.Repeat("a", 64)
-	_, err = s.store.CreatePipelineExperiment(ctx, domain.Experiment{
+	_, err := s.store.CreatePipelineExperiment(ctx, domain.Experiment{
 		ID: "e", WorkspaceID: "ws_default", OwnerUserID: "admin", Kind: "instance", Name: configuration.Name, ConfigurationID: configuration.ID, ResultType: "T", ResultVersion: "1",
 		Variants: []domain.ExperimentVariant{{ID: "v", Position: 1, Name: configuration.Name, ConfigurationID: configuration.ID, Configuration: configuration.Definition, PipelineID: "p", PipelineHash: hash, Trials: []domain.ExperimentTrial{{ID: "t", Position: 1}}}},
 	}, map[string]domain.PipelineRun{"t": {ID: "run", PipelineID: "p", WorkspaceID: "ws_default", ClusterResourceID: "lab", OwnerUserID: "admin", Name: configuration.Name + " · Run 1", PipelineHash: hash, ResultType: "T", ResultVersion: "1"}})
@@ -201,15 +245,16 @@ func TestTheRunsOfACalibrationChangeOnlyTheCPURequests(t *testing.T) {
 		return "---\nkind: Deployment\nmetadata: {name: " + name + "}\nspec: {template: {spec: {containers: [{resources: " + resources + "}]}}}\n"
 	}
 	usual := applicationPreview{
-		Content: workload("web", "{requests: {cpu: 100m, memory: 64Mi}, limits: {cpu: 1}}") + workload("cart", "{requests: {cpu: 0.2}}") + workload("free", "{}") + workload("db", "{requests: {cpu: 1}}"),
+		Content: workload("web", "{requests: {cpu: 100m, memory: 64Mi}, limits: {cpu: 1}}") + workload("cart", "{requests: {cpu: 0.2}}") + workload("free", "{}") + workload("capped", "{limits: {cpu: 400m}}") + workload("db", "{requests: {cpu: 1}}"),
 		WorkloadTargets: []applicationWorkloadPreview{{ID: "front", Kind: "Deployment", Name: "web", Traits: []string{"scalable"}}, {ID: "cart", Kind: "Deployment", Name: "cart", Traits: []string{"scalable"}},
-			{ID: "free", Kind: "Deployment", Name: "free", Traits: []string{"scalable"}}, {ID: "db", Kind: "Deployment", Name: "db", Traits: []string{"stateful"}}},
+			{ID: "free", Kind: "Deployment", Name: "free", Traits: []string{"scalable"}}, {ID: "capped", Kind: "Deployment", Name: "capped", Traits: []string{"scalable"}}, {ID: "db", Kind: "Deployment", Name: "db", Traits: []string{"stateful"}}},
 	}
 	values := map[string]any{"packageResources": true, "resourceOverrides": map[string]any{"front": map[string]any{"memoryRequest": "64Mi"}}}
 	before := string(marshalRaw(values))
 	for share, want := range map[float64]string{
-		.5:  `{"packageResources":true,"resourceOverrides":{"cart":{"cpuRequest":"100m"},"front":{"cpuLimit":"1000m","cpuRequest":"50m","memoryRequest":"64Mi"}}}`,
-		1.5: `{"packageResources":true,"resourceOverrides":{"cart":{"cpuRequest":"300m"},"front":{"cpuLimit":"1500m","cpuRequest":"150m","memoryRequest":"64Mi"}}}`,
+		.5:  `{"packageResources":true,"resourceOverrides":{"capped":{"cpuLimit":"400m","cpuRequest":"200m"},"cart":{"cpuRequest":"100m"},"free":{"cpuRequest":"50m"},"front":{"cpuLimit":"1000m","cpuRequest":"50m","memoryRequest":"64Mi"}}}`,
+		1:   `{"packageResources":true,"resourceOverrides":{"free":{"cpuRequest":"100m"},"front":{"memoryRequest":"64Mi"}}}`,
+		1.5: `{"packageResources":true,"resourceOverrides":{"capped":{"cpuLimit":"600m","cpuRequest":"600m"},"cart":{"cpuRequest":"300m"},"free":{"cpuRequest":"150m"},"front":{"cpuLimit":"1500m","cpuRequest":"150m","memoryRequest":"64Mi"}}}`,
 	} {
 		changed, err := withCPURequests(values, usual, share)
 		if got := string(marshalRaw(changed)); err != nil || got != want {
@@ -219,7 +264,57 @@ func TestTheRunsOfACalibrationChangeOnlyTheCPURequests(t *testing.T) {
 	if after := string(marshalRaw(values)); after != before {
 		t.Fatalf("the settings of the first run changed: %s", after)
 	}
-	if _, err := withCPURequests(values, applicationPreview{Content: workload("web", "{}"), WorkloadTargets: usual.WorkloadTargets}, .5); err == nil {
-		t.Fatal("an application without CPU requests was accepted")
+	if _, err := withCPURequests(values, applicationPreview{Content: workload("db", "{}"), WorkloadTargets: usual.WorkloadTargets}, .5); err == nil {
+		t.Fatal("an application without services that scale was accepted")
+	}
+}
+
+func TestRecommendedResourcesGoToTheSimulatorByWorkload(t *testing.T) {
+	recommended := recommendedResources(describedApplication(t, `{"spec":{"interface":{"components":[{"id":"front","workload":{"name":"frontend"}},{"id":"db","workload":{"name":"db"}}]},
+		"recommendedResources":{"front":{"cpuRequest":"0.1","cpuLimit":"1","memoryRequest":"64Mi","memoryLimit":"1Gi"}}}}`))
+	if want := (simulator.Resources{CPURequest: 100, CPULimit: 1000, MemoryRequest: 64, MemoryLimit: 1024}); len(recommended) != 1 || recommended["frontend"] != want {
+		t.Fatalf("%+v", recommended)
+	}
+}
+
+func describedApplication(t *testing.T, raw string) (descriptor catalog.Descriptor) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(raw), &descriptor); err != nil {
+		t.Fatal(err)
+	}
+	return descriptor
+}
+
+func TestACalibrationGivesThePodsOnlyTheChosenResources(t *testing.T) {
+	descriptor := describedApplication(t, `{"spec":{"interface":{"components":[{"id":"front","workload":{"name":"web"}},{"id":"db","workload":{"name":"db"}}]}}}`)
+	values := map[string]any{"replicas": 2, "packageResources": true, "cpuLimit": "100m", "resourceOverrides": map[string]any{"db": map[string]any{"cpuLimit": "50m"}}}
+	if err := setResources(values, descriptor, map[string]simulator.Resources{"web": {CPURequest: 100, MemoryRequest: 64, MemoryLimit: 128}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(marshalRaw(values)), `{"packageResources":false,"replicas":2,"resourceOverrides":{"front":{"cpuRequest":"100m","memoryLimit":"128Mi","memoryRequest":"64Mi"}}}`; got != want {
+		t.Fatalf("%s, not %s", got, want)
+	}
+	if setResources(values, descriptor, map[string]simulator.Resources{"cart": {CPURequest: 100, MemoryRequest: 64}}) == nil {
+		t.Fatal("an unknown service was accepted")
+	}
+}
+
+func TestACalibrationRunsOnTheChosenNodes(t *testing.T) {
+	application := describedApplication(t, `{"spec":{"interface":{"components":[{"id":"web","traits":["scalable"]},{"id":"db","traits":["stateful"]},{"id":"proxy","traits":["traffic-entrypoint"]}]}}}`)
+	pools := []managedNodePoolInput{{Name: "slow"}, {Name: "data", Taints: []placement.Taint{{Key: "dedicated", Value: "data", Effect: "NoSchedule"}}}}
+	const tolerations = `"tolerations":[{"key":"dedicated","operator":"Equal","value":"data","effect":"NoSchedule"}]`
+	const proxy = `"proxy":{"nodeSelectorMode":"none","tolerationsMode":"custom",` + tolerations + `}`
+	for _, test := range []struct{ name, stateful, want string }{
+		{"slow", "", `{"nodeSelector":{"kubephos.dev/pool":"slow"},"serviceOverrides":{` + proxy + `}}`},
+		{"slow", "data", `{"nodeSelector":{"kubephos.dev/pool":"slow"},"serviceOverrides":{"db":{"nodeSelectorMode":"custom","nodeSelector":{"kubephos.dev/pool":"data"},"tolerationsMode":"custom",` + tolerations + `},` + proxy + `}}`},
+		{"", "", `{` + tolerations + `}`},
+	} {
+		settings := poolPlacement(pools, application, test.name, test.stateful)
+		if got := string(marshalRaw(settings)); got != test.want || placement.ValidateApplication(settings) != nil {
+			t.Fatalf("%q %q: %s, not %s", test.name, test.stateful, got, test.want)
+		}
+	}
+	if settings := poolPlacement(pools[:1], application, "", ""); settings != nil {
+		t.Fatalf("%+v", settings)
 	}
 }

@@ -38,6 +38,7 @@ func Start(ctx context.Context, pool *pgxpool.Pool, engine Engine, host Host) *S
 func (s *Service) Handler() http.Handler {
 	router := http.NewServeMux()
 	router.HandleFunc("GET /status", s.status)
+	router.HandleFunc("GET /calibrations/latest-configuration", s.latestConfiguration)
 	router.HandleFunc("POST /calibrations", s.startCalibration)
 	router.HandleFunc("GET /simulations", s.listSimulations)
 	router.HandleFunc("POST /simulations", s.startSimulation)
@@ -85,7 +86,7 @@ func (s *Service) status(w http.ResponseWriter, r *http.Request) {
 		if err == nil && reference.outdates(profile.Profile) {
 			profiles[index].Profile, profiles[index].Outdated = nil, true
 		} else {
-			profiles[index].Profile = summary(profile.Profile)
+			profiles[index].Profile, profiles[index].Services = summary(profile.Profile), servicesOf(profile.Profile)
 		}
 	}
 	reply(w, http.StatusOK, answer)

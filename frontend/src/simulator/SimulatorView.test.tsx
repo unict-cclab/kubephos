@@ -13,14 +13,14 @@ const session = {authenticated: true, csrfToken: 'csrf', user: {role: 'admin'}} 
 const state: SimulatorState = {available: true, autoscalers: [
   {id: 'a', name: 'bandit', type: 'Git repository'}, {id: 'b', name: 'hpa-50', type: 'Horizontal Pod Autoscaler'},
   {id: 'c', name: 'packed', type: 'Container image', unavailable: 'It runs from an image, which needs a real cluster.'}],
-  applications: [{id: 'dev.kubephos.online-boutique', name: 'Online Boutique', needsIstio: true}, {id: 'shop', name: 'Shop'}], referenceApplication: 'dev.kubephos.online-boutique', calibrationMinutes: 40, calibrationRuns: 3,
-  clusters: [{id: 'lab', name: 'Lab', ready: true, hardware: {nodes: 2, cores: 12, memoryGiB: 24}}], profiles: [],
+  applications: [{id: 'dev.kubephos.online-boutique', name: 'Online Boutique', needsIstio: true, stateful: ['redis-cart'], recommended: {frontend: {cpuRequest: 100, cpuLimit: 200, memoryRequest: 64, memoryLimit: 128}}}, {id: 'shop', name: 'Shop'}], referenceApplication: 'dev.kubephos.online-boutique', calibrationMinutes: 40, calibrationRuns: 3,
+  clusters: [{id: 'lab', name: 'Lab', ready: true, hardware: {nodes: 2, cores: 12, memoryGiB: 24}, nodePools: ['fast', 'slow']}], profiles: [],
   reference: {description: 'Three real runs.', coverage: {load: [100, 270]}, hardware: {nodes: 2, cores: 16, memoryGiB: 31, cpu: 'i9'}, validation: [{name: 'Evening', slow: [.1489, .0806], slowRange: [.04, .12], pods: [109, 88], born: [342, 254]}]}}
 const series = {middle: [.01, .02], low: [.01, .01], high: [.02, .03]}
 const outcome = (name: string, slow: number, cost: number): Outcome => ({name, trials: [{slow, cost, cores: cost, memory: 8, pods: 40, born: 12}], series: {slow: series, pods: series, cores: series, nodeWaiting: series}, services: [{name: 'frontend', pods: 4, cpuRequest: .1, utilization: .7}]})
 const load = {shape: 'wave', low: 100, high: 270, period: 20, spike: 5}
 const conditions = {load, hours: 3, trials: 8, appChanges: false, sharedNodes: false, otherApps: false, hpa: {cpuUtilization: 70, minReplicas: 1, maxReplicas: 10}}
-const done: Simulation = {id: 'sim_1', name: '', kept: false, status: 'succeeded', percent: 100, startedAt: '2026-12-22T10:00:00Z', settings: {...conditions, cluster: {id: '', name: ''}, application: {id: 'dev.kubephos.online-boutique', name: 'Online Boutique'}, autoscalers: [{id: 'a', name: 'bandit', commit: 'f3e3d6a'.padEnd(40, '0')}]},
+const done: Simulation = {id: 'sim_1', name: '', kept: false, status: 'succeeded', percent: 100, startedAt: '2026-12-22T10:00:00Z', settings: {...conditions, cluster: {id: 'lab', name: 'Lab'}, application: {id: 'dev.kubephos.online-boutique', name: 'Online Boutique'}, autoscalers: [{id: 'a', name: 'bandit', commit: 'f3e3d6a'.padEnd(40, '0')}]},
   result: {load: [100, 200], autoscalers: [outcome('Kubernetes HPA', .02, 10), outcome('bandit', .01, 7)]}}
 
 function serve(items: Simulation[], more: (path: string, method: string) => unknown = () => undefined) {
@@ -28,6 +28,7 @@ function serve(items: Simulation[], more: (path: string, method: string) => unkn
     const answer = more(path, options?.method ?? 'GET')
     if (answer !== undefined) return answer as never
     if (path === '/administration/simulator/status') return state as never
+    if (path.includes('/latest-configuration')) return {name: '', placed: false} as never
     if (path === '/administration/simulator/simulations') return {items, saved: 30} as never
     return items.find(item => path.endsWith(item.id)) as never
   })
@@ -70,13 +71,36 @@ it('runs the chosen autoscalers and follows the simulation to its end', async ()
   fireEvent.change(screen.getByLabelText('Max replicas'), {target: {value: '15'}})
   await userEvent.click(screen.getByRole('button', {name: 'Run simulation'}))
   const start = vi.mocked(request).mock.calls.find(([, options]) => options?.method === 'POST')!
-  expect(JSON.parse(start[1]!.body as string)).toEqual({...conditions, load: {...load, shape: 'spikes', high: 400, spike: 3}, hpa: {...conditions.hpa, maxReplicas: 15}, clusterId: '', applicationId: 'dev.kubephos.online-boutique', autoscalerIds: ['a', 'b']})
+  expect(JSON.parse(start[1]!.body as string)).toEqual({...conditions, load: {...load, shape: 'spikes', high: 400, spike: 3}, hpa: {...conditions.hpa, maxReplicas: 15}, clusterId: 'lab', applicationId: 'dev.kubephos.online-boutique', autoscalerIds: ['a', 'b']})
   expect(await screen.findByRole('progressbar', {name: 'Simulation progress'})).toHaveAttribute('aria-valuenow', '40')
   finished = true
   await waitFor(() => expect(screen.getByRole('heading', {name: 'Beats the HPA'})).toBeInTheDocument(), {timeout: 4000})
   await press('Back to Simulations')
   await press('New simulation')
   expect(screen.getByRole('button', {name: 'Run simulation'})).toBeEnabled()
+})
+
+it('starts the pods with the recommended resources, or with others', async () => {
+  const usual = {request: .1, memoryRequest: 64, memory: 30}
+  const advised = {cpuRequest: 100, cpuLimit: 200, memoryRequest: 64, memoryLimit: 128}
+  serve([], (path, method) => method === 'POST' ? {id: 'sim_1'} : path.endsWith('sim_1') ? done : path.endsWith('/status')
+    ? {...state, reference: {...state.reference!, services: {frontend: usual, cartservice: {...usual, request: .2}}}, applications: [{...state.applications[0], recommended: {frontend: advised, cartservice: advised}}]} : undefined)
+  render(<SimulatorView session={session} />)
+  await press('New simulation')
+  expect(screen.getByRole('radio', {name: /As in the real runs/})).toBeChecked()
+  expect(screen.queryByRole('table', {name: 'Resources of a pod'})).not.toBeInTheDocument()
+  await userEvent.click(screen.getByRole('radio', {name: /Recommended/}))
+  expect(screen.getByRole('row', {name: 'frontend 100 200 64 128'})).toBeInTheDocument()
+  expect(screen.getByLabelText('Summary')).toHaveTextContent('CPU 100 m (limit 200 m), memory 64 MiB (limit 128 MiB) per pod')
+  await userEvent.click(screen.getByRole('radio', {name: /Custom/}))
+  fireEvent.change(screen.getByLabelText('CPU limit of all services'), {target: {value: '400'}})
+  fireEvent.change(screen.getByLabelText('CPU limit of frontend'), {target: {value: ''}})
+  fireEvent.change(screen.getByLabelText('Memory request of cartservice'), {target: {value: '16'}})
+  fireEvent.change(screen.getByLabelText('Memory limit of cartservice'), {target: {value: '20'}})
+  expect(screen.getByText(/cartservice used more memory than this limit/)).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', {name: 'Run simulation'}))
+  const start = vi.mocked(request).mock.calls.find(([, options]) => options?.method === 'POST')!
+  expect(JSON.parse(start[1]!.body as string).resources).toEqual({frontend: {cpuRequest: 100, memoryRequest: 64, memoryLimit: 128}, cartservice: {cpuRequest: 100, cpuLimit: 400, memoryRequest: 16, memoryLimit: 20}})
 })
 
 it('explains a failed simulation, and that the simulator is not running', async () => {
@@ -99,9 +123,20 @@ it('runs a simulation again against another HPA, or from its settings', async ()
   fireEvent.change(dialog.getByLabelText('Max replicas'), {target: {value: '15'}})
   await userEvent.click(dialog.getByRole('button', {name: 'Run again', hidden: true}))
   const start = await waitFor(() => vi.mocked(request).mock.calls.find(([, options]) => options?.method === 'POST')!)
-  expect(JSON.parse(start[1]!.body as string)).toEqual({...conditions, hours: 6, hpa: {...conditions.hpa, maxReplicas: 15}, clusterId: '', applicationId: 'dev.kubephos.online-boutique', autoscalerIds: ['a']})
+  expect(JSON.parse(start[1]!.body as string)).toEqual({...conditions, hours: 6, hpa: {...conditions.hpa, maxReplicas: 15}, clusterId: 'lab', applicationId: 'dev.kubephos.online-boutique', autoscalerIds: ['a']})
   await userEvent.click(screen.getByRole('button', {name: 'Edit and run again'}))
   expect(screen.getByLabelText('Simulated time')).toHaveValue('6')
+})
+
+it('moves a simulation without a cluster of yours to one of them', async () => {
+  serve([{...done, settings: {...done.settings, cluster: {id: '', name: ''}}}])
+  render(<SimulatorView session={session} />)
+  await openResult()
+  expect(screen.queryByRole('button', {name: 'Change the HPA'})).not.toBeInTheDocument()
+  await press('Edit and run again')
+  expect(within(screen.getByLabelText('Cluster')).getAllByRole('option')).toHaveLength(1)
+  expect(screen.getByLabelText('Cluster')).toHaveValue('lab')
+  expect(screen.getByLabelText('Summary')).toHaveTextContent('Online Boutique on Lab')
 })
 
 it('keeps, names, filters and deletes the simulations of the history', async () => {
@@ -136,13 +171,14 @@ it('keeps, names, filters and deletes the simulations of the history', async () 
 
 it('asks for the data it misses with a real experiment, only if the administrator agrees', async () => {
   let current = state
+  let answer = () => {}
   const lab = {...done.settings, load: {...load, high: 500}, cluster: {id: 'lab', name: 'Lab'}}
   const unknown = {load: 0, nodes: 0, newPods: 0}
   const blind = {...done, settings: lab, result: {...done.result!, autoscalers: done.result!.autoscalers.map(item => ({...item, unknown}))}}
   serve([blind], (path, method) => {
     if (path.endsWith('/calibrations')) {
       current = {...state, profiles: [{clusterId: 'lab', applicationId: 'dev.kubephos.online-boutique', experimentId: 'exp_1', experimentStatus: 'queued'}]}
-      return {experimentIds: ['exp_1']}
+      return new Promise(resolve => {answer = () => resolve({experimentIds: ['exp_1']})})
     }
     if (path.endsWith('/status') && method === 'GET') return current
   })
@@ -160,7 +196,14 @@ it('asks for the data it misses with a real experiment, only if the administrato
   await userEvent.click(screen.getByRole('button', {name: 'Run a calibration'}))
   await userEvent.click(screen.getByRole('button', {name: 'Start the calibration', hidden: true}))
   await waitFor(() => expect(calls()).toHaveLength(1))
-  expect(JSON.parse(calls()[0][1]!.body as string)).toEqual({clusterId: 'lab', applicationId: 'dev.kubephos.online-boutique', low: 100, high: 500, runs: 3})
+  expect(JSON.parse(calls()[0][1]!.body as string)).toEqual({clusterId: 'lab', applicationId: 'dev.kubephos.online-boutique', low: 100, high: 500, runs: 3, nodePool: '',
+    resources: {frontend: {cpuRequest: 100, cpuLimit: 1000, memoryRequest: 64, memoryLimit: 128}}})
+  const starting = () => screen.queryByRole('dialog', {name: 'Calibrate the simulator', hidden: true})
+  expect(within(starting()!).getByRole('button', {name: 'Starting…', hidden: true})).toBeDisabled()
+  expect(within(starting()!).getByRole('button', {name: 'Cancel', hidden: true})).toBeDisabled()
+  expect(within(starting()!).queryByRole('button', {name: 'Close', hidden: true})).not.toBeInTheDocument()
+  answer()
+  await waitFor(() => expect(starting()).not.toBeInTheDocument())
   await waitFor(() => expect(screen.queryByRole('button', {name: 'Run a calibration'})).not.toBeInTheDocument())
   await press('Back to Simulations')
   await press('New simulation')
@@ -207,6 +250,50 @@ it('shows what it learned of every cluster, and why a calibration taught nothing
   const dialog = screen.getByRole('dialog', {name: 'Calibrate the simulator', hidden: true})
   await userEvent.selectOptions(within(dialog).getByLabelText('Application'), 'shop')
   expect(dialog).toHaveTextContent('deploys Shop on Lab and loads it for 40 minutes. It waits')
+})
+
+it('calibrates with the chosen resources and nodes', async () => {
+  const profiles = [{clusterId: 'lab', applicationId: 'dev.kubephos.online-boutique', outdated: true}]
+  serve([], (path, method) => path.endsWith('/status') ? {...state, profiles} : path.includes('/latest-configuration') ? {name: 'Evening', placed: path.includes('boutique')} : method === 'POST' ? {experimentIds: []} : undefined)
+  const sent = () => JSON.parse(vi.mocked(request).mock.calls.filter(([, options]) => options?.method === 'POST').at(-1)![1]!.body as string)
+  const field = (label: string | RegExp) => screen.getByLabelText(label)
+  const calibrate = async () => {
+    await userEvent.click(within(screen.getByRole('article', {name: 'Lab'})).getByRole('button', {name: 'Calibrate'}))
+    await waitFor(() => expect(screen.getByRole('button', {name: 'Start the calibration', hidden: true})).toBeEnabled())
+  }
+  const start = async () => {
+    await userEvent.click(screen.getByRole('button', {name: 'Start the calibration', hidden: true}))
+    await waitFor(() => expect(screen.queryByLabelText('Microservices')).not.toBeInTheDocument())
+  }
+  render(<SimulatorView session={session} />)
+  await press('Calibration')
+
+  await calibrate()
+  expect(field('Microservices')).toHaveDisplayValue('As in Evening')
+  await userEvent.click(field(/^Latest configuration/))
+  await start()
+  expect(sent()).not.toHaveProperty('nodePool')
+  expect(sent()).not.toHaveProperty('resources')
+
+  await calibrate()
+  await userEvent.click(field(/^Custom/))
+  await userEvent.clear(field('CPU limit of frontend'))
+  await userEvent.selectOptions(field('Microservices'), 'Pool fast')
+  await userEvent.selectOptions(field('Stateful services (1)'), 'Pool fast')
+  expect(field('Microservices')).toHaveDisplayValue('Pool slow')
+  await userEvent.selectOptions(field('Microservices'), 'Pool fast')
+  expect(field('Stateful services (1)')).toHaveDisplayValue('With the microservices')
+  await userEvent.selectOptions(field('Stateful services (1)'), 'Pool slow')
+  await start()
+  expect(sent()).toMatchObject({nodePool: 'fast', statefulNodePool: 'slow', resources: {frontend: {cpuRequest: 100, memoryRequest: 64, memoryLimit: 128}}})
+  expect(sent().resources.frontend).not.toHaveProperty('cpuLimit')
+
+  await calibrate()
+  await userEvent.selectOptions(field('Application'), 'shop')
+  await waitFor(() => expect(field('Microservices')).toHaveDisplayValue('Any application node'))
+  expect(screen.queryByLabelText(/^Recommended/)).not.toBeInTheDocument()
+  await start()
+  expect(sent()).toMatchObject({applicationId: 'shop', nodePool: ''})
 })
 
 // A month of one point every half an hour, after the first hour.

@@ -614,6 +614,7 @@
   .wizard-panels .field-row { align-items: end; gap: 16px; }
   .wizard-panels .capacity-grid { padding: 0; margin: 0 0 24px; border: 0; background: transparent; gap: 16px; }
   .wizard-panels .field-short { max-width: 160px; }
+  .wizard-panels .field-name input { max-width: 360px; }
   .wizard-panels .field-medium { max-width: 300px; }
   .wizard-panels .field-row-address { grid-template-columns: minmax(0, 1fr) 112px; max-width: 560px; }
   .wizard-panels .field-row-network { max-width: 560px; }
