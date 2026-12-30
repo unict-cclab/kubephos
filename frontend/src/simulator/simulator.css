@@ -58,6 +58,11 @@
 .simulator-options { display: grid; gap: 14px; margin-top: 14px; }
 .simulator-dialog { display: grid; gap: 16px; }
 .simulator-dialog p { margin: 0; line-height: 1.5; }
+.simulator-dialog-section { display: grid; gap: 8px; min-width: 0; }
+.simulator-dialog .simulator-choices { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+.simulator-dialog .simulator-resources { max-height: 320px; overflow: auto; }
+.simulator-dialog .simulator-resources th:first-child { width: 34%; min-width: 150px; }
+.simulator-dialog-section h3 { margin: 0; font-size: 14px; }
 
 .simulator-actions { display: flex; flex: none; gap: 4px; align-items: center; }
 .simulator-keep[aria-pressed="true"] { color: var(--amber); }

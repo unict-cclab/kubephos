@@ -13,18 +13,21 @@ export interface Conditions {
   otherApps: boolean
   hpa: HPASettings
   // What the pods of each service start with, when not as in the real runs.
-  resources?: Record<string, Resources>
+  resources?: ResourcesByService
 }
 // Of a pod, in millicores and MiB. Without a limit nothing holds it back.
 export interface Resources {cpuRequest: number; cpuLimit?: number; memoryRequest: number; memoryLimit?: number}
+export type ResourcesByService = Record<string, Resources>
 // Cores and MiB of a pod in the real runs; memory is what it used.
 export type Services = Record<string, {request: number; memoryRequest: number; memory: number}>
 export type SimulationRequest = Conditions & {clusterId: string; applicationId: string; autoscalerIds: string[]}
 export interface AutoscalerOption {id: string; name: string; type: string; unavailable?: string}
 // The runs of an application that needs Istio teach the simulator only with it.
-export interface Entry {id: string; name: string; commit?: string; needsIstio?: boolean; recommended?: Record<string, Resources>}
+export interface Entry {id: string; name: string; commit?: string; needsIstio?: boolean; stateful?: string[]; recommended?: ResourcesByService}
 export interface Hardware {nodes: number; cores: number; memoryGiB: number; cpu?: string}
-export interface Cluster {id: string; name: string; ready: boolean; hardware: Hardware}
+export interface Cluster {id: string; name: string; ready: boolean; hardware: Hardware; nodePools: string[]}
+// How the users last configured an application; placed when it chooses the nodes of a cluster.
+export interface LatestConfiguration {name: string; placed: boolean}
 // What the real runs showed, beyond which a simulation guesses.
 export interface Coverage {load: [number, number]}
 // check holds what the runs measured and what the simulator expects of them, without having
@@ -123,11 +126,16 @@ export const resourceMeasures: Array<{key: keyof Resources; name: string; unit: 
   {key: 'memoryRequest', name: 'Memory request', unit: 'MiB'}, {key: 'memoryLimit', name: 'Memory limit', unit: 'MiB', limitOf: 'memoryRequest'},
 ]
 
-export const usualResources = (services: Services): Record<string, Resources> => Object.fromEntries(Object.entries(services).map(([name, {request, memoryRequest}]) =>
+export const usualResources = (services: Services): ResourcesByService => Object.fromEntries(Object.entries(services).map(([name, {request, memoryRequest}]) =>
   [name, {cpuRequest: Math.max(1, Math.round(1000 * request)), memoryRequest: Math.max(1, Math.round(memoryRequest))}]))
 
+// calibrationCPULimit is far above what a pod uses: a calibration learns nothing from held back pods.
+export const calibrationCPULimit = 1000
+export const calibrationResources = (recommended: ResourcesByService): ResourcesByService => Object.fromEntries(Object.entries(recommended).map(([name, resources]) =>
+  [name, {...resources, cpuLimit: Math.max(calibrationCPULimit, resources.cpuRequest, resources.cpuLimit ?? 0)}]))
+
 // describeResources gives the range over the services.
-export function describeResources(resources?: Record<string, Resources>) {
+export function describeResources(resources?: ResourcesByService) {
   const all = Object.values(resources ?? {})
   if (!all.length) return 'As in the real runs'
   const range = (key: keyof Resources, unit: string) => {

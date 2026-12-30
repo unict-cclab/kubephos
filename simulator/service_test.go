@@ -35,7 +35,10 @@ func (*kubephos) Applications(context.Context) ([]Entry, error) {
 	return []Entry{{ID: ReferenceApplication, Name: "Online Boutique", Recommended: map[string]Resources{"web": {CPURequest: 100, MemoryRequest: 64}}}, {ID: "shop", Name: "Shop"}}, nil
 }
 func (*kubephos) Clusters(context.Context) ([]Cluster, error) {
-	return []Cluster{{ID: "lab", Name: "Lab", Ready: true, Hardware: Hardware{Nodes: 2, Cores: 12, MemoryGiB: 24}}, {ID: "off", Name: "Off"}}, nil
+	return []Cluster{{ID: "lab", Name: "Lab", Ready: true, Hardware: Hardware{Nodes: 2, Cores: 12, MemoryGiB: 24}, NodePools: []string{"fast", "data"}}, {ID: "off", Name: "Off"}}, nil
+}
+func (*kubephos) LatestConfiguration(_ context.Context, clusterID, applicationID string) (LatestConfiguration, error) {
+	return LatestConfiguration{Name: applicationID + " on " + clusterID, Placed: true}, nil
 }
 func (k *kubephos) RunData(_ context.Context, artifactID string) (string, json.RawMessage, error) {
 	if artifactID == "misleading" {
@@ -411,6 +414,29 @@ func TestACalibrationRunCoversTheLoadAndRunsOnce(t *testing.T) {
 	}
 	if minutes := calibrationMinutes(); minutes != 40 || !slices.ContainsFunc(run.Phases, func(phase Phase) bool { return phase.From == 301 && phase.To == 301 }) {
 		t.Fatalf("%d minutes", minutes)
+	}
+}
+
+func TestACalibrationTakesTheChosenResourcesAndNodes(t *testing.T) {
+	host := &kubephos{}
+	s, _ := newService(t, host, nil)
+	if w := call(s, "GET", "/calibrations/latest-configuration?clusterId=lab&applicationId=shop", ""); w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"name":"shop on lab","placed":true}` {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	ask := func(choices string) int {
+		return call(s, "POST", "/calibrations", `{"clusterId":"lab","applicationId":"shop","low":1,"high":10,"runs":1,`+choices+`}`).Code
+	}
+	for _, choice := range []string{`"nodePool":"slow"`, `"nodePool":"fast","statefulNodePool":"fast"`, `"nodePool":"","statefulNodePool":"data"`, `"statefulNodePool":"data"`} {
+		if code := ask(choice); code != 422 {
+			t.Fatalf("%s: %d", choice, code)
+		}
+	}
+	if ask(`"resources":{"web":{"cpuRequest":200,"cpuLimit":100,"memoryRequest":64}}`) != 422 || len(host.started) != 0 {
+		t.Fatalf("an impossible calibration started: %+v", host.started)
+	}
+	ask(`"nodePool":"fast","statefulNodePool":"data","resources":{"web":{"cpuRequest":100,"cpuLimit":1000,"memoryRequest":64}}`)
+	if run := host.started[0]; *run.NodePool != "fast" || run.StatefulNodePool != "data" || run.Resources["web"] != (Resources{CPURequest: 100, CPULimit: 1000, MemoryRequest: 64}) {
+		t.Fatalf("%+v", run)
 	}
 }
 

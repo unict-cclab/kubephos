@@ -38,6 +38,7 @@ func Start(ctx context.Context, pool *pgxpool.Pool, engine Engine, host Host) *S
 func (s *Service) Handler() http.Handler {
 	router := http.NewServeMux()
 	router.HandleFunc("GET /status", s.status)
+	router.HandleFunc("GET /calibrations/latest-configuration", s.latestConfiguration)
 	router.HandleFunc("POST /calibrations", s.startCalibration)
 	router.HandleFunc("GET /simulations", s.listSimulations)
 	router.HandleFunc("POST /simulations", s.startSimulation)

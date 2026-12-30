@@ -13,8 +13,8 @@ const session = {authenticated: true, csrfToken: 'csrf', user: {role: 'admin'}} 
 const state: SimulatorState = {available: true, autoscalers: [
   {id: 'a', name: 'bandit', type: 'Git repository'}, {id: 'b', name: 'hpa-50', type: 'Horizontal Pod Autoscaler'},
   {id: 'c', name: 'packed', type: 'Container image', unavailable: 'It runs from an image, which needs a real cluster.'}],
-  applications: [{id: 'dev.kubephos.online-boutique', name: 'Online Boutique', needsIstio: true}, {id: 'shop', name: 'Shop'}], referenceApplication: 'dev.kubephos.online-boutique', calibrationMinutes: 40, calibrationRuns: 3,
-  clusters: [{id: 'lab', name: 'Lab', ready: true, hardware: {nodes: 2, cores: 12, memoryGiB: 24}}], profiles: [],
+  applications: [{id: 'dev.kubephos.online-boutique', name: 'Online Boutique', needsIstio: true, stateful: ['redis-cart'], recommended: {frontend: {cpuRequest: 100, cpuLimit: 200, memoryRequest: 64, memoryLimit: 128}}}, {id: 'shop', name: 'Shop'}], referenceApplication: 'dev.kubephos.online-boutique', calibrationMinutes: 40, calibrationRuns: 3,
+  clusters: [{id: 'lab', name: 'Lab', ready: true, hardware: {nodes: 2, cores: 12, memoryGiB: 24}, nodePools: ['fast', 'slow']}], profiles: [],
   reference: {description: 'Three real runs.', coverage: {load: [100, 270]}, hardware: {nodes: 2, cores: 16, memoryGiB: 31, cpu: 'i9'}, validation: [{name: 'Evening', slow: [.1489, .0806], slowRange: [.04, .12], pods: [109, 88], born: [342, 254]}]}}
 const series = {middle: [.01, .02], low: [.01, .01], high: [.02, .03]}
 const outcome = (name: string, slow: number, cost: number): Outcome => ({name, trials: [{slow, cost, cores: cost, memory: 8, pods: 40, born: 12}], series: {slow: series, pods: series, cores: series, nodeWaiting: series}, services: [{name: 'frontend', pods: 4, cpuRequest: .1, utilization: .7}]})
@@ -28,6 +28,7 @@ function serve(items: Simulation[], more: (path: string, method: string) => unkn
     const answer = more(path, options?.method ?? 'GET')
     if (answer !== undefined) return answer as never
     if (path === '/administration/simulator/status') return state as never
+    if (path.includes('/latest-configuration')) return {name: '', placed: false} as never
     if (path === '/administration/simulator/simulations') return {items, saved: 30} as never
     return items.find(item => path.endsWith(item.id)) as never
   })
@@ -194,7 +195,8 @@ it('asks for the data it misses with a real experiment, only if the administrato
   await userEvent.click(screen.getByRole('button', {name: 'Run a calibration'}))
   await userEvent.click(screen.getByRole('button', {name: 'Start the calibration', hidden: true}))
   await waitFor(() => expect(calls()).toHaveLength(1))
-  expect(JSON.parse(calls()[0][1]!.body as string)).toEqual({clusterId: 'lab', applicationId: 'dev.kubephos.online-boutique', low: 100, high: 500, runs: 3})
+  expect(JSON.parse(calls()[0][1]!.body as string)).toEqual({clusterId: 'lab', applicationId: 'dev.kubephos.online-boutique', low: 100, high: 500, runs: 3, nodePool: '',
+    resources: {frontend: {cpuRequest: 100, cpuLimit: 1000, memoryRequest: 64, memoryLimit: 128}}})
   await waitFor(() => expect(screen.queryByRole('button', {name: 'Run a calibration'})).not.toBeInTheDocument())
   await press('Back to Simulations')
   await press('New simulation')
@@ -241,6 +243,50 @@ it('shows what it learned of every cluster, and why a calibration taught nothing
   const dialog = screen.getByRole('dialog', {name: 'Calibrate the simulator', hidden: true})
   await userEvent.selectOptions(within(dialog).getByLabelText('Application'), 'shop')
   expect(dialog).toHaveTextContent('deploys Shop on Lab and loads it for 40 minutes. It waits')
+})
+
+it('calibrates with the chosen resources and nodes', async () => {
+  const profiles = [{clusterId: 'lab', applicationId: 'dev.kubephos.online-boutique', outdated: true}]
+  serve([], (path, method) => path.endsWith('/status') ? {...state, profiles} : path.includes('/latest-configuration') ? {name: 'Evening', placed: path.includes('boutique')} : method === 'POST' ? {experimentIds: []} : undefined)
+  const sent = () => JSON.parse(vi.mocked(request).mock.calls.filter(([, options]) => options?.method === 'POST').at(-1)![1]!.body as string)
+  const field = (label: string | RegExp) => screen.getByLabelText(label)
+  const calibrate = async () => {
+    await userEvent.click(within(screen.getByRole('article', {name: 'Lab'})).getByRole('button', {name: 'Calibrate'}))
+    await waitFor(() => expect(screen.getByRole('button', {name: 'Start the calibration', hidden: true})).toBeEnabled())
+  }
+  const start = async () => {
+    await userEvent.click(screen.getByRole('button', {name: 'Start the calibration', hidden: true}))
+    await waitFor(() => expect(screen.queryByLabelText('Microservices')).not.toBeInTheDocument())
+  }
+  render(<SimulatorView session={session} />)
+  await press('Calibration')
+
+  await calibrate()
+  expect(field('Microservices')).toHaveDisplayValue('As in Evening')
+  await userEvent.click(field(/^Latest configuration/))
+  await start()
+  expect(sent()).not.toHaveProperty('nodePool')
+  expect(sent()).not.toHaveProperty('resources')
+
+  await calibrate()
+  await userEvent.click(field(/^Custom/))
+  await userEvent.clear(field('CPU limit of frontend'))
+  await userEvent.selectOptions(field('Microservices'), 'Pool fast')
+  await userEvent.selectOptions(field('Stateful services (1)'), 'Pool fast')
+  expect(field('Microservices')).toHaveDisplayValue('Pool slow')
+  await userEvent.selectOptions(field('Microservices'), 'Pool fast')
+  expect(field('Stateful services (1)')).toHaveDisplayValue('With the microservices')
+  await userEvent.selectOptions(field('Stateful services (1)'), 'Pool slow')
+  await start()
+  expect(sent()).toMatchObject({nodePool: 'fast', statefulNodePool: 'slow', resources: {frontend: {cpuRequest: 100, memoryRequest: 64, memoryLimit: 128}}})
+  expect(sent().resources.frontend).not.toHaveProperty('cpuLimit')
+
+  await calibrate()
+  await userEvent.selectOptions(field('Application'), 'shop')
+  await waitFor(() => expect(field('Microservices')).toHaveDisplayValue('Any application node'))
+  expect(screen.queryByLabelText(/^Recommended/)).not.toBeInTheDocument()
+  await start()
+  expect(sent()).toMatchObject({applicationId: 'shop', nodePool: ''})
 })
 
 // A month of one point every half an hour, after the first hour.

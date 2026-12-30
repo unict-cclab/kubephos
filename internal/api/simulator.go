@@ -20,6 +20,7 @@ import (
 	"kubephos.dev/kubephos/internal/catalog"
 	"kubephos.dev/kubephos/internal/domain"
 	"kubephos.dev/kubephos/internal/gitsource"
+	"kubephos.dev/kubephos/internal/placement"
 	"kubephos.dev/kubephos/internal/workloadresources"
 	controller "kubephos.dev/kubephos/plugins/autoscalers/controller/runtime"
 	"kubephos.dev/kubephos/simulator"
@@ -31,6 +32,7 @@ const (
 	// The plugins of a calibration run, with the HPA.
 	loadPluginID    = "io.kubephos.load.kubernetes.session"
 	metricsPluginID = "io.kubephos.metrics.prometheus.collect"
+	nodePoolLabel   = "kubephos.dev/pool"
 	// workerRPS is what a load worker sends without slowing the requests down: the pages of the
 	// site advise the same (LoadGeneratorAdvice.tsx).
 	workerRPS = 150
@@ -146,22 +148,18 @@ func (s simulatorHost) Applications(ctx context.Context) ([]simulator.Entry, err
 	applications := []simulator.Entry{}
 	for _, application := range catalogued {
 		if application.Enabled {
-			recommended, err := recommendedResources(application.Descriptor)
-			if err != nil {
+			var descriptor catalog.Descriptor
+			if err := json.Unmarshal(application.Descriptor, &descriptor); err != nil {
 				return nil, err
 			}
-			applications = append(applications, simulator.Entry{ID: application.ID, Name: application.Name, NeedsIstio: needsIstio(application.ID), Recommended: recommended})
+			applications = append(applications, simulator.Entry{ID: application.ID, Name: application.Name, NeedsIstio: needsIstio(application.ID), Recommended: recommendedResources(descriptor), Stateful: componentsWith(descriptor, "stateful")})
 		}
 	}
 	return applications, err
 }
 
 // recommendedResources are those of the Catalog, by the name of the workload as in the runs.
-func recommendedResources(raw json.RawMessage) (map[string]simulator.Resources, error) {
-	var descriptor catalog.Descriptor
-	if err := json.Unmarshal(raw, &descriptor); err != nil {
-		return nil, err
-	}
+func recommendedResources(descriptor catalog.Descriptor) map[string]simulator.Resources {
 	millicores := func(text string) int { return int(math.Round(workloadresources.Amount(text) * 1000)) }
 	mebibytes := func(text string) int { return int(math.Round(workloadresources.Amount(text) / (1 << 20))) }
 	recommended := map[string]simulator.Resources{}
@@ -170,7 +168,18 @@ func recommendedResources(raw json.RawMessage) (map[string]simulator.Resources, 
 			recommended[component.Workload.Name] = simulator.Resources{CPURequest: millicores(resources.CPURequest), CPULimit: millicores(resources.CPULimit), MemoryRequest: mebibytes(resources.MemoryRequest), MemoryLimit: mebibytes(resources.MemoryLimit)}
 		}
 	}
-	return recommended, nil
+	return recommended
+}
+
+// componentsWith are the IDs of the components of an application that have a trait.
+func componentsWith(descriptor catalog.Descriptor, trait string) []string {
+	ids := []string{}
+	for _, component := range descriptor.Spec.Interface.Components {
+		if slices.Contains(component.Traits, trait) {
+			ids = append(ids, component.ID)
+		}
+	}
+	return ids
 }
 
 func (s simulatorHost) Clusters(ctx context.Context) ([]simulator.Cluster, error) {
@@ -178,7 +187,7 @@ func (s simulatorHost) Clusters(ctx context.Context) ([]simulator.Cluster, error
 	clusters := []simulator.Cluster{}
 	for _, resource := range resources {
 		if hardware, ok := simulatorHardware(resource); ok && resource.Status != "deleted" {
-			clusters = append(clusters, simulator.Cluster{ID: resource.ID, Name: resource.Name, Ready: resource.Status == "ready", Hardware: hardware})
+			clusters = append(clusters, simulator.Cluster{ID: resource.ID, Name: resource.Name, Ready: resource.Status == "ready", Hardware: hardware, NodePools: nodePoolNames(resource)})
 		}
 	}
 	return clusters, err
@@ -198,6 +207,23 @@ func simulatorHardware(resource domain.ManagedResource) (simulator.Hardware, boo
 		hardware.MemoryGiB += float64(pool.Count*pool.Capacity.MemoryMiB) / 1024
 	}
 	return hardware, hardware.Cores > 0 && hardware.MemoryGiB > 0
+}
+
+// applicationPools are the node pools of a cluster that applications can run on.
+func applicationPools(cluster domain.ManagedResource) []managedNodePoolInput {
+	var spec managedKubernetesClusterInput
+	if json.Unmarshal(cluster.Spec, &spec) != nil {
+		return nil
+	}
+	return spec.ApplicationPools
+}
+
+func nodePoolNames(cluster domain.ManagedResource) []string {
+	names := []string{}
+	for _, pool := range applicationPools(cluster) {
+		names = append(names, pool.Name)
+	}
+	return names
 }
 
 // RunData reads what the metrics collector kept for the simulator in a result.
@@ -235,6 +261,23 @@ func (s simulatorHost) RunData(ctx context.Context, artifactID string) (string, 
 	return applicationID, dataset.Spec.Calibration, nil
 }
 
+func (s simulatorHost) LatestConfiguration(ctx context.Context, clusterID, applicationID string) (simulator.LatestConfiguration, error) {
+	cluster, err := s.store.GetManagedResource(ctx, clusterID)
+	if err != nil {
+		return simulator.LatestConfiguration{}, err
+	}
+	application, err := s.store.GetCatalogApplication(ctx, applicationID)
+	if err != nil {
+		return simulator.LatestConfiguration{}, err
+	}
+	configurations, err := s.store.ListExperimentConfigurationsVisibleToUser(ctx, "")
+	if err != nil {
+		return simulator.LatestConfiguration{}, err
+	}
+	name, definition := latestDefinition(configurations, cluster, application.Reference)
+	return simulator.LatestConfiguration{Name: name, Placed: definition.ApplicationPlacement != nil}, nil
+}
+
 // StartCalibration runs experiments made only for the simulator, one after the other. Their
 // configurations are not saved, so that they do not mix with those of the users.
 func (s simulatorHost) StartCalibration(r *http.Request, runs simulator.CalibrationRuns) ([]string, error) {
@@ -255,7 +298,7 @@ func (s simulatorHost) StartCalibration(r *http.Request, runs simulator.Calibrat
 
 // calibrationConfigurations deploy the application as its latest configuration does, on the
 // same cluster when there is one, or else with its defaults: its settings change how it
-// performs. The load, the metrics and the autoscaler are those of the calibration, and only
+// performs. The resources and the nodes of the pods can be chosen instead. The load, the metrics and the autoscaler are those of the calibration, and only
 // the CPU requests differ from a run to another.
 func (s simulatorHost) calibrationConfigurations(ctx context.Context, runs simulator.CalibrationRuns) ([]domain.ExperimentConfiguration, *managedOperationFailure) {
 	cluster, err := s.store.GetManagedResource(ctx, runs.Cluster.ID)
@@ -270,10 +313,13 @@ func (s simulatorHost) calibrationConfigurations(ctx context.Context, runs simul
 	if err != nil {
 		return nil, &managedOperationFailure{status: http.StatusInternalServerError, code: "database_error", message: "Could not read the experiment configurations."}
 	}
-	definition := latestDefinition(configurations, cluster, application.Reference)
+	_, definition := latestDefinition(configurations, cluster, application.Reference)
 	var descriptor catalog.Descriptor
 	if err := json.Unmarshal(application.Descriptor, &descriptor); err != nil {
 		return nil, &managedOperationFailure{status: http.StatusConflict, code: "invalid_application", message: "The description of " + application.Name + " is invalid."}
+	}
+	if runs.NodePool != nil {
+		definition.ApplicationPlacement = poolPlacement(applicationPools(cluster), descriptor, *runs.NodePool, runs.StatefulNodePool)
 	}
 	if needsIstio(application.ID) {
 		if failure := requireIstio(&definition, cluster, descriptor); failure != nil {
@@ -289,6 +335,11 @@ func (s simulatorHost) calibrationConfigurations(ctx context.Context, runs simul
 	values := map[string]any{}
 	if len(definition.ApplicationValues) > 0 && json.Unmarshal(definition.ApplicationValues, &values) != nil {
 		return nil, &managedOperationFailure{status: http.StatusConflict, code: "invalid_application", message: "The latest settings of " + application.Name + " are invalid."}
+	}
+	if len(runs.Resources) > 0 {
+		if err := setResources(values, descriptor, runs.Resources); err != nil {
+			return nil, &managedOperationFailure{status: http.StatusUnprocessableEntity, code: "invalid_resources", message: err.Error()}
+		}
 	}
 	usual, failure := s.buildApplicationPreviewWithValues(ctx, application, values)
 	if failure != nil {
@@ -318,6 +369,79 @@ func (s simulatorHost) calibrationConfigurations(ctx context.Context, runs simul
 		calibration = append(calibration, configuration)
 	}
 	return calibration, nil
+}
+
+// setResources gives the pods only these resources, by workload, in the settings of an
+// application.
+func setResources(values map[string]any, descriptor catalog.Descriptor, services map[string]simulator.Resources) error {
+	overrides, known := map[string]any{}, 0
+	for _, component := range descriptor.Spec.Interface.Components {
+		resources, ok := services[component.Workload.Name]
+		if !ok {
+			continue
+		}
+		known++
+		override := map[string]any{"cpuRequest": fmt.Sprintf("%dm", resources.CPURequest), "memoryRequest": fmt.Sprintf("%dMi", resources.MemoryRequest)}
+		if resources.CPULimit > 0 {
+			override["cpuLimit"] = fmt.Sprintf("%dm", resources.CPULimit)
+		}
+		if resources.MemoryLimit > 0 {
+			override["memoryLimit"] = fmt.Sprintf("%dMi", resources.MemoryLimit)
+		}
+		overrides[component.ID] = override
+	}
+	if known != len(services) {
+		return errors.New("The resources name a service the application does not have.")
+	}
+	for _, field := range workloadresources.Fields {
+		delete(values, field)
+	}
+	if _, ok := values["packageResources"]; ok {
+		values["packageResources"] = false // Its limits would come back where there is none.
+	}
+	values["resourceOverrides"] = overrides
+	return nil
+}
+
+// poolPlacement puts the pods on the nodes of a pool, or of any without a name, and the
+// stateful services on those of another one, if any. The traffic entry points keep running on
+// every application node.
+func poolPlacement(pools []managedNodePoolInput, descriptor catalog.Descriptor, name, stateful string) *placement.ApplicationSettings {
+	settings := placement.ApplicationSettings{Tolerations: poolTolerations(pools, name)}
+	if name == "" {
+		if len(settings.Tolerations) == 0 {
+			return nil
+		}
+		return &settings
+	}
+	settings.NodeSelector = map[string]string{nodePoolLabel: name}
+	settings.ServiceOverrides = map[string]placement.ServiceOverride{}
+	if stateful != "" {
+		for _, service := range componentsWith(descriptor, "stateful") {
+			settings.ServiceOverrides[service] = placement.ServiceOverride{NodeSelectorMode: "custom", NodeSelector: map[string]string{nodePoolLabel: stateful}, TolerationsMode: "custom", Tolerations: poolTolerations(pools, stateful)}
+		}
+	}
+	for _, service := range componentsWith(descriptor, "traffic-entrypoint") {
+		settings.ServiceOverrides[service] = placement.ServiceOverride{NodeSelectorMode: "none", TolerationsMode: "custom", Tolerations: poolTolerations(pools, "")}
+	}
+	return &settings
+}
+
+// poolTolerations accept the taints of a pool, or of every pool without a name.
+func poolTolerations(pools []managedNodePoolInput, name string) []placement.Toleration {
+	var tolerations []placement.Toleration
+	for _, pool := range pools {
+		if name != "" && pool.Name != name {
+			continue
+		}
+		for _, taint := range pool.Taints {
+			toleration := placement.Toleration{Key: taint.Key, Operator: "Equal", Value: taint.Value, Effect: taint.Effect}
+			if !slices.Contains(tolerations, toleration) {
+				tolerations = append(tolerations, toleration)
+			}
+		}
+	}
+	return tolerations
 }
 
 // withCPURequests returns the settings of an application with the CPU requests of the services
@@ -385,8 +509,8 @@ func withCPURequests(values map[string]any, usual applicationPreview, share floa
 }
 
 // latestDefinition is how the application was last configured, on the cluster if it was ever
-// used there. It is empty when it never was.
-func latestDefinition(configurations []domain.ExperimentConfiguration, cluster domain.ManagedResource, applicationRef string) experimentConfigurationDefinitionInput {
+// used there, and the name of that configuration. They are empty when it never was.
+func latestDefinition(configurations []domain.ExperimentConfiguration, cluster domain.ManagedResource, applicationRef string) (string, experimentConfigurationDefinitionInput) {
 	var latest *domain.ExperimentConfiguration
 	var definition experimentConfigurationDefinitionInput
 	for index := range configurations {
@@ -404,11 +528,15 @@ func latestDefinition(configurations []domain.ExperimentConfiguration, cluster d
 		}
 		latest, definition = candidate, found
 	}
-	if latest != nil && latest.ClusterResourceID != cluster.ID {
-		definition.ApplicationPlacement = nil // Its nodes are of another cluster.
+	name := ""
+	if latest != nil {
+		name = latest.Name
+		if latest.ClusterResourceID != cluster.ID {
+			definition.ApplicationPlacement = nil // Its nodes are of another cluster.
+		}
 	}
 	definition.TwoPhaseStart, definition.ManualStartScope, definition.FirstTrialPilot, definition.RestSecondsBetweenTrials = false, "", false, 0
-	return definition
+	return name, definition
 }
 
 // calibrationComponents makes the autoscaler, the load and the metrics of a calibration. Of

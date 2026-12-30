@@ -263,7 +263,7 @@ func optionalQueries(t *testing.T, step domain.PlanStep) (map[string]string, map
 func TestOptionalMetricsMayBeMissing(t *testing.T) {
 	step := testStep(t)
 	optional, required := optionalQueries(t, step)
-	for _, id := range []string{"load.p50_response_time", "load.p90_response_time", "load.p99_response_time", "load.mean_response_time", "application.p50_response_time", "application.p90_response_time", "application.p99_response_time", "application.mean_response_time", "load.offered_rps", "load.achieved_rps", "load.schedule_lag", "load.users", "load.failure_percentage", "statefulset.ready_replicas", "daemonset.ready_replicas"} {
+	for _, id := range []string{"load.p50_response_time", "load.p90_response_time", "load.p99_response_time", "load.mean_response_time", "application.request_rps", "application.p95_response_time", "application.p50_response_time", "application.p90_response_time", "application.p99_response_time", "application.mean_response_time", "load.offered_rps", "load.achieved_rps", "load.schedule_lag", "load.users", "load.failure_percentage", "statefulset.ready_replicas", "daemonset.ready_replicas"} {
 		found := false
 		for _, candidate := range optional {
 			found = found || candidate == id

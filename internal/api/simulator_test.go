@@ -11,6 +11,7 @@ import (
 
 	"kubephos.dev/kubephos/internal/catalog"
 	"kubephos.dev/kubephos/internal/domain"
+	"kubephos.dev/kubephos/internal/placement"
 	"kubephos.dev/kubephos/internal/plugins"
 	hpa "kubephos.dev/kubephos/plugins/autoscalers/hpa/runtime"
 	loadsession "kubephos.dev/kubephos/plugins/load-session/runtime"
@@ -136,21 +137,22 @@ func TestThePluginsAcceptTheComponentsOfACalibration(t *testing.T) {
 
 func TestACalibrationDeploysTheApplicationAsItWasLastConfigured(t *testing.T) {
 	configured := func(cluster, application string, day int, definition string) domain.ExperimentConfiguration {
-		return domain.ExperimentConfiguration{WorkspaceID: "w", ClusterResourceID: cluster, ApplicationRef: application, Definition: json.RawMessage(definition), UpdatedAt: time.Date(2026, 12, day, 0, 0, 0, 0, time.UTC)}
+		name := strings.TrimSuffix(definition[strings.LastIndex(definition, ":\"")+2:], "\"}]}")
+		return domain.ExperimentConfiguration{Name: name, WorkspaceID: "w", ClusterResourceID: cluster, ApplicationRef: application, Definition: json.RawMessage(definition), UpdatedAt: time.Date(2026, 12, day, 0, 0, 0, 0, time.UTC)}
 	}
 	pilot := func(name string) string {
-		return `{"twoPhaseStart":true,"restSecondsBetweenTrials":60,"components":[{"id":"` + name + `"}]}`
+		return `{"twoPhaseStart":true,"restSecondsBetweenTrials":60,"applicationPlacement":{"nodeSelector":{"disk":"fast"}},"components":[{"id":"` + name + `"}]}`
 	}
 	configurations := []domain.ExperimentConfiguration{
 		configured("lab", "shop", 1, pilot("old")), configured("lab", "shop", 2, pilot("here")), configured("edge", "shop", 9, pilot("newer elsewhere")),
 		configured("lab", "other", 9, pilot("another application")), configured("lab", "shop", 9, `{"destinationMode":"external"}`)}
 	for cluster, want := range map[string]string{"lab": "here", "new": "newer elsewhere"} {
-		definition := latestDefinition(configurations, domain.ManagedResource{ID: cluster, WorkspaceID: "w"}, "shop")
-		if len(definition.Components) != 1 || definition.Components[0].ID != want || definition.TwoPhaseStart || definition.RestSecondsBetweenTrials != 0 {
+		name, definition := latestDefinition(configurations, domain.ManagedResource{ID: cluster, WorkspaceID: "w"}, "shop")
+		if name != want || (definition.ApplicationPlacement != nil) != (cluster == "lab") || len(definition.Components) != 1 || definition.Components[0].ID != want || definition.TwoPhaseStart || definition.RestSecondsBetweenTrials != 0 {
 			t.Fatalf("%s: %+v", cluster, definition)
 		}
 	}
-	if definition := latestDefinition(nil, domain.ManagedResource{ID: "lab"}, "shop"); len(definition.Components) != 0 {
+	if name, definition := latestDefinition(nil, domain.ManagedResource{ID: "lab"}, "shop"); name != "" || len(definition.Components) != 0 {
 		t.Fatalf("%+v", definition)
 	}
 }
@@ -204,6 +206,20 @@ func TestACalibrationIsQueuedWithoutASavedConfiguration(t *testing.T) {
 	if len(configurations) != 1 || !strings.Contains(string(configuration.Definition), `"packageResources":true,"resourceOverrides":{"frontend":{"cpuRequest":"100m"}}`) {
 		t.Fatalf("the HPA would have no CPU requests: %+v", configurations)
 	}
+	nodePool := "fast"
+	chosen, failure := simulatorHost{s}.calibrationConfigurations(ctx, simulator.CalibrationRuns{
+		Cluster: simulator.Cluster{ID: "lab"}, ApplicationID: simulator.ReferenceApplication, CPURequests: []float64{0.5},
+		HPA: simulator.HPA{CPUUtilization: 70, MinReplicas: 1, MaxReplicas: 15}, Phases: []simulator.Phase{{From: 1, To: 9, Minutes: 1}},
+		Resources: map[string]simulator.Resources{"cartservice": {CPURequest: 200, CPULimit: 1000, MemoryRequest: 64}}, NodePool: &nodePool, StatefulNodePool: "data",
+	})
+	if failure != nil {
+		t.Fatalf("%+v", failure)
+	}
+	for _, want := range []string{`"packageResources":false`, `"cartservice":{"cpuLimit":"1000m","cpuRequest":"200m","memoryRequest":"64Mi"}`, `"redis-cart":{"nodeSelectorMode":"custom","nodeSelector":{"kubephos.dev/pool":"data"}`, `"node-proxy":{"nodeSelectorMode":"none"`} {
+		if !strings.Contains(string(chosen[0].Definition), want) {
+			t.Fatalf("%s is not in %s", want, chosen[0].Definition)
+		}
+	}
 	hash := strings.Repeat("a", 64)
 	_, err = s.store.CreatePipelineExperiment(ctx, domain.Experiment{
 		ID: "e", WorkspaceID: "ws_default", OwnerUserID: "admin", Kind: "instance", Name: configuration.Name, ConfigurationID: configuration.ID, ResultType: "T", ResultVersion: "1",
@@ -244,9 +260,51 @@ func TestTheRunsOfACalibrationChangeOnlyTheCPURequests(t *testing.T) {
 }
 
 func TestRecommendedResourcesGoToTheSimulatorByWorkload(t *testing.T) {
-	recommended, err := recommendedResources(json.RawMessage(`{"spec":{"interface":{"components":[{"id":"front","workload":{"name":"frontend"}},{"id":"db","workload":{"name":"db"}}]},
+	recommended := recommendedResources(describedApplication(t, `{"spec":{"interface":{"components":[{"id":"front","workload":{"name":"frontend"}},{"id":"db","workload":{"name":"db"}}]},
 		"recommendedResources":{"front":{"cpuRequest":"0.1","cpuLimit":"1","memoryRequest":"64Mi","memoryLimit":"1Gi"}}}}`))
-	if want := (simulator.Resources{CPURequest: 100, CPULimit: 1000, MemoryRequest: 64, MemoryLimit: 1024}); err != nil || len(recommended) != 1 || recommended["frontend"] != want {
-		t.Fatalf("%+v %v", recommended, err)
+	if want := (simulator.Resources{CPURequest: 100, CPULimit: 1000, MemoryRequest: 64, MemoryLimit: 1024}); len(recommended) != 1 || recommended["frontend"] != want {
+		t.Fatalf("%+v", recommended)
+	}
+}
+
+func describedApplication(t *testing.T, raw string) (descriptor catalog.Descriptor) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(raw), &descriptor); err != nil {
+		t.Fatal(err)
+	}
+	return descriptor
+}
+
+func TestACalibrationGivesThePodsOnlyTheChosenResources(t *testing.T) {
+	descriptor := describedApplication(t, `{"spec":{"interface":{"components":[{"id":"front","workload":{"name":"web"}},{"id":"db","workload":{"name":"db"}}]}}}`)
+	values := map[string]any{"replicas": 2, "packageResources": true, "cpuLimit": "100m", "resourceOverrides": map[string]any{"db": map[string]any{"cpuLimit": "50m"}}}
+	if err := setResources(values, descriptor, map[string]simulator.Resources{"web": {CPURequest: 100, MemoryRequest: 64, MemoryLimit: 128}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(marshalRaw(values)), `{"packageResources":false,"replicas":2,"resourceOverrides":{"front":{"cpuRequest":"100m","memoryLimit":"128Mi","memoryRequest":"64Mi"}}}`; got != want {
+		t.Fatalf("%s, not %s", got, want)
+	}
+	if setResources(values, descriptor, map[string]simulator.Resources{"cart": {CPURequest: 100, MemoryRequest: 64}}) == nil {
+		t.Fatal("an unknown service was accepted")
+	}
+}
+
+func TestACalibrationRunsOnTheChosenNodes(t *testing.T) {
+	application := describedApplication(t, `{"spec":{"interface":{"components":[{"id":"web","traits":["scalable"]},{"id":"db","traits":["stateful"]},{"id":"proxy","traits":["traffic-entrypoint"]}]}}}`)
+	pools := []managedNodePoolInput{{Name: "slow"}, {Name: "data", Taints: []placement.Taint{{Key: "dedicated", Value: "data", Effect: "NoSchedule"}}}}
+	const tolerations = `"tolerations":[{"key":"dedicated","operator":"Equal","value":"data","effect":"NoSchedule"}]`
+	const proxy = `"proxy":{"nodeSelectorMode":"none","tolerationsMode":"custom",` + tolerations + `}`
+	for _, test := range []struct{ name, stateful, want string }{
+		{"slow", "", `{"nodeSelector":{"kubephos.dev/pool":"slow"},"serviceOverrides":{` + proxy + `}}`},
+		{"slow", "data", `{"nodeSelector":{"kubephos.dev/pool":"slow"},"serviceOverrides":{"db":{"nodeSelectorMode":"custom","nodeSelector":{"kubephos.dev/pool":"data"},"tolerationsMode":"custom",` + tolerations + `},` + proxy + `}}`},
+		{"", "", `{` + tolerations + `}`},
+	} {
+		settings := poolPlacement(pools, application, test.name, test.stateful)
+		if got := string(marshalRaw(settings)); got != test.want || placement.ValidateApplication(settings) != nil {
+			t.Fatalf("%q %q: %s, not %s", test.name, test.stateful, got, test.want)
+		}
+	}
+	if settings := poolPlacement(pools[:1], application, "", ""); settings != nil {
+		t.Fatalf("%+v", settings)
 	}
 }

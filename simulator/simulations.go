@@ -188,10 +188,16 @@ func invalid(conditions Conditions) string {
 		return "Repeat the simulation from 1 to 20 times."
 	case !conditions.HPA.Valid():
 		return "The HPA to compare with needs a CPU target from 1 to 500% and from 1 to 1000 replicas."
-	case len(conditions.Resources) > servicesLimit:
+	}
+	return invalidResources(conditions.Resources)
+}
+
+// invalidResources says what is wrong with the resources of the services, if anything.
+func invalidResources(services map[string]Resources) string {
+	if len(services) > servicesLimit {
 		return fmt.Sprintf("Set the resources of up to %d services.", servicesLimit)
 	}
-	for service, resources := range conditions.Resources {
+	for service, resources := range services {
 		if !resources.Valid() {
 			return service + " needs a CPU and a memory request, and limits that are not below them."
 		}

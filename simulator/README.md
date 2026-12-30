@@ -79,7 +79,10 @@ are those of Online Boutique on the cluster the model was built on, and other se
 - **The first calibration is a run made for it.** **Calibrate**, in the **Calibration** tab, says where it runs, over which
   loads and for how long (40 minutes a run, up to three runs), and starts only if you agree. It
   deploys the application as its latest configuration does, or with its defaults, and
-  scales it with an HPA of 1 to 15 replicas. It adds no configuration to those of the users.
+  scales it with an HPA of 1 to 15 replicas. You choose the CPU and memory of the pods and the nodes they run on:
+  the recommended resources have a CPU limit of at least 1000m, since a pod held back teaches nothing. The
+  stateful services, such as databases and caches, can have a node pool of their own. Use the nodes of your
+  experiments: runs on different nodes do not add up. It adds no configuration to those of the users.
 - **Its runs differ in the CPU requests of the pods:** the usual ones, half of them, and one and
   a half times as much. The same load then meets many small pods or a few big ones, which
   tells the cost of a pod from that of the load, and what changing the requests does. Limits

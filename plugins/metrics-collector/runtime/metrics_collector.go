@@ -829,12 +829,12 @@ func namespaceMetricDefinitions(namespace string, exclude workloadExclusion) []m
 	istio := `{` + serviceReporter + `,destination_workload_namespace=` + selector + `}`
 	buckets := `sum by (destination_workload, le) (rate(istio_request_duration_milliseconds_bucket` + istio + rateWindowRange + `))`
 	quantile := func(id, q, label string) metricDefinition {
-		return metricDefinition{ID: id, Unit: "milliseconds", Aggregation: "mean", Source: sourceIstio, Vantage: vantageServer, Optional: q != "0.95",
+		return metricDefinition{ID: id, Unit: "milliseconds", Aggregation: "mean", Source: sourceIstio, Vantage: vantageServer, Optional: true,
 			Query:       `histogram_quantile(` + q + `, ` + buckets + `)`,
 			Description: label + " percentile of server response time " + istioServerVantage + ", estimated by interpolation inside the istio_request_duration_milliseconds histogram buckets."}
 	}
 	return append(locustMetricDefinitions(namespace), []metricDefinition{
-		{ID: "application.request_rps", Unit: "requests_per_second", Aggregation: "sum", Source: sourceIstio, Vantage: vantageServer,
+		{ID: "application.request_rps", Unit: "requests_per_second", Aggregation: "sum", Source: sourceIstio, Vantage: vantageServer, Optional: true,
 			Query:       `sum by (destination_workload) (rate(istio_requests_total` + istio + rateWindowRange + `))`,
 			Description: "Rate of requests received by each workload, " + istioServerVantage + "."},
 		quantile("application.p95_response_time", "0.95", "95th"),
