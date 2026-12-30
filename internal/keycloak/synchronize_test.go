@@ -16,6 +16,7 @@ func TestSynchronizeChangesURLsAndSecretsWithoutReplacingIdentitySettings(t *tes
 		"application": {"id": "application", "clientId": "kubephos", "enabled": true, "redirectUris": []any{"http://old/callback"}, "attributes": map[string]any{"pkce.code.challenge.method": "S256", "custom": "preserved"}},
 		"management":  {"id": "management", "clientId": "kubephos-management", "serviceAccountsEnabled": true, "attributes": map[string]any{"custom": "management"}},
 	}
+	realm, realmUpdates := map[string]any{"bruteForceProtected": false}, 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/realms/master/protocol/openid-connect/token" {
 			_ = r.ParseForm()
@@ -34,6 +35,12 @@ func TestSynchronizeChangesURLsAndSecretsWithoutReplacingIdentitySettings(t *tes
 			key = "management"
 		}
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/kubephos":
+			_ = json.NewEncoder(w).Encode(realm)
+		case r.Method == http.MethodPut && r.URL.Path == "/admin/realms/kubephos":
+			realmUpdates++
+			_ = json.NewDecoder(r.Body).Decode(&realm)
+			w.WriteHeader(204)
 		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/kubephos/clients":
 			_ = json.NewEncoder(w).Encode([]map[string]any{{"id": key}})
 		case r.Method == http.MethodGet:
@@ -66,6 +73,10 @@ func TestSynchronizeChangesURLsAndSecretsWithoutReplacingIdentitySettings(t *tes
 		if app["enabled"] != true || app["id"] != "application" || app["secret"] != "new-secret" || clients["management"]["serviceAccountsEnabled"] != true || clients["management"]["secret"] != "management-secret" {
 			t.Fatal("identity settings were changed or secrets were not synchronized")
 		}
+	}
+	// The second time the realm is protected already, and its limits are kept.
+	if realm["bruteForceProtected"] != true || realm["permanentLockout"] != false || realmUpdates != 1 {
+		t.Fatalf("password attempts: %v, updated %d times", realm, realmUpdates)
 	}
 }
 

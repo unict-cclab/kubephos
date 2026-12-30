@@ -13,7 +13,8 @@ import (
 )
 
 // SynchronizeConfiguration updates only managed client settings, preserving the
-// realm, users, sessions, client IDs and unrelated client attributes.
+// users, sessions, client IDs and unrelated client attributes. Of the realm it only
+// turns on the protection against password guessing.
 func (c *Client) SynchronizeConfiguration(ctx context.Context, username, password string) error {
 	origin, err := url.Parse(c.config.ApplicationURL)
 	if err != nil || (origin.Scheme != "http" && origin.Scheme != "https") || origin.Hostname() == "" || origin.User != nil || origin.Path != "" || origin.RawQuery != "" || origin.Fragment != "" {
@@ -67,7 +68,25 @@ func (c *Client) SynchronizeConfiguration(ctx context.Context, username, passwor
 			return err
 		}
 	}
-	return nil
+	return c.limitPasswordAttempts(ctx, token.AccessToken)
+}
+
+// limitPasswordAttempts makes an account wait after ten wrong passwords: a minute, then a
+// minute more for every ten, up to fifteen. It never locks an account for good, since anyone
+// can get the password of someone else wrong, and keeps the limits of a realm that has some.
+func (c *Client) limitPasswordAttempts(ctx context.Context, token string) error {
+	endpoint := c.config.InternalURL + "/admin/realms/" + url.PathEscape(c.config.Realm)
+	var realm struct {
+		Protected bool `json:"bruteForceProtected"`
+	}
+	if err := c.configurationJSON(ctx, token, http.MethodGet, endpoint, nil, &realm); err != nil || realm.Protected {
+		return err
+	}
+	// Keycloak leaves the settings that are not sent as they are.
+	return c.configurationJSON(ctx, token, http.MethodPut, endpoint, map[string]any{
+		"bruteForceProtected": true, "permanentLockout": false,
+		"failureFactor": 10, "waitIncrementSeconds": 60, "maxFailureWaitSeconds": 900,
+	}, nil)
 }
 
 func (c *Client) configurationJSON(ctx context.Context, token, method, endpoint string, payload, target any) error {

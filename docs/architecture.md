@@ -34,7 +34,7 @@ alerts while KubePhos itself is stopped.
 | SeaweedFS | Generated artifacts, datasets and figures |
 | Keycloak | User credentials and browser authentication |
 | Liquibase | Ordered database migrations before startup |
-| Auth sync | One-shot update of managed Keycloak client settings before startup |
+| Auth sync | One-shot update of managed Keycloak client settings, and of the limit on password attempts, before startup |
 
 App, worker and the migration-files helper use the same KubePhos image. Persistent
 volumes belong to the installation's Compose project. The installer generates a

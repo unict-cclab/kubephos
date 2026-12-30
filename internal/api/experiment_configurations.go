@@ -405,8 +405,8 @@ func (s *Server) validatedExperimentConfiguration(ctx context.Context, input exp
 		manifest := plugin.Manifest()
 		component.PluginVersion = manifest.Version
 		component.PluginDigest = manifest.Runtime.Digest
-		if component.Capability == "" || !manifest.HasCapability(component.Capability) || strings.HasSuffix(component.Capability, ".preflight") || strings.HasSuffix(component.Capability, ".cleanup") || component.Capability == "lifecycle.cleanup" {
-			return domain.ExperimentConfiguration{}, &managedOperationFailure{status: http.StatusUnprocessableEntity, code: "invalid_capability", message: "Each component must select a primary capability declared by its plugin."}
+		if component.Capability == "" || !manifest.HasCapability(component.Capability) || strings.HasSuffix(component.Capability, ".preflight") || strings.HasSuffix(component.Capability, ".cleanup") || !experimentCapability(manifest, component.Capability) {
+			return domain.ExperimentConfiguration{}, &managedOperationFailure{status: http.StatusUnprocessableEntity, code: "invalid_capability", message: "Each component must select a capability for experiments declared by its plugin."}
 		}
 		if external {
 			switch {
@@ -454,6 +454,9 @@ func (s *Server) validatedExperimentConfiguration(ctx context.Context, input exp
 			component.Configuration, _ = json.Marshal(loadConfiguration)
 		}
 		component.StrategyID = strings.TrimSpace(component.StrategyID)
+		if component.StrategyID == "" && strategyRunsImage(manifest) {
+			return domain.ExperimentConfiguration{}, &managedOperationFailure{status: http.StatusUnprocessableEntity, code: "invalid_strategy", message: "Select a catalog entry for " + manifest.Name + ": only the images of the catalog can run."}
+		}
 		if component.StrategyID != "" {
 			strategy, err := s.store.GetCatalogStrategy(ctx, component.StrategyID)
 			if err != nil || strategy.WorkspaceID != input.WorkspaceID || strategy.Status != domain.OperationSucceeded || strategy.PluginID != component.PluginID || !strings.HasPrefix(component.Capability, strategy.Kind+".") {
@@ -501,12 +504,13 @@ func (s *Server) validatedExperimentConfiguration(ctx context.Context, input exp
 			if builtin && strategyHasSetting(manifest, "targetOverrides") {
 				merged["targetOverrides"] = "{}"
 			}
-			if image != "" {
-				merged["image"] = image
-			}
 			if strategy.Source != nil {
 				// The image is built from the repository when each run starts.
 				delete(merged, "image")
+			} else if image != "" {
+				merged["image"] = image
+			} else if !builtin {
+				return domain.ExperimentConfiguration{}, &managedOperationFailure{status: http.StatusConflict, code: "invalid_strategy", message: "The catalog entry has no image."}
 			}
 			component.Configuration, _ = json.Marshal(merged)
 		}

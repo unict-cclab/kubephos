@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"kubephos.dev/kubephos/internal/catalog"
 	"kubephos.dev/kubephos/internal/domain"
 	"kubephos.dev/kubephos/internal/placement"
@@ -174,10 +176,11 @@ func (bareApplication) Verify(context.Context, domain.PlanStep, json.RawMessage,
 	return domain.HealthReport{Status: domain.HealthHealthy}, nil
 }
 
-func TestACalibrationIsQueuedWithoutASavedConfiguration(t *testing.T) {
+// laboratory is a server with the catalog, these plugins and a ready cluster, lab.
+func laboratory(t *testing.T, components ...plugins.Plugin) (*Server, *pgxpool.Pool) {
+	t.Helper()
 	s, pool := transferServer(t, "")
-	s.registry = plugins.NewRegistry(manifestOnlyPlugin{hpa.Plugin{}.Manifest()}, manifestOnlyPlugin{loadsession.Plugin{}.Manifest()}, manifestOnlyPlugin{metricscollector.Plugin{}.Manifest()},
-		bareApplication{manifestOnlyPlugin{plugins.Manifest{ID: "inspector", Version: "1", Capabilities: []string{"applications.inspect"}, Schema: json.RawMessage(`{"type":"object"}`)}}})
+	s.registry = plugins.NewRegistry(components...)
 	ctx := context.Background()
 	applications, err := catalog.LoadDirectory("../../catalog/applications")
 	if err != nil {
@@ -195,6 +198,13 @@ func TestACalibrationIsQueuedWithoutASavedConfiguration(t *testing.T) {
 		COMMIT`); err != nil {
 		t.Fatal(err)
 	}
+	return s, pool
+}
+
+func TestACalibrationIsQueuedWithoutASavedConfiguration(t *testing.T) {
+	s, _ := laboratory(t, manifestOnlyPlugin{hpa.Plugin{}.Manifest()}, manifestOnlyPlugin{loadsession.Plugin{}.Manifest()}, manifestOnlyPlugin{metricscollector.Plugin{}.Manifest()},
+		bareApplication{manifestOnlyPlugin{plugins.Manifest{ID: "inspector", Version: "1", Capabilities: []string{"applications.inspect"}, Schema: json.RawMessage(`{"type":"object"}`)}}})
+	ctx := context.Background()
 	configurations, failure := simulatorHost{s}.calibrationConfigurations(ctx, simulator.CalibrationRuns{
 		Cluster: simulator.Cluster{ID: "lab"}, ApplicationID: simulator.ReferenceApplication, CPURequests: []float64{1},
 		HPA: simulator.HPA{CPUUtilization: 70, MinReplicas: 1, MaxReplicas: 15}, Phases: []simulator.Phase{{From: 1, To: 9, Minutes: 1}},
@@ -221,7 +231,7 @@ func TestACalibrationIsQueuedWithoutASavedConfiguration(t *testing.T) {
 		}
 	}
 	hash := strings.Repeat("a", 64)
-	_, err = s.store.CreatePipelineExperiment(ctx, domain.Experiment{
+	_, err := s.store.CreatePipelineExperiment(ctx, domain.Experiment{
 		ID: "e", WorkspaceID: "ws_default", OwnerUserID: "admin", Kind: "instance", Name: configuration.Name, ConfigurationID: configuration.ID, ResultType: "T", ResultVersion: "1",
 		Variants: []domain.ExperimentVariant{{ID: "v", Position: 1, Name: configuration.Name, ConfigurationID: configuration.ID, Configuration: configuration.Definition, PipelineID: "p", PipelineHash: hash, Trials: []domain.ExperimentTrial{{ID: "t", Position: 1}}}},
 	}, map[string]domain.PipelineRun{"t": {ID: "run", PipelineID: "p", WorkspaceID: "ws_default", ClusterResourceID: "lab", OwnerUserID: "admin", Name: configuration.Name + " · Run 1", PipelineHash: hash, ResultType: "T", ResultVersion: "1"}})
