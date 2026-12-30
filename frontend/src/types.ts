@@ -12,6 +12,7 @@ export type View = 'deployments' | 'overview' | 'infrastructure' | 'kubernetes' 
 // A message a user sends to the administrators.
 export interface AdminRequest {
   id: string
+  /** Empty once the user is deleted: the requester is then a random label. */
   requesterUserId: string
   requester: string
   message: string

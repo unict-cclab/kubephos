@@ -72,7 +72,7 @@ function UserDetailsPage({user, close, assignments, clusters, session, changed, 
     }
   }
   const remove = async () => {
-    if (!await confirmDelete(`Delete user ${user.username}?`)) return
+    if (!await confirmDelete(`Delete user ${user.username}? Their requests are kept without their personal data.`)) return
     setPending(true)
     setError('')
     try {

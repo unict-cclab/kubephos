@@ -8,8 +8,8 @@ import (
 	"kubephos.dev/kubephos/internal/domain"
 )
 
-const adminRequestQuery = `SELECT r.id,r.requester_user_id,u.username,r.message,r.status,COALESCE(r.reply,''),COALESCE(a.username,''),r.resolved_at,r.created_at,r.updated_at
-FROM admin_requests r JOIN users u ON u.id=r.requester_user_id LEFT JOIN users a ON a.id=r.resolved_by_user_id`
+const adminRequestQuery = `SELECT r.id,COALESCE(r.requester_user_id,''),COALESCE(u.username,r.former_requester),r.message,r.status,COALESCE(r.reply,''),COALESCE(a.username,''),r.resolved_at,r.created_at,r.updated_at
+FROM admin_requests r LEFT JOIN users u ON u.id=r.requester_user_id LEFT JOIN users a ON a.id=r.resolved_by_user_id`
 
 func scanAdminRequest(row pgx.Row) (domain.AdminRequest, error) {
 	var item domain.AdminRequest

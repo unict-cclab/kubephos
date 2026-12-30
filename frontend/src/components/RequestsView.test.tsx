@@ -119,6 +119,12 @@ describe('administrators', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
+  it('know that nobody waits for an answer to a deleted user', () => {
+    render(<RequestsView requests={[{...requests[0], requesterUserId: '', requester: 'Deleted user 3f9a1c'}]} isAdmin session={admin} changed={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', {name: 'Resolve'}))
+    expect(screen.getByRole('dialog', {name: 'Resolve request from Deleted user 3f9a1c'})).toHaveTextContent('only administrators see the reply')
+  })
+
   it('see the reply on resolved requests and can reopen them', async () => {
     const changed = vi.fn(async () => {})
     render(<RequestsView requests={requests} isAdmin session={admin} changed={changed} />)

@@ -510,3 +510,10 @@ databaseChangeLog:
         - sqlFile:
             path: changes/071-simulator-calibrations.sql
             relativeToChangelogFile: true
+  - changeSet:
+      id: 072-requests-of-deleted-users
+      author: kubephos
+      changes:
+        - sqlFile:
+            path: changes/072-requests-of-deleted-users.sql
+            relativeToChangelogFile: true

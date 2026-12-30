@@ -5,10 +5,13 @@ import (
 
 	"errors"
 	"fmt"
+	"regexp"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
 	"kubephos.dev/kubephos/internal/domain"
+	"kubephos.dev/kubephos/internal/id"
 )
 
 func (s *Store) IdentityUserCount(ctx context.Context) (int, error) {
@@ -125,20 +128,6 @@ func scanIdentityUser(row scanner) (domain.User, error) {
 		return domain.User{}, ErrNotFound
 	}
 	return user, err
-}
-
-func (s *Store) DeleteIdentityUser(ctx context.Context, userID string) error {
-	command, err := s.pool.Exec(ctx, `DELETE FROM users WHERE id = $1 AND role <> 'admin'`, userID)
-	if err != nil {
-		if foreignKeyViolation(err) {
-			return ErrConflict
-		}
-		return err
-	}
-	if command.RowsAffected() != 1 {
-		return ErrNotFound
-	}
-	return nil
 }
 
 func (s *Store) ReplaceClusterAssignments(ctx context.Context, userID, assignedBy string, clusterIDs []string) error {
@@ -281,6 +270,9 @@ func (s *Store) DeleteIdentityUserAndAccount(ctx context.Context, userID, actorI
 	if !actorPresent || userID == actorID {
 		return ErrConflict
 	}
+	if err = forgetUser(ctx, tx, userID); err != nil {
+		return err
+	}
 	command, err := tx.Exec(ctx, `DELETE FROM users WHERE id=$1`, userID)
 	if foreignKeyViolation(err) {
 		return ErrConflict
@@ -295,6 +287,34 @@ func (s *Store) DeleteIdentityUserAndAccount(ctx context.Context, userID, actorI
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// forgetUser takes the person out of what outlives their account: their requests, with their
+// name and email in the text, and the audit log, which would tell whose requests they were.
+// The label is random, so that nothing leads back to the person.
+func forgetUser(ctx context.Context, tx pgx.Tx, userID string) error {
+	var username, email string
+	err := tx.QueryRow(ctx, `SELECT username,email FROM users WHERE id=$1 FOR UPDATE`, userID).Scan(&username, &email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	label := "Deleted user " + strings.TrimPrefix(id.New(""), "_")[:6]
+	person := regexp.QuoteMeta(username)
+	if email != "" {
+		person = regexp.QuoteMeta(email) + "|" + person
+	}
+	person = `(?<![\w.-])(?:` + person + `)(?![\w-])`
+	if _, err = tx.Exec(ctx, `UPDATE admin_requests SET requester_user_id=NULL,former_requester=$2,
+		message=left(regexp_replace(message,$3,'[deleted user]','gi'),4000),
+		reply=left(regexp_replace(reply,$3,'[deleted user]','gi'),4000)
+		WHERE requester_user_id=$1`, userID, label, person); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE audit_events SET actor=$2 WHERE actor=$1`, username, label)
+	return err
 }
 
 // SetIdentityUserRole changes another user's role. The administrator rows are

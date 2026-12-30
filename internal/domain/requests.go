@@ -11,8 +11,8 @@ const (
 // ticket: an administrator resolves it, optionally with a single reply.
 type AdminRequest struct {
 	ID              string     `json:"id"`
-	RequesterUserID string     `json:"requesterUserId"`
-	Requester       string     `json:"requester"`
+	RequesterUserID string     `json:"requesterUserId"` // Empty once the user is deleted.
+	Requester       string     `json:"requester"`       // The username, or a random label in its place.
 	Message         string     `json:"message"`
 	Status          string     `json:"status"`
 	Reply           string     `json:"reply,omitempty"`

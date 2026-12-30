@@ -3,8 +3,11 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -192,4 +195,55 @@ func TestAdminRequestLifecycle(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestTheRequestsOfADeletedUserAreKeptWithoutTheirPersonalData(t *testing.T) {
+	s, pool := transferServer(t, "")
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `INSERT INTO users(id,username,email,role) VALUES('usr_mario','mario','mario.rossi@example.test','user'),('usr_bob','bob','','user'),('root','root','','admin');
+		INSERT INTO admin_requests(id,requester_user_id,message) VALUES
+			('open','usr_mario','I am Mario (mario.rossi@example.test), share the marionette cluster.'),('full','usr_mario',repeat('mario ',666)),('other','usr_bob','Ask mario.');
+		INSERT INTO admin_requests(id,requester_user_id,message,status,reply,resolved_by_user_id,resolved_at) VALUES('done','usr_mario','Quota?','resolved','Done, mario.','root',now());
+		INSERT INTO audit_events(actor,action,target_type,target_id,outcome) VALUES('mario','admin-request.create','admin-request','open','succeeded'),('bob','admin-request.create','admin-request','other','succeeded')`); err != nil {
+		t.Fatal(err)
+	}
+	remove := func(identity error) error {
+		return s.store.DeleteIdentityUserAndAccount(ctx, "usr_mario", "root", func() error { return identity })
+	}
+	read := func() map[string]domain.AdminRequest {
+		t.Helper()
+		items, err := s.store.ListAdminRequests(ctx, "")
+		if err != nil || len(items) != 4 {
+			t.Fatalf("%+v %v", items, err)
+		}
+		byID := map[string]domain.AdminRequest{}
+		for _, item := range items {
+			byID[item.ID] = item
+		}
+		return byID
+	}
+	if remove(errors.New("unavailable")) == nil || read()["open"].Requester != "mario" {
+		t.Fatal("a failed deletion changed the requests")
+	}
+	if err := remove(nil); err != nil {
+		t.Fatal(err)
+	}
+	requests := read()
+	open, done := requests["open"], requests["done"]
+	if !regexp.MustCompile(`^Deleted user [0-9a-f]{6}$`).MatchString(open.Requester) || open.RequesterUserID != "" || done.Requester != open.Requester || requests["full"].Requester != open.Requester {
+		t.Fatalf("%+v", requests)
+	}
+	if open.Message != "I am [deleted user] ([deleted user]), share the marionette cluster." || done.Reply != "Done, [deleted user]." || done.ResolvedBy != "root" {
+		t.Fatalf("%+v", requests)
+	}
+	if other := requests["other"]; other.Requester != "bob" || other.Message != "Ask mario." {
+		t.Fatalf("%+v", other)
+	}
+	var actors []string
+	if err := pool.QueryRow(ctx, `SELECT array_agg(actor ORDER BY sequence) FROM audit_events`).Scan(&actors); err != nil || !slices.Equal(actors, []string{open.Requester, "bob"}) {
+		t.Fatalf("%v %v", actors, err)
+	}
+	if _, err := s.store.SetAdminRequestStatus(ctx, "open", domain.AdminRequestResolved, "", "root"); err != nil {
+		t.Fatal(err)
+	}
 }

@@ -63,7 +63,7 @@ function RequestInbox({requests, session, changed}: Props) {
   }
   const reopen = (item: AdminRequest) => send(item, {method: 'PATCH', body: JSON.stringify({status: 'open'})}, 'Request reopened.', 'Could not reopen the request.')
   const remove = async (item: AdminRequest) => {
-    if (!await confirmDelete(`Delete the request from ${item.requester}? It disappears for everyone, ${item.requester} included.`)) return
+    if (!await confirmDelete(`Delete the request from ${item.requester}? It disappears for everyone${item.requesterUserId ? `, ${item.requester} included` : ''}.`)) return
     await send(item, {method: 'DELETE'}, 'Request deleted.', 'Could not delete the request.')
   }
   const actions = (item: AdminRequest) => <>
@@ -115,7 +115,7 @@ function ResolveDialog({item, session, changed, close}: {item: AdminRequest; ses
     <form className="form-stack" onSubmit={submit} aria-busy={pending}>
       <p className="request-message request-quoted">{item.message}</p>
       <label>Reply (optional)<textarea name="reply" rows={4} maxLength={maxTextLength} value={reply} autoFocus disabled={pending} placeholder="Shared the edge cluster with you." onChange={event => setReply(event.target.value)} /></label>
-      <p className="details-copy">{item.requester} sees this reply with the resolved request and cannot answer it.</p>
+      <p className="details-copy">{item.requesterUserId ? `${item.requester} sees this reply with the resolved request and cannot answer it.` : 'This user was deleted: only administrators see the reply.'}</p>
       <ErrorFeedback message={error} />
       <div className="dialog-actions"><button type="button" className="button secondary" onClick={close} disabled={pending}>Cancel</button><button className="button primary" disabled={pending}>{pending ? 'Resolving…' : 'Resolve request'}</button></div>
     </form>
