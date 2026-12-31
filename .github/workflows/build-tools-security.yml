@@ -10,7 +10,7 @@ on:
   push:
     branches: [main]
     paths:
-      - plugins/autoscaler-build/runtime/buildkit.go
+      - internal/sourcebuild/buildkit.go
       - plugins/k3s/runtime/image_builds.go
       - scripts/check_build_tools.py
   workflow_dispatch:

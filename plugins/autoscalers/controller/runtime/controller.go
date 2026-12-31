@@ -24,6 +24,7 @@ import (
 	kubeconfigutil "kubephos.dev/kubephos/internal/kubeconfig"
 	"kubephos.dev/kubephos/internal/managedregistry"
 	"kubephos.dev/kubephos/internal/plugins"
+	"kubephos.dev/kubephos/internal/strategysource"
 )
 
 const (
@@ -66,8 +67,8 @@ type stepInput struct {
 	Name   string `json:"name"`
 	Marker string `json:"marker"`
 	// Permissions and Source come from the built image, when there is one.
-	Permissions []string                 `json:"-"`
-	Source      *autoscalersource.Source `json:"-"`
+	Permissions []string               `json:"-"`
+	Source      *strategysource.Source `json:"-"`
 }
 
 type clusterConnection struct {
@@ -116,13 +117,13 @@ type deploymentArtifact struct {
 		Version string `json:"version"`
 	} `json:"metadata"`
 	Spec struct {
-		StrategyKind  string                   `json:"strategyKind"`
-		Runtime       string                   `json:"runtime"`
-		ClusterServer string                   `json:"clusterServer"`
-		Namespace     string                   `json:"namespace"`
-		Image         string                   `json:"image"`
-		Source        *autoscalersource.Source `json:"source,omitempty"`
-		Targets       []string                 `json:"targets"`
+		StrategyKind  string                 `json:"strategyKind"`
+		Runtime       string                 `json:"runtime"`
+		ClusterServer string                 `json:"clusterServer"`
+		Namespace     string                 `json:"namespace"`
+		Image         string                 `json:"image"`
+		Source        *strategysource.Source `json:"source,omitempty"`
+		Targets       []string               `json:"targets"`
 	} `json:"spec"`
 }
 
@@ -139,7 +140,7 @@ func (Plugin) Manifest() plugins.Manifest {
 		ID: pluginID, Name: "Autoscaler controller", Version: "0.1.0",
 		Description:     "Runs a catalogued autoscaler, published as an image or built from a Git repository, as one controller for every selected scalable workload, with only the permissions it asks for.",
 		Schema:          json.RawMessage(`{"type":"object","additionalProperties":false,"required":["clusterConnectionRef","applicationDeploymentRef","targetBindingRef","intervalSeconds","parameters"],"properties":{"clusterConnectionRef":{"type":"string","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"ClusterConnection","x-kubephos-artifact-version":"v1alpha1"},"applicationDeploymentRef":{"type":"string","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"ApplicationDeployment","x-kubephos-artifact-version":"v1alpha1"},"targetBindingRef":{"type":"string","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"TargetBinding","x-kubephos-artifact-version":"v1alpha1"},"image":{"type":"string","format":"kubephos-strategy-image"},"buildRef":{"type":"string","format":"kubephos-artifact-ref","x-kubephos-artifact-type":"AutoscalerImage","x-kubephos-artifact-version":"v1alpha1"},"intervalSeconds":{"type":"integer","title":"Evaluation interval in seconds","minimum":5,"maximum":3600,"default":15,"x-kubephos-order":3},"minReplicas":{"type":"integer","title":"Minimum replicas","description":"Optional: leave it out for an autoscaler with bounds of its own.","minimum":1,"maximum":1000,"x-kubephos-order":1},"maxReplicas":{"type":"integer","title":"Maximum replicas","description":"Optional: leave it out for an autoscaler with bounds of its own.","minimum":1,"maximum":1000,"x-kubephos-order":2},"parameters":{"type":"string","title":"Autoscaler parameters","description":"JSON object of names and values, each passed to the autoscaler as an environment variable.","x-kubephos-multiline":true,"minLength":2,"maxLength":131072,"default":"{}","x-kubephos-order":4}}}`),
-		ArtifactInputs:  []domain.ArtifactContract{{Type: "ClusterConnection", Version: "v1alpha1"}, {Type: "ApplicationDeployment", Version: "v1alpha1"}, {Type: "TargetBinding", Version: "v1alpha1"}, {Type: autoscalersource.ArtifactType, Version: autoscalersource.ArtifactVersion}},
+		ArtifactInputs:  []domain.ArtifactContract{{Type: "ClusterConnection", Version: "v1alpha1"}, {Type: "ApplicationDeployment", Version: "v1alpha1"}, {Type: "TargetBinding", Version: "v1alpha1"}, {Type: autoscalersource.Kind.ArtifactType, Version: strategysource.ArtifactVersion}},
 		ArtifactOutputs: []domain.ArtifactContract{{Type: "StrategyDeployment", Version: "v1alpha1"}},
 		Targeting:       &plugins.Targeting{RequiredTrait: scalableTrait},
 		Capabilities:    []string{"autoscaler.kubernetes.install", "autoscaler.kubernetes.preflight", "autoscaler.kubernetes.cleanup", "lifecycle.cleanup"},
@@ -195,7 +196,7 @@ func (plugin Plugin) Plan(ctx context.Context, raw json.RawMessage) (domain.Plan
 	input, _ := json.Marshal(stepInput{Spec: spec, Name: "kubephos-autoscaler-" + marker[:10], Marker: marker})
 	inputs := []domain.ArtifactInput{{Name: "cluster-connection", Type: "ClusterConnection", Version: "v1alpha1", ArtifactID: spec.ClusterConnectionRef}, {Name: "application-deployment", Type: "ApplicationDeployment", Version: "v1alpha1", ArtifactID: spec.ApplicationDeploymentRef}, {Name: "target-binding", Type: "TargetBinding", Version: "v1alpha1", ArtifactID: spec.TargetBindingRef}}
 	if spec.BuildRef != "" {
-		inputs = append(inputs, domain.ArtifactInput{Name: "autoscaler-image", Type: autoscalersource.ArtifactType, Version: autoscalersource.ArtifactVersion, ArtifactID: spec.BuildRef})
+		inputs = append(inputs, domain.ArtifactInput{Name: autoscalersource.Kind.ArtifactName, Type: autoscalersource.Kind.ArtifactType, Version: strategysource.ArtifactVersion, ArtifactID: spec.BuildRef})
 	}
 	return domain.Plan{PluginID: pluginID, Steps: []domain.PlanStep{{
 		ID: "install-autoscaler", Name: "Install and verify the autoscaler controller", Input: input, Mutating: true,
@@ -450,12 +451,12 @@ func resolve(step domain.PlanStep) (stepInput, clusterConnection, applicationDep
 	if input.BuildRef == "" {
 		return input, cluster, application, binding, nil
 	}
-	var build autoscalersource.Artifact
-	artifact, ok := step.ResolvedInputs["autoscaler-image"]
+	var build strategysource.Artifact
+	artifact, ok := step.ResolvedInputs[autoscalersource.Kind.ArtifactName]
 	if !ok || json.Unmarshal(artifact.Value, &build) != nil {
 		return input, cluster, application, binding, errors.New("verified autoscaler-image artifact is unavailable")
 	}
-	if err := build.Validate(); err != nil {
+	if err := build.Validate(autoscalersource.Kind); err != nil {
 		return input, cluster, application, binding, err
 	}
 	parameters, err := mergeParameters(build.Spec.Parameters, input.Parameters)

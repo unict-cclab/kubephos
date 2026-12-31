@@ -15,6 +15,5 @@ var experimentCapabilities = []string{"scheduler.", "descheduler.", "autoscaler.
 // cluster can configure one: those of a provider, such as Proxmox, use the credentials of the
 // administrators, and repositories are built only from the entries of the Catalog.
 func experimentCapability(manifest plugins.Manifest, capability string) bool {
-	return manifest.Provider == "" && capability != "autoscaler.source.build" &&
-		slices.ContainsFunc(experimentCapabilities, func(prefix string) bool { return strings.HasPrefix(capability, prefix) })
+	return manifest.Provider == "" && slices.ContainsFunc(experimentCapabilities, func(prefix string) bool { return strings.HasPrefix(capability, prefix) })
 }

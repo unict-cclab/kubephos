@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"kubephos.dev/kubephos/internal/strategysource"
 )
 
 const descriptor = `apiVersion: kubephos.dev/v1alpha1
@@ -29,7 +31,7 @@ func TestADescriptorSaysHowToBuildAndRunTheAutoscaler(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if parsed.Spec.Build != (Build{Context: "manifests/bozza", Dockerfile: "Dockerfile"}) {
+	if parsed.Spec.Build != (strategysource.Build{Context: "manifests/bozza", Dockerfile: "Dockerfile"}) {
 		t.Fatalf("build = %+v", parsed.Spec.Build)
 	}
 	if parsed.Spec.Defaults != (Defaults{IntervalSeconds: 30}) {
@@ -44,7 +46,7 @@ func TestADescriptorSaysHowToBuildAndRunTheAutoscaler(t *testing.T) {
 	if got := parsed.ParameterDefaults(); got != `{"CB_EXPLORATION":"softmax","WARMUP_HPA_TARGET":"70"}` {
 		t.Fatalf("parameter defaults = %s", got)
 	}
-	if missing := parsed.MissingPermissions([]string{"scale-workloads"}); !slices.Equal(missing, []string{"read-metrics"}) {
+	if missing := strategysource.MissingPermissions(parsed.Spec.Permissions, []string{"scale-workloads"}); !slices.Equal(missing, []string{"read-metrics"}) {
 		t.Fatalf("missing = %v", missing)
 	}
 }

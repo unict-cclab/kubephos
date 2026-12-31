@@ -1,4 +1,4 @@
-package autoscalerbuild
+package sourcebuild
 
 import (
 	"context"
@@ -66,7 +66,7 @@ func gvisorNodes(raw []byte) (ready, missing []string, err error) {
 // noBuildNodes explains why no node can build.
 func noBuildNodes(missing []string) error {
 	if len(missing) == 0 {
-		return errors.New("no management node of the cluster is prepared for image builds in gVisor. Clusters created before KubePhos built in gVisor lack it: recreate the cluster to build autoscalers from a repository")
+		return errors.New("no management node of the cluster is prepared for image builds in gVisor. Clusters created before KubePhos built in gVisor lack it: recreate the cluster to build images from a repository")
 	}
 	return fmt.Errorf("gVisor is no longer installed on the management nodes %s, and builds never run without it: recreate the cluster, or install gVisor on those nodes again", strings.Join(missing, ", "))
 }

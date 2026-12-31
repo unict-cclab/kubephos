@@ -1,4 +1,4 @@
-package autoscalerbuild
+package sourcebuild
 
 import (
 	"encoding/json"
@@ -8,6 +8,8 @@ import (
 
 	ocibuild "kubephos.dev/kubephos/plugins/oci-build/runtime"
 )
+
+const head = "0123456789abcdef0123456789abcdef01234567"
 
 type podValue struct {
 	Spec struct {

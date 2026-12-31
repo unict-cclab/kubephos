@@ -11,7 +11,7 @@ import (
 
 	"kubephos.dev/kubephos/internal/domain"
 	"kubephos.dev/kubephos/internal/pluginio"
-	autoscalerbuild "kubephos.dev/kubephos/plugins/autoscaler-build/runtime"
+	strategybuild "kubephos.dev/kubephos/plugins/strategy-build/runtime"
 )
 
 func main() {
@@ -31,11 +31,11 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var invocation autoscalerbuild.Invocation
+	var invocation strategybuild.Invocation
 	if err := json.Unmarshal(payload, &invocation); err != nil {
 		return err
 	}
-	plugin := autoscalerbuild.Plugin{}
+	plugin := strategybuild.Plugin{}
 	log := func(_ string, message string) error {
 		fmt.Fprintln(os.Stderr, message)
 		return nil

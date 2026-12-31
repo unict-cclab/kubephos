@@ -1,4 +1,4 @@
-package autoscalerbuild
+package sourcebuild
 
 import (
 	"archive/tar"
@@ -41,15 +41,14 @@ const (
 	buildLogLines = 400
 )
 
-// clusterBuilder builds in a temporary namespace of the cluster of the run: KubePhos sends
+// Cluster builds in a temporary namespace of the cluster of the run: KubePhos sends
 // the checked-out code to a rootless BuildKit pod (see buildkit.go), which builds it and
 // pushes the image to the build project of the managed registry, with a robot created for
-// that build alone. The code of
-// the Dockerfile runs in that pod, so the pod reaches only the DNS, the registry and the
-// Internet: not the cluster, nor the private networks around it. KubePhos then copies the
+// that build alone. The code of the Dockerfile runs in that pod, so the pod reaches only
+// the DNS, the registry and the Internet: not the cluster, nor the private networks around it. KubePhos then copies the
 // image, by its digest, into the project the clusters pull from. The namespace, the pod,
 // the robot and the staged image are removed after the build.
-type clusterBuilder struct{}
+type Cluster struct{}
 
 type clusterConnection struct {
 	Spec struct {
@@ -57,7 +56,7 @@ type clusterConnection struct {
 	} `json:"spec"`
 }
 
-func (clusterBuilder) Ready(ctx context.Context, step domain.PlanStep) error {
+func (Cluster) Ready(ctx context.Context, step domain.PlanStep) error {
 	cluster, target, err := resolveBuild(step)
 	if err != nil {
 		return err
@@ -82,7 +81,7 @@ func (clusterBuilder) Ready(ctx context.Context, step domain.PlanStep) error {
 	return target.CheckAccess(ctx)
 }
 
-func (clusterBuilder) Find(ctx context.Context, step domain.PlanStep, name, tag string) (ocibuild.Image, bool, error) {
+func (Cluster) Find(ctx context.Context, step domain.PlanStep, name, tag string) (ocibuild.Image, bool, error) {
 	target, err := ocibuild.ResolveTarget(step)
 	if err != nil {
 		return ocibuild.Image{}, false, err
@@ -90,7 +89,7 @@ func (clusterBuilder) Find(ctx context.Context, step domain.PlanStep, name, tag 
 	return target.Find(ctx, name, tag)
 }
 
-func (clusterBuilder) Publish(ctx context.Context, step domain.PlanStep, root string, source ocibuild.Source, name, tag string, log plugins.Logger) (ocibuild.Image, error) {
+func (Cluster) Publish(ctx context.Context, step domain.PlanStep, root string, source ocibuild.Source, name, tag string, log plugins.Logger) (ocibuild.Image, error) {
 	cluster, target, err := resolveBuild(step)
 	if err != nil {
 		return ocibuild.Image{}, err
@@ -198,7 +197,7 @@ func (clusterBuilder) Publish(ctx context.Context, step domain.PlanStep, root st
 	return image, nil
 }
 
-func (clusterBuilder) Verify(ctx context.Context, step domain.PlanStep, image ocibuild.Image) error {
+func (Cluster) Verify(ctx context.Context, step domain.PlanStep, image ocibuild.Image) error {
 	target, err := ocibuild.ResolveTarget(step)
 	if err != nil {
 		return err
@@ -206,7 +205,7 @@ func (clusterBuilder) Verify(ctx context.Context, step domain.PlanStep, image oc
 	return target.Verify(ctx, image)
 }
 
-func (clusterBuilder) Repository(repository gitsource.Repository) source {
+func (Cluster) Repository(repository gitsource.Repository) Repository {
 	return repository
 }
 

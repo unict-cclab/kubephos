@@ -9,6 +9,7 @@ import (
 
 	"kubephos.dev/kubephos/internal/autoscalersource"
 	"kubephos.dev/kubephos/internal/domain"
+	"kubephos.dev/kubephos/internal/strategysource"
 )
 
 const testImage = "ghcr.io/example/autoscaler:v0.4.0"
@@ -154,10 +155,10 @@ func TestABuiltImageRunsWithOnlyThePermissionsItsDescriptorAsksFor(t *testing.T)
 		t.Fatal("an image and a build were accepted together")
 	}
 	commit := "0123456789abcdef0123456789abcdef01234567"
-	built := autoscalersource.Artifact{APIVersion: artifactAPI, Kind: autoscalersource.ArtifactType,
-		Metadata: autoscalersource.ArtifactMetadata{Name: "example", Version: commit[:12]},
-		Spec: autoscalersource.ArtifactSpec{Image: "harbor.example/development/autoscalers/example@sha256:" + strings.Repeat("a", 64),
-			Source:     autoscalersource.Source{RepositoryURL: "https://github.com/example/autoscaler", Branch: "main", Commit: commit},
+	built := strategysource.Artifact{APIVersion: artifactAPI, Kind: autoscalersource.Kind.ArtifactType,
+		Metadata: strategysource.ArtifactMetadata{Name: "example", Version: commit[:12]},
+		Spec: strategysource.ArtifactSpec{Image: "harbor.example/development/autoscalers/example@sha256:" + strings.Repeat("a", 64),
+			Source:     strategysource.Source{RepositoryURL: "https://github.com/example/autoscaler", Branch: "main", Commit: commit},
 			Parameters: `{"EPSILON":"0.1","TARGET":"0.7"}`, Permissions: []string{"scale-workloads"}}}
 	step := planStep(t, input, application, binding)
 	step.ResolvedInputs["autoscaler-image"] = domain.ResolvedArtifact{Value: marshal(t, built)}

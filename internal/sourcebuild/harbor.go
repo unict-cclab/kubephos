@@ -1,4 +1,4 @@
-package autoscalerbuild
+package sourcebuild
 
 import (
 	"bytes"
@@ -79,7 +79,7 @@ func (api harborAPI) deleteProject(ctx context.Context, project string) error {
 // at most: the build deletes it as soon as it ends.
 func (api harborAPI) createRobot(ctx context.Context, project, name string) (robot, error) {
 	request := map[string]any{
-		"name": name, "description": "KubePhos build of one autoscaler image", "level": "project", "duration": 1,
+		"name": name, "description": "KubePhos build of one image", "level": "project", "duration": 1,
 		"permissions": []map[string]any{{"kind": "project", "namespace": project, "access": []map[string]string{
 			{"resource": "repository", "action": "push"}, {"resource": "repository", "action": "pull"},
 		}}},
