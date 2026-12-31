@@ -1,0 +1,177 @@
+/* Page editors, code and values to copy. */
+
+@layer base {
+  .managed-access-list { display: grid; gap: 10px; }
+  .managed-access-list > article { overflow: hidden; border: 1px solid var(--line); border-radius: 11px; background: var(--muted); }
+  .managed-access-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 11px 12px; }
+  .managed-access-head strong, .managed-access-head span { display: block; }
+  .managed-access-head strong { font-size: 12px; }
+  .managed-access-head span { margin-top: 3px; color: var(--muted-foreground); font-size: 12px; }
+  .copy-value {
+    display: grid;
+    width: 100%;
+    grid-template-columns: 72px minmax(0, 1fr) 36px;
+    align-items: center;
+    gap: 9px;
+    border: 0;
+    border-top: 1px solid var(--line);
+    padding: 9px 12px;
+    background: white;
+    text-align: left;
+    cursor: pointer;
+  }
+  .copy-value span { color: var(--muted-foreground); font-size: 12px; font-weight: 500; text-transform: none; }
+  .copy-value code { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+  .copy-value b { color: var(--primary); font-size: 12px; text-align: right; }
+  .managed-identities { display: grid; gap: 8px; border-top: 1px solid var(--line); padding: 10px; background: var(--muted); }
+  .managed-identities > div { overflow: hidden; border: 1px solid var(--line); border-radius: 9px; background: white; }
+  .managed-identity-title { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 11px; }
+  .managed-identity-title strong { font-size: 12px; }
+  .managed-identity-title span { color: var(--muted-foreground); font-size: 12px; text-transform: uppercase; }
+  .secret-value {
+    display: grid;
+    grid-template-columns: 72px minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 7px;
+    border-top: 1px solid var(--line);
+    padding: 8px 11px;
+  }
+  .secret-value > span { color: var(--muted-foreground); font-size: 12px; font-weight: 500; text-transform: none; }
+  .secret-value input { min-width: 0; border: 0; padding: 4px 0; background: transparent; font: 12px var(--font-mono); }
+  .secret-value:has(input:focus-visible) { border-top-color: var(--primary); background: color-mix(in srgb, var(--primary) 5%, var(--surface)); }
+  .secret-value button { border: 0; padding: 4px; background: transparent; color: var(--primary); font-size: 12px; font-weight: 600; cursor: pointer; }
+
+  @media (max-width: 720px) {
+    .secret-value { grid-template-columns: 1fr auto auto; }
+    .secret-value > span { grid-column: 1 / -1; }
+  }
+}
+
+@layer screens {
+  @media screen {
+    .managed-access-list { grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 20px; align-items: start; }
+    .managed-access-head { min-height: 72px; padding: 16px; }
+    .managed-access-head strong { font-size: 14px; }
+    .console-form-section { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+    .console-section-title { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .console-section-step {
+      display: grid;
+      width: 28px;
+      height: 28px;
+      flex: 0 0 28px;
+      place-items: center;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      color: var(--primary);
+      background: var(--surface);
+      font-size: 12px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+    .console-section-title h3 { margin: 0; font-size: 15px; font-weight: var(--font-weight-heading); line-height: 1.4; }
+    .console-section-action > label { margin: 0; }
+    .editor-page { width: 100%; max-height: none; overflow: visible; min-width: 0; }
+    .editor-page-header { display: grid; margin-bottom: 24px; padding-bottom: 0; border-bottom: 0; gap: 12px; }
+    .editor-page-header h2 { margin: 0; outline: none; }
+    .editor-page-layout { display: grid; grid-template-columns: minmax(0, 1040px); justify-content: center; gap: 32px; align-items: start; }
+    .editor-page-layout.has-sections { grid-template-columns: 180px minmax(0, 1040px); }
+    .editor-page-body { min-width: 0; padding: 32px 40px; }
+    .editor-page-body form { min-width: 0; display: grid; }
+    :is(.editor-page-body, .modal-body) form > fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+    .editor-sections { position: sticky; top: 24px; display: grid; gap: 6px; padding: 8px 0; }
+    .editor-sections button {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      border: 0;
+      border-radius: 8px;
+      padding: 12px;
+      text-align: left;
+      color: var(--muted-foreground);
+      background: transparent;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .editor-sections button > span {
+      display: grid;
+      width: 22px;
+      height: 22px;
+      flex: 0 0 22px;
+      place-items: center;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      font-size: 11px;
+    }
+    .editor-sections button:hover, .editor-sections button[aria-current] {
+      color: var(--primary);
+      background: color-mix(in srgb, var(--primary) 7%, transparent);
+    }
+    .console-section-title h3, .form-section > strong { scroll-margin-top: 28px; }
+    .editor-page .modal-actions { position: sticky; bottom: 0; z-index: 3; padding: 20px 0 4px; background: var(--surface); }
+    textarea.code-editor { font-family: var(--font-mono); font-size: 13px; line-height: 1.6; }
+    :root[data-theme] .secret-value button,
+    :root[data-theme] .results-placeholder > span:first-child,
+    :root[data-theme] .weight-transition > span,
+    :root[data-theme] .copy-value b,
+    :root[data-theme] .execution-graph-state.complete {
+      color: var(--success-foreground);
+    }
+    /* Shared wizard layout keeps steps above the working area and actions after its content. */
+    .editor-page { scroll-margin-top: 88px; }
+    .editor-page:has(.wizard-form) .editor-page-layout { display: block; max-width: none; margin-inline: auto; }
+    .editor-page:has(.wizard-form) .editor-page-body { padding: 0; }
+  }
+
+  @media screen and (max-width: 720px) {
+    .console-form-section { align-items: flex-start; flex-wrap: wrap; gap: 12px; }
+    .console-section-action { margin-left: 40px; }
+    .editor-page-body { padding: 20px; }
+    .editor-page .modal-actions { flex-wrap: wrap; }
+  }
+
+  @media screen and (max-width: 1100px) {
+    .editor-page-layout.has-sections { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+    .editor-sections { position: static; display: flex; overflow-x: auto; padding: 0 0 8px; gap: 8px; }
+    .editor-sections button { white-space: nowrap; border: 1px solid var(--line); padding: 10px 12px; }
+  }
+
+  .code-copy-status { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+
+@layer components {
+  /* Page editors use the page width, rather than the old modal width. */
+  .editor-page.cluster-maintenance-modal { width: 100%; max-width: none; }
+  /* Code previews own their scroll area, independent of their surrounding page. */
+  .code-block {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    margin: 0;
+    overflow: hidden;
+    border: 1px solid var(--code-border, var(--border));
+    border-radius: var(--radius-sm);
+    background: var(--code-background, var(--muted));
+    color: var(--code-foreground, var(--foreground));
+  }
+  .code-block-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin: 0; padding: 8px 12px; }
+  .code-block pre {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    max-height: min(56vh, 560px);
+    margin: 0;
+    padding: 12px 16px 16px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: inherit;
+    font: 12px/1.6 var(--font-mono);
+    white-space: pre;
+    tab-size: 2;
+  }
+  .code-block pre code { font: inherit; white-space: inherit; }
+}

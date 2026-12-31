@@ -1,0 +1,77 @@
+/* Detail pages. */
+
+@layer base {
+  .detail-page { display: grid; min-width: 0; max-width: 100%; gap: 22px; }
+  .detail-page-heading { display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+  .detail-page-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 12px; }
+  .detail-page-heading h2 { margin: 4px 0 6px; }
+  .detail-page-heading p:last-child { margin: 0; color: var(--muted-foreground); font-size: 13px; }
+  .detail-page-card { min-width: 0; max-width: 100%; padding: 32px; }
+  .user-cluster-assignment { margin-top: 0; padding: 24px 22px 26px; }
+  .user-cluster-assignment .details-heading { margin-bottom: 14px; }
+  details { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .details-summary {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1px;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--line);
+  }
+  .details-summary > div { min-width: 0; padding: 18px 20px; background: white; }
+  .details-summary span, .details-summary strong { display: block; }
+  .details-summary span { margin-bottom: 5px; color: var(--muted-foreground); font-size: 12px; font-weight: 600; }
+  .details-summary strong { overflow-wrap: anywhere; font-size: 14px; font-weight: 500; }
+  .details-section { min-width: 0; max-width: 100%; margin-top: 28px; border-top: 1px solid var(--line); padding-top: 24px; }
+  .detail-page-card > .details-section:first-child { margin-top: 0; border-top: 0; padding-top: 0; }
+  .details-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+  .details-heading > strong { font-size: 13px; }
+  .details-heading > span { color: var(--muted-foreground); font-size: 12px; }
+  .details-copy { margin: 0; color: var(--muted-foreground); font-size: 12px; line-height: 1.6; }
+
+  @media (max-width: 720px) {
+    .detail-page-actions { justify-content: flex-start; }
+    .detail-page-card { padding: 20px; }
+    .details-summary { grid-template-columns: 1fr; }
+  }
+}
+
+@layer screens {
+  @media screen {
+    .detail-page-actions, .results-heading-actions { gap: 12px; flex-wrap: wrap; }
+    .detail-page { gap: 24px; }
+    .detail-page-card { padding: 24px; }
+    .details-section { margin-top: 28px; }
+    .details-heading { margin-bottom: 20px; }
+    .details-summary { border-radius: 10px; display: flex; flex-wrap: wrap; gap: 0; background: var(--surface); }
+    .details-summary > div { padding: 20px; background: var(--surface); flex: 1 1 220px; box-shadow: 1px 1px 0 var(--line); }
+    .details-summary strong { font-size: 16px; font-variant-numeric: tabular-nums; }
+    .detail-page .details-summary { display: block; border: 0; border-radius: 0; background: transparent; }
+    .detail-page .details-summary > div { display: grid; grid-template-columns: minmax(150px, 32%) minmax(0, 1fr); background: transparent; box-shadow: none; }
+    .detail-page .details-summary strong { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+    .detail-page .details-summary > div > :is(span, strong) { margin: 0; }
+    /* One return control for resource details, logs and full-page editors. */
+    .detail-return { display: flex; min-width: 0; margin-bottom: 4px; }
+    :is(.detail-page-actions, .detail-page-heading) > :is(.status, .status-pill) { min-height: var(--control-height); padding: 6px 12px; font-size: 14px; }
+  }
+
+  @media screen and (max-width: 720px) {
+    .detail-page-heading, .section-heading, .results-heading { align-items: flex-start; flex-wrap: wrap; gap: 16px; }
+    .detail-page-card { padding: 20px; }
+    .details-summary > div { flex-basis: 100%; }
+  }
+
+  @media (max-width: 540px) {
+    .detail-page .details-summary > div { grid-template-columns: minmax(0, 42%) minmax(0, 1fr); gap: 12px; }
+  }
+}
+
+@layer components {
+  /* Detail pages use their grid gap as the single source of outer spacing. */
+  .detail-page > :is(.resource-attribution, .detail-tabs, .cluster-resource-summary) { margin-block: 0; }
+}
+
+@layer shell {
+  .detail-page > .page-header { margin-bottom: 0; }
+}

@@ -1,0 +1,123 @@
+/* Clusters, node pools and dashboards. */
+
+@layer base {
+  .cluster-detail-title { display: flex; align-items: center; gap: 13px; min-width: 0; }
+  .cluster-detail-title > div { min-width: 0; }
+  .managed-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: auto; padding-top: 24px; flex-wrap: wrap; }
+  .pool-section { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
+  .pool-card { border: 1px solid var(--line); border-radius: 8px; padding: 0 12px 12px; background: var(--surface); }
+  .pool-row { display: grid; grid-template-columns: minmax(0, 1.25fr) 90px minmax(0, 1fr) 34px; gap: 10px; }
+  .pool-row label { margin: 11px 0; }
+  .pool-remove { margin-bottom: 11px; }
+  .capacity-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    margin: 10px 0 18px;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+  }
+  .capacity-grid label { margin: 0; }
+  .cluster-detail-card .details-summary span, .cluster-detail-card .input-data-field dt { font-size: 13px; }
+  .cluster-detail-card .details-summary strong { font-size: 15px; }
+  .cluster-detail-card .input-data-field dd, .cluster-detail-card .details-heading > strong { font-size: 14px; }
+  .cluster-detail-card .details-copy { font-size: 13px; }
+  .cluster-detail-card .managed-access-head strong, .cluster-detail-card .managed-identity-title strong { font-size: 12px; }
+  .cluster-detail-card .managed-access-head span,
+  .cluster-detail-card .managed-identity-title span,
+  .cluster-detail-card .copy-value span,
+  .cluster-detail-card .copy-value b {
+    font-size: 12px;
+  }
+  .cluster-detail-card .copy-value code, .cluster-detail-card .secret-value input { font-size: 12px; }
+  .cluster-detail-card .copy-value { grid-template-columns: 72px minmax(0, 1fr) 44px; }
+
+  @media (max-width: 720px) {
+    .pool-row { grid-template-columns: 1fr 90px; }
+    .pool-row label:nth-child(3) { grid-column: 1 / -1; }
+    .capacity-grid { grid-template-columns: 1fr; }
+  }
+}
+
+@layer screens {
+  @media screen {
+    .cluster-dashboards { min-width: 0; }
+    .ssh-key-download { white-space: nowrap; }
+    .dashboard-clusters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 24px; }
+    .dashboard-cluster { min-width: 0; }
+    .dashboard-cluster h3 { margin: 0 0 16px; font-size: 14px; font-weight: 600; }
+    .dashboard-links { display: grid; gap: 10px; }
+    .dashboard-links-single { grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); }
+    .dashboard-link {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      min-width: 0;
+      min-height: 76px;
+      padding: 14px 16px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+      color: var(--ink);
+      text-decoration: none;
+    }
+    .dashboard-link > span { min-width: 0; }
+    .dashboard-link strong { display: block; font-size: 14px; font-weight: 600; }
+    .dashboard-link span span { display: block; margin-top: 4px; color: var(--muted-foreground); font-size: 12px; font-weight: 400; overflow-wrap: anywhere; }
+    .dashboard-link > svg { flex-shrink: 0; color: var(--muted-foreground); }
+    .dashboard-link:hover { border-color: var(--primary); background: var(--accent); }
+    .dashboard-link:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
+    .managed-actions, .chart-export-actions { flex-wrap: wrap; }
+    .pool-row { margin-block: 16px; }
+    .pool-row label { margin: 0; }
+    .pool-remove { align-self: end; margin: 0; }
+    .cluster-maintenance-modal { width: min(960px, calc(100vw - 32px)); }
+    .cluster-maintenance-modal p { margin: 0; line-height: 1.6; color: var(--muted-foreground); font-size: 13px; }
+    .cluster-maintenance-modal .maintenance-section { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
+    .cluster-maintenance-modal .maintenance-section > legend { float: left; width: 100%; margin: 0; padding: 0; font-size: 16px; font-weight: 600; }
+    .maintenance-pool-card { min-width: 0; border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+    .maintenance-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 20px 16px; }
+    .cluster-maintenance-modal .maintenance-fields label { min-width: 0; margin: 0; }
+    .maintenance-review { display: grid; gap: 12px; border: 1px solid var(--line); border-radius: 10px; padding: 18px; background: var(--surface-soft); }
+    .maintenance-review h3 { margin: 0; font-size: 16px; font-weight: 600; }
+    .maintenance-change-counts { display: flex; flex-wrap: wrap; gap: 12px 24px; font-size: 14px; }
+    .maintenance-change-counts strong { margin-right: 4px; font-weight: 400; }
+    .maintenance-removal { display: grid; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+    .maintenance-removal ul { display: grid; gap: 6px; margin: 0; padding-left: 20px; font-size: 13px; overflow-wrap: anywhere; }
+    .cluster-maintenance-modal .maintenance-removal .checkbox-field { align-items: flex-start; margin: 0; }
+    .maintenance-removal .checkbox-field input { margin-top: 3px; }
+    .pool-toolbar { margin: 0; padding: 0; border: 0; justify-content: space-between; }
+    .cluster-detail-title { flex-wrap: wrap; }
+    .pool-toolbar, .timeline-heading { flex-wrap: wrap; }
+    .cluster-maintenance-modal .maintenance-fields label:has(input[type=number]) { max-width: 180px; }
+    .cluster-resource-summary { margin-bottom: 24px; }
+    .cluster-resource-summary .readout-table { width: 100%; }
+  }
+
+  @media screen and (min-width: 721px) {
+    .pool-row { grid-template-columns: minmax(0, 1.25fr) 90px minmax(0, 1fr) 36px; }
+  }
+
+  @media screen and (max-width: 600px) {
+    .maintenance-fields { grid-template-columns: minmax(0, 1fr); }
+  }
+
+  .cluster-maintenance-modal .wizard-progress { padding: 16px 24px; }
+  .cluster-maintenance-modal .maintenance-pool-card { padding: 0; border: 0; }
+  /* Cluster components: one bordered list, matching the sharing recipient list. */
+  .cluster-component-list { display: grid; margin-top: 16px; border: 1px solid var(--line); border-radius: 8px; }
+  .cluster-component-list .checkbox-field { align-items: flex-start; gap: 12px; margin: 0; padding: 12px 14px; }
+  .cluster-component-list .checkbox-field + .checkbox-field { border-top: 1px solid var(--line); }
+  .cluster-component-list .checkbox-field > span { display: grid; gap: 2px; min-width: 0; }
+  .cluster-component-list small { color: var(--muted-foreground); font-size: 13px; }
+}
+
+@layer components {
+  .cluster-maintenance-modal .wizard-actions { position: sticky; bottom: 0; z-index: 1; margin: 0; background: var(--surface); }
+  /* Live dashboard actions: the cluster card shares the link style. */
+  button.dashboard-link { width: 100%; font: inherit; text-align: left; cursor: pointer; }
+  button.dashboard-link:disabled { cursor: progress; opacity: .75; }
+}

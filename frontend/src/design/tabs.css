@@ -1,0 +1,135 @@
+/* Tabs. */
+
+@layer base {
+  .resource-tabs { display: flex; align-items: center; overflow-x: auto; margin: 24px 0 22px; }
+  .resource-tabs button { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; }
+  .resource-tabs button span { border-radius: 6px; text-align: center; }
+  .detail-tabs { overflow-x: auto; }
+  .detail-tabs button {
+    min-height: 38px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    padding: 0 15px;
+    background: transparent;
+    color: var(--muted-foreground);
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .detail-tabs button:hover { color: var(--ink); }
+  .detail-tabs button.active { border-bottom-color: var(--primary); color: var(--primary); }
+}
+
+@layer screens {
+  @media screen {
+    .resource-tabs { display: inline-flex; max-width: 100%; margin-bottom: 32px; }
+    .resource-tabs button { font-size: 14px; line-height: 20px; }
+    .form-tab-list { display: flex; flex-wrap: wrap; padding: 0; background: transparent; border-bottom: 1px solid var(--line); }
+    .form-tab-list [role=tab] {
+      min-height: 40px;
+      padding: 8px 0;
+      border: 0;
+      border-bottom: 2px solid transparent;
+      background: transparent;
+      color: var(--muted-foreground);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .form-tab-list [aria-selected=true] { color: var(--primary); border-bottom-color: var(--primary); }
+    .form-tab-panel { display: grid; gap: 24px; min-width: 0; }
+    .form-tab-panel .pool-card { margin: 0; padding: 16px; background: var(--surface); }
+    .form-tab-panel .pool-card > strong { display: none; }
+    .form-tab-panel > .schema-fields:empty { display: none; }
+  }
+
+  @media screen and (max-width: 760px) {
+    .form-tab-list [role=tab] { padding-inline: 8px; }
+  }
+
+  @media screen {
+    .form-tab-panel .service-resources { padding: 0; border: 0; background: transparent; }
+    .form-tab-panel .service-resources > strong { display: none; }
+  }
+
+  @container (max-width: 500px) {
+    .form-tab-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .form-tab-list [role=tab] { min-width: 0; min-height: 36px; text-align: left; overflow-wrap: anywhere; }
+  }
+
+  .form-tab-panel .service-resources.proxy-resources > strong { display: block; }
+  .form-tab-heading { flex-wrap: wrap; min-width: 0; }
+  .form-tab-heading > .form-tab-list { flex: 1 1 240px; min-width: 0; }
+  .form-tab-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+}
+
+@layer components {
+  /* Tabs: underlined, so the page has a single filled element per row ------- */
+  .resource-tabs { gap: 24px; padding: 0; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; scrollbar-width: none; }
+  .resource-tabs button {
+    min-height: 44px;
+    padding: 0 2px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--muted-foreground);
+    font-weight: 500;
+    box-shadow: none;
+    transition: color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
+  }
+  .resource-tabs button:hover { color: var(--foreground); }
+  .resource-tabs button.active { background: transparent; color: var(--foreground); box-shadow: inset 0 -2px 0 var(--foreground); }
+  .resource-tabs button span {
+    min-width: 0;
+    margin-left: 4px;
+    padding: 0;
+    background: transparent;
+    color: var(--muted-foreground);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+  .form-tab-list [aria-selected="true"] { border-bottom-color: var(--foreground); color: var(--foreground); }
+  /* Detail pages and nested form sections share one tab rhythm. */
+  .detail-tabs { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 24px 0; padding: 0; border-bottom: 1px solid var(--border); }
+  .detail-tabs > button {
+    min-height: 44px;
+    padding: 10px 8px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--muted-foreground);
+    font-weight: 600;
+  }
+  .detail-tabs > button.active { color: var(--foreground); border-bottom-color: var(--foreground); }
+  .form-tab-list { gap: 8px 24px; margin: 0 0 24px; }
+  .form-tab-list > [role="tab"] { padding-inline: 8px; }
+  .form-tab-panel[hidden] { display: none; }
+  /* A tab already separates its content; avoid a second divider and empty band. */
+  .form-tab-panel > :is(.details-section, .readout-section):first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+  /* Nested tabs use a single gap between their heading and fields. */
+  .form-tab-panel .form-tab-list { margin-bottom: 16px; }
+  .form-tab-panel > .form-tabs { padding-top: 0; }
+  .form-tab-panel .form-tab-panel { gap: 16px; }
+  .form-tab-panel .form-tab-panel > .form-stack { gap: 16px; }
+  /* Stable actions: tabs wrap independently, without pushing add controls down. */
+  .form-tab-heading { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: start; gap: 12px 20px; margin-bottom: 16px; }
+  .form-tab-heading > .form-tab-list { min-height: 40px; margin-bottom: 0; }
+  .form-tab-actions { min-height: 40px; align-items: center; justify-content: flex-end; }
+
+  @media (max-width: 600px) {
+    .form-tab-heading { grid-template-columns: minmax(0, 1fr); }
+    .form-tab-actions { justify-content: flex-start; }
+  }
+
+  @media screen {
+    /* On screen, statistics tabs already name each section. */
+    .form-tab-panel > .service-statistics > h4 { display: none; }
+  }
+}
+
+@layer shell {
+  @media (max-width: 720px) {
+    /* Section tabs wrap onto a second line rather than run off the edge. */
+    .resource-tabs { display: flex; flex-wrap: wrap; row-gap: 4px; overflow: visible; }
+  }
+}

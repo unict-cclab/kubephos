@@ -1,0 +1,38 @@
+/* Sign-in and startup screens. */
+
+@layer base {
+  .auth-theme-toggle { position: fixed; z-index: 4; top: 20px; right: 20px; }
+  .auth-brand { display: flex; align-items: center; gap: 11px; margin-bottom: 16px; }
+  .auth-brand strong, .auth-brand small { display: block; }
+  .auth-brand strong { font-size: 16px; }
+  .auth-brand small { margin-top: 2px; color: var(--muted-foreground); font-size: 12px; }
+  .auth-submit { width: 100%; justify-content: center; margin-top: 10px; }
+  .no-login { display: flex; align-items: center; gap: 9px; border-top: 1px solid var(--line); padding: 10px 12px; background: white; }
+  .no-login > span {
+    display: grid;
+    width: 23px;
+    height: 23px;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--muted);
+    color: var(--primary);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .no-login strong, .no-login p { display: block; }
+  .no-login strong { font-size: 12px; }
+  .no-login p { margin: 2px 0 0; color: var(--muted-foreground); font-size: 12px; }
+  .startup-screen, .fatal-screen {
+    display: grid;
+    min-height: 100vh;
+    place-content: center;
+    justify-items: center;
+    gap: 14px;
+    padding: 28px;
+    text-align: center;
+  }
+  .startup-screen strong { color: var(--muted-foreground); font-size: 13px; }
+  .fatal-screen h1 { margin: 10px 0 0; letter-spacing: -.04em; }
+  .fatal-screen p { max-width: 520px; margin: 0 0 10px; color: var(--muted-foreground); line-height: 1.6; }
+  .page-loading { display: flex; justify-content: center; align-items: center; gap: 12px; min-height: 320px; color: var(--muted-foreground); font-size: 14px; }
+}

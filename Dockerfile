@@ -4,7 +4,6 @@ WORKDIR /src/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend ./
-COPY internal/webui/static/styles.css /src/internal/webui/static/styles.css
 RUN npm run build
 # The licenses of the packages the page ships.
 RUN set -eu; \

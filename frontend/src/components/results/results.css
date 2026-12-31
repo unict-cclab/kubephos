@@ -29,9 +29,6 @@
 .run-completed summary, .run-completed > p { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .run-completed summary { width: fit-content; cursor: pointer; list-style: none; }
 .run-completed summary::-webkit-details-marker { display: none; }
-.run-completed-more { color: var(--foreground); text-decoration: underline; text-decoration-color: var(--line-strong, var(--border)); text-underline-offset: 3px; }
-.run-completed-more::after { display: inline-block; margin-left: 4px; content: "▸"; transition: transform var(--duration-fast, .12s) ease-out; }
-.run-completed details[open] .run-completed-more::after { transform: rotate(90deg); }
 .run-completed details > :not(summary) { max-width: 720px; margin-top: 12px; }
 .run-completed .link-button { font-size: 13px; }
 .figure-caption { margin: 0 12px 8px; color: var(--muted-foreground); font-size: 12px; line-height: 1.45; }
@@ -58,7 +55,6 @@
 .locust-summary-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
 .locust-summary-head h3 { margin: 0; }
 .locust-table .aggregated-row td { border-top: 2px solid var(--line-strong); font-weight: 600; }
-.http-method { font: 600 11px var(--font-mono); color: var(--muted-foreground); }
 .run-context-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px 16px; margin: 12px 0; }
 .run-context-facts dt { color: var(--muted-foreground); font-size: 12px; font-weight: 550; }
 .run-context-facts dd { margin: 0; }
@@ -104,14 +100,13 @@
 .results-meta > span:not(.status) + span { margin-left: 16px; }
 .results-meta > .status { margin-right: 12px; }
 .results-page .results-detail-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
-.results-page .results-detail-actions .button { min-height: 36px; height: 36px; padding: 0 14px; font-size: 14px; }
+.results-page .results-detail-actions .button { padding: 0 14px; font-size: 14px; }
 .results-page .results-detail-actions .button svg { width: 16px; height: 16px; }
 .results-page > .attribution-line { margin: 0 0 16px; color: var(--muted-foreground); font-size: 12px; }
 .results-page > .resource-attribution { display: flex; flex-wrap: wrap; gap: 4px 24px; margin: 0 0 16px; padding: 0; border: 0; background: transparent; overflow: visible; }
 .results-page > .resource-attribution > div { display: flex; align-items: baseline; gap: 6px; padding: 0; border: 0 !important; }
 .results-page > .resource-attribution dt { margin: 0; font-size: 12px; }
 .results-page > .resource-attribution dd { font-size: 12px; color: var(--muted-foreground); }
-.results-page .experiment-run-tabs { margin-bottom: 24px; }
 .results-page .results-content { display: grid; gap: var(--overview-gap); min-width: 0; }
 .results-page .results-layout.focused { display: block; }
 
@@ -423,7 +418,6 @@ th[aria-sort] { color: var(--foreground) !important; }
   .results-page .header-menu-panel.end, .results-page .header-menu-panel.start { left: 0; right: auto; width: min(360px, calc(100vw - 32px)); }
   .results-page .sort-button { min-height: 32px; }
   .results-page .experiment-run-tabs { margin-inline: -16px; padding-inline: 16px; }
-  .results-page .results-view-bar .experiment-run-tabs { margin-inline: 0; padding-inline: 0; }
   .run-facts dl { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
   /* No scroll trap on a phone: the page scrolls vertically, tables only sideways. */
   .report-table-wrap, .results-page .statistics-table-wrap { max-height: none; }
@@ -505,7 +499,6 @@ th[aria-sort] { color: var(--foreground) !important; }
 .statistics-toolbar-row label { color: var(--muted-foreground); font-weight: 500; }
 .statistics-toolbar-row select { height: 32px; padding: 0 28px 0 10px; font-size: 13px; }
 .statistics-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 8px; }
-.show-all-rows { font-size: 12px; }
 .statistics-view-print + .statistics-view-print { margin-top: 24px; }
 
 /* Dense statistics tables: compact rows, metric names on one line, unit written once. */
@@ -529,7 +522,7 @@ th[aria-sort] { color: var(--foreground) !important; }
   .kpi-row-resources .kpi-number { font-size: 28px; }
 }
 @media print {
-  .section-nav, .back-to-top, .statistics-filter, .show-all-rows { display: none; }
+  .section-nav, .back-to-top, .statistics-filter { display: none; }
 }
 /* The row under the header: the run tabs, which wrap onto more lines rather than scroll. */
 .results-page .results-view-bar { container-type: inline-size; display: flex; align-items: flex-start; gap: 12px; margin: 0 0 20px; }

@@ -1,0 +1,124 @@
+/* Plain elements, checkboxes, focus and motion. */
+
+@layer base {
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-width: 320px;
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  :where(input:not([type="checkbox"]):not([type="radio"]), textarea, select) {
+    width: 100%;
+    min-height: 42px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    padding: 10px 12px;
+    outline: none;
+    background: var(--surface);
+    color: var(--ink);
+    resize: vertical;
+    transition: border-color .15s ease, box-shadow .15s ease, background-color .15s ease;
+  }
+  :where(input:not([type="checkbox"]):not([type="radio"]), textarea, select):not(:disabled):hover {
+    border-color: color-mix(in srgb, var(--primary) 48%, var(--line-strong));
+  }
+  :where(input, textarea)::placeholder { color: color-mix(in srgb, var(--muted-foreground) 72%, transparent); opacity: 1; }
+  :where(input:not([type="checkbox"]):not([type="radio"]), textarea, select):disabled { cursor: not-allowed; }
+  :where(input:not([type="checkbox"]):not([type="radio"]), textarea, select):user-invalid { border-color: var(--red); }
+  .checkbox-field { display: flex; align-items: center; gap: 9px; }
+  .checkbox-field input { width: 16px; height: 16px; min-height: 0; flex: 0 0 16px; margin: 0; padding: 0; accent-color: var(--primary); cursor: pointer; }
+  .checkbox-field input:disabled { cursor: not-allowed; }
+  summary { color: var(--muted-foreground); font-size: 13px; font-weight: 500; cursor: pointer; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      scroll-behavior: auto !important;
+      animation-duration: .01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: .01ms !important;
+    }
+  }
+}
+
+@layer screens {
+  @media screen {
+    :root { --space-8: 32px; --control-height: 36px; }
+    body { font-size: 14px; line-height: 1.5; }
+    .checkbox-field { gap: 10px; font-weight: 500; align-items: flex-start; line-height: 20px; }
+    .checkbox-field > input[type="checkbox"] { width: 16px; height: 16px; flex: 0 0 16px; margin: 2px 0 0; }
+    h1, h2 { font-weight: var(--font-weight-title); }
+    h3, h4, h5, h6 { font-weight: var(--font-weight-heading); }
+    :is(button, a, input, select, textarea, summary):focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+  }
+}
+
+@layer components {
+  :is(button, summary, a, [tabindex]):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  /* Headings focused by script to announce new content are not controls: no ring. */
+  :is(h1, h2, h3, h4)[tabindex="-1"]:focus-visible { outline: none; }
+  :where(input:not([type="checkbox"], [type="radio"], [type="color"], [type="file"]), select, textarea) {
+    border-color: var(--field-border);
+    border-radius: var(--radius-sm);
+    background-color: var(--card);
+    color: var(--foreground);
+    box-shadow: none;
+    transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
+  }
+  :where(input:not([type="checkbox"], [type="radio"], [type="color"], [type="file"]), select) { min-height: var(--control-height); }
+  :where(input:not([type="checkbox"], [type="radio"], [type="color"], [type="file"]), select, textarea):disabled {
+    border-color: var(--border);
+    background-color: var(--muted);
+    color: var(--muted-foreground);
+    cursor: not-allowed;
+  }
+  :where(input, select, textarea):hover:not(:disabled, :focus) { border-color: var(--foreground); }
+  :where(input, select, textarea)[aria-invalid="true"]:not(:focus) { border-color: var(--error-foreground); }
+  :where(input, select, textarea)[aria-invalid="true"] { --field-focus-color: var(--error-foreground); }
+  /* Focus changes paint only: text fields draw an inner ring, so focusing or
+     validating a field never shifts the layout around it. */
+  :where(input, select, textarea):focus { border-color: var(--ring); box-shadow: 0 0 0 3px var(--focus-ring); outline: none; }
+  :where(input:not([type="checkbox"], [type="radio"], [type="color"], [type="file"]), select, textarea):focus {
+    border-color: var(--field-focus-color, var(--ring));
+    box-shadow: var(--field-focus-shadow, inset 0 0 0 1px var(--field-focus-color, var(--ring)));
+  }
+  /* One system for every table: hairline rows instead of a grid of boxes, small
+     muted column labels, a single spacing scale and figures in tabular digits.
+     Text stays left aligned so columns scan from a straight edge. Narrow
+     containers keep their stacked-card layouts from the console stylesheet. */
+  :root {
+    --table-cell-x: 16px;
+    --table-cell-y: 12px;
+    --table-rule: color-mix(in srgb, var(--border) 72%, transparent);
+    --table-head-tint: color-mix(in srgb, var(--muted) 55%, var(--card));
+  }
+  /* Text for assistive technology only. */
+  .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  @media print {
+    /* Printed results use plain ink on paper and show every statistics tab. */
+    :root {
+      --background: #ffffff;
+      --sheet: #ffffff;
+      --foreground: #111111;
+      --card: #ffffff;
+      --card-foreground: #111111;
+      --muted: #f2f2f2;
+      --muted-foreground: #444444;
+      --border: #cccccc;
+      --primary: #111111;
+      --primary-foreground: #ffffff;
+    }
+  }
+}
+
+@layer shell {
+  /* A stable scrollbar gutter keeps pages from shifting as their content grows. */
+  html { scrollbar-gutter: stable; }
+  /* The frame tone sits behind the raised page sheet. */
+  body { background: var(--background); text-rendering: optimizeLegibility; }
+  ::selection { background: var(--foreground); color: var(--background); }
+}

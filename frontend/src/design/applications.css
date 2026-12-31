@@ -1,0 +1,224 @@
+/* Applications and their input data. */
+
+@layer base {
+  .dataset-picker {
+    position: sticky;
+    top: 14px;
+    display: grid;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 15px;
+    background: var(--surface);
+  }
+  .dataset-picker-title { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); padding: 15px 16px; }
+  .dataset-picker-title strong { font-size: 12px; }
+  .dataset-picker-title span { color: var(--muted-foreground); font-size: 12px; }
+  .dataset-option {
+    display: grid;
+    grid-template-columns: 22px 1fr;
+    align-items: start;
+    gap: 10px;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    padding: 14px 15px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    text-align: left;
+  }
+  .dataset-option:last-child { border-bottom: 0; }
+  .dataset-option:hover { background: var(--muted); }
+  .dataset-option.active { background: var(--muted); }
+  .dataset-option:disabled { opacity: .5; cursor: not-allowed; }
+  .dataset-check {
+    display: grid;
+    flex: 0 0 19px;
+    width: 19px;
+    height: 19px;
+    place-items: center;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .dataset-option.active .dataset-check { border-color: var(--primary); background: var(--primary); color: var(--primary-foreground); }
+  .dataset-option strong, .dataset-option small { display: block; }
+  .dataset-option strong { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+  .dataset-option small { margin-top: 4px; color: var(--muted-foreground); font-size: 12px; }
+  .input-data { max-width: 100%; overflow-wrap: anywhere; }
+  .input-data-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; margin: 0; }
+  .input-data-field { min-width: 0; padding: 18px 20px; border-bottom: 1px solid var(--line); background: white; }
+  .input-data-field:nth-child(odd) { border-right: 1px solid var(--line); }
+  .input-data-field dt { margin-bottom: 5px; color: var(--muted-foreground); font-size: 12px; font-weight: 600; }
+  .input-data-field dd { margin: 0; color: var(--ink); font-size: 13px; font-weight: 500; line-height: 1.5; }
+  .input-data-list { display: grid; gap: 8px; margin-top: 5px; }
+  .input-data-item { display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: start; gap: 8px; }
+  .input-data-index {
+    display: grid;
+    width: 22px;
+    height: 22px;
+    place-items: center;
+    border-radius: 5px;
+    background: var(--accent);
+    color: var(--primary);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .input-data-empty { color: var(--muted-foreground); font-weight: 500; }
+  .input-data-value { white-space: pre-wrap; }
+  .application-topology-section .details-heading > div:first-child strong, .application-topology-section .details-heading > div:first-child span {
+    display: block;
+  }
+  .application-topology-section .details-heading { flex-wrap: wrap; }
+  .application-topology-section .details-heading > div:first-child { min-width: 0; }
+  .application-topology-section .details-heading > div:first-child strong { font-size: 13px; }
+  .application-topology-section .details-heading > div:first-child span { margin-top: 3px; color: var(--muted-foreground); font-size: 12px; }
+  .application-topology-scroll {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    background: white;
+    scrollbar-width: thin;
+  }
+  .application-topology-graph { display: block; max-width: 100%; height: auto; margin-inline: auto; }
+  .application-topology-node { filter: drop-shadow(0 3px 5px rgb(0 0 0 / .08)); }
+  .application-topology-node circle { transition: stroke .15s ease, filter .15s ease, transform .15s ease; transform-box: fill-box; transform-origin: center; }
+  .application-topology-node:hover circle { stroke: #59616b; filter: brightness(.98); }
+  .application-topology-edges path { opacity: .82; }
+  .application-topology-label-bg { fill: #fff; stroke: #dfe4eb; stroke-width: 1; }
+  .application-topology-legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    margin-top: 10px;
+    color: var(--muted-foreground);
+    font-size: 12px;
+  }
+  .application-topology-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .application-topology-legend i { width: 9px; height: 9px; border-radius: 50%; background: #9198a1; }
+  .application-topology-legend i.entrypoint { background: #59616b; }
+  .application-topology-state > span { display: block; color: var(--muted-foreground); font-size: 12px; }
+  .application-topology-state.invalid > span { color: var(--red); }
+  :root[data-theme="dark"] .input-data-index { background: var(--accent); }
+  :root[data-theme="dark"] .application-topology-scroll { background: var(--background); }
+  :root[data-theme="dark"] .application-topology-graph > rect { fill: var(--background); }
+  :root[data-theme="dark"] .application-topology-name { fill: var(--foreground); }
+  :root[data-theme="dark"] .application-topology-node circle { stroke: var(--background); }
+  :root[data-theme="dark"] .application-topology-label-bg { fill: var(--card); stroke: var(--border); }
+
+  @media (max-width: 720px) {
+    .dataset-picker { position: static; }
+    .input-data-grid { grid-template-columns: 1fr; }
+    .input-data-field:nth-child(odd) { border-right: 0; }
+  }
+
+  @media print {
+    .dataset-picker, .experiment-run-tabs, .results-heading-actions, .experiment-history, .chart-export-actions button { display: none !important; }
+  }
+}
+
+@layer screens {
+  @media screen {
+    .dataset-check .action-icon { width: 12px; height: 12px; }
+    .dataset-option { align-items: start; }
+    .dataset-option .dataset-check { margin-top: 2px; }
+    .input-data-field:last-child:nth-child(odd), .simple-detail-grid > div:last-child:nth-child(odd) { grid-column: 1 / -1; border-right: 0; }
+    :root[data-theme] .input-data-grid .input-data-grid .input-data-field { background: var(--surface); }
+    :root[data-theme] .dataset-option.active .dataset-check, :root[data-theme] .execution-graph-node.complete .execution-graph-marker {
+      border-color: var(--success-foreground);
+      background: var(--success-foreground);
+      color: var(--success-contrast);
+    }
+    .input-data { container-type: inline-size; }
+    :root[data-theme] .input-data-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 24px; }
+    :root[data-theme] .input-data-grid .input-data-field { padding: 0; border: 0; background: transparent; }
+    .input-data-field-wide { grid-column: 1 / -1; }
+    :root[data-theme] .input-data-field dd { font-weight: 500; font-size: 14px; }
+    .input-data-inline-list { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+    .input-data-code {
+      margin: 0;
+      padding: 16px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--muted);
+      font: 12px/1.6 var(--font-mono, monospace);
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    /* Detail readouts share field/value rows; phase and metric matrices retain their columns. */
+    :root[data-theme] .input-data-grid, :root[data-theme] .configuration-readout .input-data-grid, :root[data-theme] .simple-detail-grid, .wizard-review dl {
+      display: block;
+      margin: 0;
+      padding: 0;
+      border: 0;
+    }
+    :root[data-theme] .input-data-grid > .input-data-field, :root[data-theme] .simple-detail-grid > div, .wizard-review dl > div {
+      display: grid;
+      grid-template-columns: minmax(150px, 32%) minmax(0, 1fr);
+      gap: 12px 24px;
+      padding: 12px 0;
+      border: 0;
+      border-bottom: 1px solid var(--line);
+      background: transparent;
+      box-shadow: none;
+    }
+    :root[data-theme] .input-data-field dt, .simple-detail-grid dt, .wizard-review dt { margin: 0; font-size: 13px; font-weight: 400; }
+    :root[data-theme] .input-data-field dd, .simple-detail-grid dd, .wizard-review dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+    :root[data-theme] .input-data-grid .input-data-grid { margin: 0; padding: 0; }
+    :root[data-theme] .input-data-grid .input-data-grid > .input-data-field { padding: 0; }
+  }
+
+  @container (max-width: 460px) {
+    :root[data-theme] .input-data-grid { grid-template-columns: minmax(0, 1fr); }
+  }
+
+  @media (max-width: 540px) {
+    :root[data-theme] .input-data-grid > .input-data-field, :root[data-theme] .simple-detail-grid > div, .wizard-review dl > div {
+      grid-template-columns: minmax(0, 42%) minmax(0, 1fr);
+      gap: 12px;
+    }
+    :root[data-theme] .input-data-field-wide { grid-template-columns: minmax(0, 1fr); }
+  }
+
+  @media screen and (max-width: 540px) {
+    :root[data-theme] .input-data-field-wide > dt { border-right: 0; border-bottom: 1px solid var(--line); }
+  }
+
+  @media screen and (min-width: 541px) {
+    /* Keep field/value readouts close together on wide detail pages. */
+    :root[data-theme] .input-data-grid > .input-data-field,
+    :root[data-theme] .simple-detail-grid > div,
+    .detail-page .details-summary > div,
+    .wizard-review dl > div {
+      grid-template-columns: minmax(0, min(34%, 240px)) minmax(0, 1fr);
+    }
+  }
+}
+
+@layer components {
+  :is(.input-data-grid, .simple-detail-grid, .wizard-review dl) > div > dt, .detail-page .details-summary > div > span {
+    padding: var(--table-cell-y) var(--table-cell-x);
+    border: 0;
+    background: transparent;
+    color: var(--muted-foreground);
+    font-size: 13px;
+    font-weight: 400;
+  }
+  :is(.input-data-grid, .simple-detail-grid, .wizard-review dl) > div > dd, .detail-page .details-summary > div > strong {
+    padding: var(--table-cell-y) var(--table-cell-x);
+    color: var(--foreground);
+    font-size: 14px;
+    font-weight: 400;
+  }
+  /* Topology diagrams stay readable in dark mode; their exported canvas stays white. */
+  :root[data-theme="dark"] .application-topology-edges { stroke: var(--muted-foreground); }
+  :root[data-theme="dark"] .application-topology-node circle { fill: #b0bac7; }
+  :root[data-theme="dark"] .application-topology-node.entrypoint circle { fill: #8293ab; }
+  .application-topology-node:hover circle { transform: none; }
+}
