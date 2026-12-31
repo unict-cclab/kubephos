@@ -49,10 +49,24 @@ type Hardware struct {
 }
 
 // World is what a simulation imitates: the profile of a cluster, or its hardware when it
-// has none.
+// has none. With Clusters, the profile runs on all of them instead, as in a mesh.
 type World struct {
 	Profile  json.RawMessage `json:"profile,omitempty"`
 	Hardware *Hardware       `json:"hardware,omitempty"`
+	Clusters []Member        `json:"clusters,omitempty"`
+	Links    []Link          `json:"links,omitempty"`
+}
+
+// Member is one of many clusters.
+type Member struct {
+	Name     string   `json:"name"`
+	Hardware Hardware `json:"hardware"`
+}
+
+// Link is the round trip time between two clusters. Those without one are side by side.
+type Link struct {
+	Clusters        [2]string `json:"clusters"`
+	RTTMilliseconds float64   `json:"rttMilliseconds"`
 }
 
 // HPA is a Kubernetes Horizontal Pod Autoscaler on CPU utilization.
@@ -74,6 +88,25 @@ type Autoscaler struct {
 	Files       map[string]string `json:"files,omitempty"`
 	Environment map[string]string `json:"environment,omitempty"`
 	Interval    int               `json:"interval,omitempty"`
+}
+
+// Scheduler is that of Kubernetes, with a scoring strategy (LeastAllocated or MostAllocated),
+// or the Python code of a repository.
+type Scheduler struct {
+	Name        string            `json:"name"`
+	Scoring     string            `json:"scoring,omitempty"`
+	Files       map[string]string `json:"files,omitempty"`
+	Environment map[string]string `json:"environment,omitempty"`
+}
+
+// Descheduler is that of Kubernetes, with the plugins of its policy and their arguments, or the
+// Python code of a repository. One with neither evicts nothing: the others are compared with it.
+type Descheduler struct {
+	Name        string                     `json:"name"`
+	Plugins     map[string]json.RawMessage `json:"plugins,omitempty"`
+	Files       map[string]string          `json:"files,omitempty"`
+	Environment map[string]string          `json:"environment,omitempty"`
+	Interval    int                        `json:"interval,omitempty"`
 }
 
 // Resources are those of a pod, in millicores and MiB. A limit of 0 is no limit.
@@ -109,20 +142,27 @@ type Conditions struct {
 	Resources map[string]Resources `json:"resources,omitempty"`
 }
 
+// Request asks for autoscalers, or for schedulers or deschedulers, which all work on the pods of
+// the same HPA. The engine is ready for the last two and for many clusters, but the API does not
+// offer them yet: see README.md.
 type Request struct {
 	Conditions
 	World
-	Autoscalers []Autoscaler `json:"autoscalers"`
+	Autoscalers  []Autoscaler  `json:"autoscalers,omitempty"`
+	Schedulers   []Scheduler   `json:"schedulers,omitempty"`
+	Deschedulers []Descheduler `json:"deschedulers,omitempty"`
 }
 
-// Result is what every autoscaler did, in the order of the request.
+// Result is what every autoscaler, scheduler or descheduler did, in the order of the request.
 type Result struct {
 	// PointMinutes is how many minutes each number of a series is the mean of: 1, or more in
 	// long simulations. The first results saved do not have it, and mean 1.
 	PointMinutes int `json:"pointMinutes,omitempty"`
 	// Load is the requests per second over time.
-	Load        []float64 `json:"load"`
-	Autoscalers []Outcome `json:"autoscalers"`
+	Load         []float64 `json:"load"`
+	Autoscalers  []Outcome `json:"autoscalers"`
+	Schedulers   []Outcome `json:"schedulers,omitempty"`
+	Deschedulers []Outcome `json:"deschedulers,omitempty"`
 }
 
 type Outcome struct {
@@ -131,6 +171,31 @@ type Outcome struct {
 	Series   map[string]Series `json:"series"`
 	Services []ServiceUse      `json:"services"`
 	Unknown  Unknown           `json:"unknown"`
+	// Placement is only for schedulers, deschedulers and many clusters.
+	Placement *Placement `json:"placement,omitempty"`
+}
+
+// Placement is where the pods were. Imbalance is how much more CPU the busiest node
+// uses than the least busy one, as a share; Pending the pods that found no node; Evictions those
+// the descheduler moved in an hour; Together the share of the services with more than one pod that had them all on one node; Milliseconds what
+// a request spent between clusters; Crossing the share of the calls that went to another one.
+type Placement struct {
+	Imbalance    float64      `json:"imbalance"`
+	Pending      float64      `json:"pending"`
+	Evictions    float64      `json:"evictions"`
+	Together     float64      `json:"together"`
+	Milliseconds float64      `json:"milliseconds"`
+	Crossing     float64      `json:"crossing"`
+	Nodes        []PlacedNode `json:"nodes"`
+}
+
+// PlacedNode has the shares of its CPU that were used and reserved, and the pods of each service.
+type PlacedNode struct {
+	Name     string             `json:"name"`
+	Cluster  string             `json:"cluster"`
+	Use      float64            `json:"use"`
+	Reserved float64            `json:"reserved"`
+	Pods     map[string]float64 `json:"pods"`
 }
 
 // Unknown is the share of the time an autoscaler spent beyond what the profile has seen:

@@ -1,0 +1,25 @@
+/* The nodes of a simulation, the pods on them and their clusters. */
+.scheduler-nodes { display: grid; gap: 16px; }
+.scheduler-nodes > label { display: flex; gap: 10px; align-items: center; margin: 0; font-size: 13px; }
+.scheduler-nodes select { width: auto; min-width: 200px; margin: 0; }
+.scheduler-nodes .field-hint { margin: 0; }
+.scheduler-compared { display: grid; gap: 20px; }
+.scheduler-placement { display: grid; gap: 10px; min-width: 0; }
+.scheduler-placement h3 { margin: 0; color: var(--foreground); font-size: 14px; font-weight: var(--font-weight-heading); }
+.scheduler-placement ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+.scheduler-placement li { display: grid; gap: 8px; align-content: start; min-width: 0; padding: 14px; border: 1px solid var(--border); border-radius: var(--radius-md); }
+.scheduler-placement header { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; font-size: 13px; }
+.scheduler-placement header strong { font-weight: 550; }
+.scheduler-placement :is(header span, p) { color: var(--muted-foreground); font-size: 12px; font-variant-numeric: tabular-nums; }
+.scheduler-placement p { margin: 0; }
+.scheduler-placement p strong { color: var(--foreground); font-weight: 550; }
+.scheduler-cpu { position: relative; height: 8px; border-radius: 4px; background: var(--muted); }
+.scheduler-cpu > span { display: block; height: 100%; border-radius: 4px; background: var(--chart-1); }
+.scheduler-cpu > i { position: absolute; top: -3px; width: 2px; height: 14px; margin-left: -1px; background: var(--foreground); }
+.scheduler-pods { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 4px; }
+.scheduler-pods > span { width: 14px; height: 14px; border-radius: 4px; background: var(--input); }
+.scheduler-pods > .is-highlighted { background: var(--chart-1); }
+.scheduler-clusters { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.scheduler-clusters > div { display: grid; gap: 10px; align-content: start; min-width: 0; padding: 14px; border-radius: var(--radius-md); background: var(--muted); }
+.scheduler-clusters h4 { margin: 0; color: var(--foreground); font-size: 13px; font-weight: 550; }
+.scheduler-clusters li { background: var(--card); }

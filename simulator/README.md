@@ -193,7 +193,7 @@ helper of the tests:
 
 | Path | What it is |
 | --- | --- |
-| `engine/` | The container: the model of a cluster (`cluster.py`), its calibration (`calibrate.py`) and the server on the socket (`server.py`). |
+| `engine/` | The container: the model of a cluster (`cluster.py`), the nodes and the clusters told apart (`placement.py`), the schedulers (`schedulers.py`), the deschedulers (`deschedulers.py`), its calibration (`calibrate.py`) and the server on the socket (`server.py`). |
 | `engine.go` | The client of the container. |
 | `service.go`, `simulations.go`, `calibration.go` | The API and the automatic calibration. |
 | `store.go` | Its database tables. Of those of KubePhos, it reads which runs ended. |
@@ -208,3 +208,86 @@ KubePhos connects to it in a few places:
 | `migrations/changes/069-simulations.sql`, `070-simulator-profiles.sql`, `071-simulator-calibrations.sql` | The tables, created in order with the others. |
 | `plugins/metrics-collector/runtime/calibration.go` | Keeps the calibration data while a run is measured. |
 | `compose.yaml` | Runs the container. |
+
+## Schedulers, deschedulers and many clusters
+
+The engine can already compare schedulers or deschedulers, and simulate an application spread over
+many clusters, but KubePhos does not offer it: neither the API nor any page asks for it. The results of the
+autoscalers on one cluster do not change.
+
+- **Schedulers**: a request with `schedulers` instead of `autoscalers` gives every scheduler the
+  same loads and the same HPA.
+- **Deschedulers**: the same with `deschedulers`. All of them work beside the Kubernetes scheduler, and
+  the first evicts nothing, to compare the others with it.
+- **Many clusters**: a request with `clusters`, each with a name and its hardware, and `links`, the
+  round trip time between two of them, as in the latency of a multi-cluster. It works with
+  all the three. The profile is that of one cluster, or the reference.
+
+In all of them, the result says where the pods were and what the network cost (`placement`).
+
+What is ready:
+
+- **The nodes** (`engine/placement.py`). `cluster.py` sees the nodes as one; here every pod has
+  its own, and a crowded node slows down only its pods. Different clusters may have nodes of
+  different sizes.
+- **The network between clusters.** Users enter through the first service, evenly over its pods, and
+  a call goes to any pod of the called service, as with a global service of Cilium Cluster Mesh.
+  Every call to another cluster takes a round trip, and a request is slow when they pass 500 ms.
+- **The Kubernetes scheduler** (`engine/schedulers.py`), with the `LeastAllocated` or
+  `MostAllocated` scoring. Every cluster has its own, and the pods of a service are split evenly
+  between the clusters.
+- **A scheduler from a repository**, in Python. Its `kubephos_scheduling.py` has one function,
+  called for every new pod:
+
+  ```python
+  def choose(pod, nodes):
+      return max(nodes, key=lambda name: nodes[name]['free_cores'])
+  ```
+
+  `pod` holds `service`, `cpu_request` and `memory_request`. `nodes` holds only those with room for the
+  pod, by name: `cores` and `memory`, what pods can reserve in all; `free_cores` and `free_memory`;
+  `cpu_waiting`, the share of time work waits for a CPU, from 0 to 1; `services`, how many pods of each
+  service are there; `cluster`, with `cluster_services`, the same for all of it, and
+  `milliseconds_to`, the round trip to each cluster. Memory is in MiB. `None` leaves the pod pending.
+- **The Kubernetes descheduler** (`engine/deschedulers.py`), with the `RemoveDuplicates` and
+  `LowNodeUtilization` plugins (CPU and memory thresholds), at an interval. Every cluster has its own.
+- **A descheduler from a repository**, in Python. Its `kubephos_descheduling.py` has one function,
+  called at every interval, which returns the names of the pods to evict:
+
+  ```python
+  def evict(pods, nodes):
+      return [name for name, pod in pods.items() if nodes[pod['node']]['cpu_waiting'] > 0.4][:1]
+  ```
+
+  `pods` holds, by name: `service`, `node`, `seconds` since it was born, `ready`, `cpu_request` and
+  `memory_request`. `nodes` holds all the nodes, as for a scheduler. An evicted pod stops at once and
+  its replacement has to start, which costs CPU and slows requests down. The last ready pod of a
+  service is never evicted, as with a disruption budget.
+- **The client** (`Scheduler`, `Descheduler`, `Member`, `Link` and `Placement` in `engine.go`).
+- **The result page of schedulers and deschedulers** (`frontend/src/simulator/placement`), on one
+  cluster or many. Nothing imports it. Its map of the nodes, `NodePlacement`, suits an autoscaler on many clusters too.
+
+What is missing to offer them:
+
+1. The schedulers and deschedulers of the Catalog in `host.go`, with the scoring or the policy of
+   their entry or the files of their repository, and the choice between them and autoscalers in
+   `simulations.go`. A policy with other plugins must be refused with a reason.
+2. The multi-clusters of KubePhos in `host.go`, with their members and the latency of their links.
+3. The same choices in `SimulatorForm.tsx`, and `PlacementAnswer` in `SimulatorResult.tsx`, with the
+   chart over time and the confidence it already has.
+4. A calibration by node, and one between clusters. The profiles know the nodes only all together, and
+   KubePhos cannot run experiments on a multi-cluster yet (`multicluster_experiments.go`), so what
+   a crowded node and a slow link do is an estimate. Until real runs confirm it, the confidence must
+   never be high.
+
+What the model does not have:
+
+- who calls whom, and how many times for each request. Each service counts as called once, by the first
+  one, so a slow link probably costs more than the result says;
+- an HPA for each cluster: one scales the pods of all of them. The loss of a cluster or of a link,
+  bandwidth, and calls that prefer their own cluster;
+- the other plugins of the descheduler;
+- the network between the nodes of a cluster, node pools, affinity and taints.
+
+A scheduler or a descheduler published as an image cannot be simulated: it needs the API of a real
+cluster.
