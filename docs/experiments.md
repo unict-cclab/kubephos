@@ -255,6 +255,8 @@ for ten seconds. A healthy alternative must be available for failover to succeed
 | --- | --- |
 | End-to-end throughput, failures and response-time P95 | Locust request/operation events, including timeouts and script result decisions |
 | Response-time P95 | Histogram estimate over rolling one-minute windows, sampled at Data resolution |
+| Slow requests | Share of requests slower than the SLO of the configuration. In the simulator the limit is always half a second |
+| SLO compliance | Share of time windows, not of requests, whose P95 meets the SLO |
 | Per-service metrics | Istio telemetry; unavailable where sidecar telemetry is absent |
 | Scheduling cycle duration | Native scheduler algorithm cycle, excluding binding and Pod startup |
 | Descheduling cycle duration | Complete native descheduler loop |

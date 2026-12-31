@@ -18,6 +18,28 @@ It keeps CPU at 70% with 1 to 10 replicas per service, unless you change its CPU
 replicas in **HPA to beat**. From a result, **Change the HPA** runs the same simulation
 against another one, for example with up to 15 replicas.
 
+## Reading a result
+
+The simulator shows, beside those of the HPA, the means of all the repetitions of a
+simulation, without its first hour:
+
+- **Slow requests**: the share of requests that take over half a second. Lower is better. In
+  the results of a real experiment the limit is instead the SLO of its configuration, so
+  compare the two only when that SLO is 500 ms.
+- **Cloud cost**: the CPU and memory pods reserve, in cores, with one core worth 8 GiB.
+- **Reserved CPU**: the cores the pods reserve on the nodes, most of the cost.
+- **Pods** and **New pods per hour**: how many run, and how many start. Every new pod costs
+  CPU and slows requests down.
+- **Crowded nodes**: how long work waits for a CPU on the nodes. Above 40%, slow requests
+  grow very fast.
+- **Faster**: in how many repetitions the autoscaler had fewer slow requests than the HPA.
+
+The verdict looks at speed first: faster in at least 70% of the repetitions is better, in at
+most 30% is worse, in between is even. Then it looks at the cost, where less than 2% of
+difference counts as the same.
+
+In the charts, the line is the typical repetition and half of them fall within the band.
+
 ## Saved simulations
 
 The page opens on the latest 30 simulations, with how each one ended. Older ones are deleted by
@@ -136,7 +158,7 @@ seen in the real runs of the cluster.
 **Cost** is the CPU and memory pods reserve, with one core worth 8 GiB, as in cloud prices.
 The first hour is left out of the averages.
 
-A simulation lasts from 2 hours to 30 days, and its load may repeat every day. Beyond a day,
+A simulation can last from 2 hours to 30 days, and its load may repeat every day. Beyond a day,
 each point of the charts is the mean of more minutes; beyond three, the charts show the mean of
 each day, or one day in detail. In simulations of a day or more, the numbers of the services are
 those of the last day. A month shows whether an autoscaler keeps learning; it does not show
