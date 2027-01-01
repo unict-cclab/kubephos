@@ -1,3 +1,4 @@
+import {ExplainedError} from '../errors/ExplainedError'
 import {ErrorFeedback} from './ToastRegion'
 import {useErrorState} from './ToastRegion'
 import {useCallback, useEffect, useRef, useState} from 'react'
@@ -126,7 +127,7 @@ export function OperationDetailsPage({operationID, session, plugins, close, open
     <header className="page-header"><DetailBreadcrumb parent="Back" current="Activity" back={close} />
     <div className="detail-page-heading"><h2>{operation?.title ?? 'Loading…'}</h2>{operation && <div className="detail-page-actions operation-heading-actions"><Status value={operation.status} />{canQueue && <button className="button primary" disabled={pending} onClick={queue}>Confirm plan and start</button>}{canCleanup && <button className="button danger" disabled={pending} onClick={prepareCleanup}>Prepare cleanup</button>}{canCancel && <button className="button danger" disabled={pending} onClick={cancel}>Cancel</button>}</div>}</div></header>
     {operation && <>
-      {operation.error && <ErrorFeedback message={operation.error}/>}
+      {operation.error && !progressNodes.some(node => node.detail === operation.error) && <div className="error-notice" role="alert"><ExplainedError message={operation.error} /></div>}
       <div className="operation-live-layout">
         <section className="operation-page-section"><div className="operation-section-heading"><h3>Progress</h3></div><ExecutionProgressGraph nodes={progressNodes} label={`${operation.title} execution progress`} showLogs={() => logsRef.current?.scrollIntoView({behavior: 'smooth', block: 'start'})} /></section>
         <section className="operation-page-section operation-log-panel" ref={logsRef}><div className="operation-section-heading"><h3>Logs</h3></div><LogViewer entries={logs} label="Operation logs" filename={`${operationID}-logs.txt`} emptyMessage={terminal(operation.status) ? 'This operation has no log entries.' : 'Waiting for the first log entry…'} /></section>

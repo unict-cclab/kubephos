@@ -1,24 +1,45 @@
 /*
- * Stylesheet entry point.
+ * Stylesheet entry point: the design variables, then one file for each topic.
  *
- * Cascade layers make precedence explicit: a later layer always wins over an
- * earlier one, whatever the selector specificity. New styling therefore goes
- * into `components` or `shell` with plain selectors instead of escalating
- * specificity against the inherited stylesheets. A fix belongs in the rule it
- * corrects: there is no override file layered on top.
+ * Everything about a component is in its file, in up to four cascade layers. A
+ * later layer always wins over an earlier one, whatever the selector:
  *
  *   tokens      design variables for both themes (theme.css)
- *   legacy      shared stylesheet also served by the Go web UI
- *   console     screen-specific layouts of the React console
- *   components  buttons, fields, tables, property sheets, tabs, status,
- *               dialogs, editors and notifications
- *   shell       application chrome and page compositions, which may adapt
- *               components to their context (e.g. links in the sidebar)
+ *   base        the first look of elements and components
+ *   screens     how the pages lay them out, on screen and by width
+ *   components  their final look: new rules go here, with plain selectors
+ *   shell       the frame of the application, which may adapt components to
+ *               their place (e.g. links in the sidebar)
+ *
+ * Within a layer the order of the files counts when selectors weigh the same.
+ * A fix belongs in the rule it corrects: never add a rule that undoes another.
  */
-@layer tokens, legacy, console, components, shell;
+@layer tokens, base, screens, components, shell;
 
 @import "./theme.css" layer(tokens);
-@import "../../../internal/webui/static/styles.css" layer(legacy);
-@import "./console.css" layer(console);
-@import "./components.css" layer(components);
-@import "./shell.css" layer(shell);
+@import "./elements.css";
+@import "./status.css";
+@import "./shell.css";
+@import "./dialogs.css";
+@import "./editors.css";
+@import "./results.css";
+@import "./auth.css";
+@import "./details.css";
+@import "./lists.css";
+@import "./applications.css";
+@import "./tables.css";
+@import "./buttons.css";
+@import "./network.css";
+@import "./surfaces.css";
+@import "./clusters.css";
+@import "./load-profile.css";
+@import "./wizard.css";
+@import "./tabs.css";
+@import "./notifications.css";
+@import "./overview.css";
+@import "./requests.css";
+@import "./istio.css";
+@import "./placement.css";
+@import "./experiments.css";
+@import "./services.css";
+@import "./forms.css";

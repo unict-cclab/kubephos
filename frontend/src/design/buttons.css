@@ -1,0 +1,237 @@
+/* Buttons, icon actions and menus. */
+
+@layer base {
+  button, input, textarea, select { font: inherit; }
+  button { color: inherit; }
+  .button { display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+  .resource-action {
+    display: inline-grid;
+    width: 38px;
+    height: 38px;
+    flex: 0 0 38px;
+    place-items: center;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: white;
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .resource-action svg { width: 20px; height: 20px; }
+  .resource-action:hover { border-color: var(--primary); background: var(--accent); color: var(--primary); }
+  .resource-action.action-delete:hover { border-color: #e4adad; background: #fff0f0; color: #bc3d3d; }
+  .text-button { border: 0; padding: 8px 0; background: none; font-size: 13px; cursor: pointer; }
+  .icon-button { display: grid; place-items: center; font-size: 22px; cursor: pointer; }
+  .icon-button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .chart-export-actions { display: flex; align-items: center; gap: 7px; }
+  .chart-export-actions button {
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 6px 9px;
+    background: white;
+    color: var(--primary);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .component-add-options { display: flex; flex-wrap: wrap; gap: 9px; margin: 12px 0 18px; }
+  :root[data-theme="dark"] .resource-action.action-delete:hover { border-color: #8f5559; background: #48272b; color: var(--red); }
+  /* Clear primary actions, readable navigation and consistent waiting states. */
+  .resource-action.action-create { display: inline-flex; white-space: nowrap; }
+  .resource-action.action-create svg { flex-shrink: 0; width: 18px; height: 18px; }
+}
+
+@layer screens {
+  @media screen {
+    .resource-action:not(.action-create) { border-radius: var(--radius-sm); background: var(--surface); color: var(--muted-foreground); }
+    :root .resource-action:not(.action-create):not(.action-delete):hover {
+      color: var(--accent-foreground);
+      border-color: var(--input);
+      background: var(--accent);
+    }
+    :root .resource-action.action-create { line-height: 20px; }
+    button, input, select, textarea, summary { font-family: var(--font-sans); }
+    button { touch-action: manipulation; }
+    button:disabled { cursor: not-allowed; }
+    .button, .resource-action, .icon-button, .theme-toggle { display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; }
+    .button, .resource-action { flex-shrink: 0; }
+    .button > svg, .resource-action > svg, .icon-button > svg, .theme-toggle > svg, .action-icon {
+      stroke-width: 1.75;
+      display: block;
+      width: 16px;
+      height: 16px;
+      flex: 0 0 16px;
+    }
+    .icon-button, .resource-action:not(.action-create) { width: 36px; height: 36px; min-height: 36px; flex: 0 0 36px; padding: 0; line-height: 1; }
+    .resource-action.action-create > svg { width: 16px; height: 16px; }
+    .text-button, .simple-secret-field button, .secret-value button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 32px;
+      padding: 4px 8px;
+      border-radius: var(--radius-sm);
+      color: var(--foreground);
+      font: 500 14px/20px var(--font-sans);
+    }
+    .chart-export-actions .button { color: var(--foreground); }
+    .actions-menu { margin-left: 0; }
+    .actions-menu > summary { width: auto; height: auto; min-height: var(--control-height); gap: 6px; padding: 6px 12px; font-size: 14px; font-weight: 500; }
+    .actions-menu .table-column-options { width: 200px; }
+    .actions-menu .table-column-options button {
+      padding: 8px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--ink);
+      font-size: 14px;
+      text-align: left;
+      cursor: pointer;
+    }
+    .actions-menu .table-column-options button:hover:not(:disabled) { background: var(--surface-soft); }
+    .actions-menu .table-column-options button:disabled { opacity: .5; cursor: not-allowed; }
+    .actions-menu .table-column-options .destructive {
+      margin-top: 6px;
+      border-top: 1px solid var(--line);
+      border-radius: 0 0 6px 6px;
+      color: var(--error-foreground);
+    }
+    .resource-action.action-add { width: auto; height: auto; min-height: 36px; flex: 0 0 auto; padding: 7px 12px; justify-self: start; }
+    .return-button {
+      display: inline-flex;
+      justify-self: start;
+      align-items: center;
+      gap: 8px;
+      max-width: 100%;
+      min-height: 36px;
+      padding: 7px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--background);
+      color: var(--foreground);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 20px;
+      text-align: left;
+      cursor: pointer;
+    }
+    .return-button > .action-icon { flex: 0 0 16px; }
+    .return-button > span { min-width: 0; overflow-wrap: anywhere; }
+    .return-button:hover { background: var(--accent); color: var(--accent-foreground); border-color: var(--muted-foreground); }
+    .return-button:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
+    a.button { text-decoration: none; }
+  }
+
+  :root .resource-action.action-delete:not(:disabled):hover { border-color: var(--error-foreground); }
+  :root :is(.button,.icon-button,.resource-action):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  :root :is(.button,.icon-button,.resource-action):disabled { cursor: not-allowed; opacity: .5; }
+}
+
+@layer components {
+  .button {
+    min-height: var(--control-height);
+    gap: 8px;
+    padding: 8px 16px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    font-size: 14px;
+    font-weight: 550;
+    letter-spacing: -.01em;
+    line-height: 20px;
+    white-space: nowrap;
+    box-shadow: none;
+    transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out);
+  }
+  .button.primary, .resource-action.action-create { background: var(--primary); color: var(--primary-foreground); }
+  .button.primary:hover:not(:disabled), .resource-action.action-create:hover:not(:disabled) {
+    background: var(--primary-hover);
+    color: var(--primary-foreground);
+  }
+  .button.secondary { background: var(--secondary); color: var(--secondary-foreground); }
+  .button.secondary:hover:not(:disabled) { background: var(--accent); color: var(--foreground); }
+  .button.ghost { background: transparent; color: var(--muted-foreground); }
+  .button.ghost:hover:not(:disabled) { background: var(--muted); color: var(--foreground); }
+  .button.danger { background: var(--error-background); color: var(--error-foreground); }
+  .button.danger:hover:not(:disabled) { background: var(--destructive); color: var(--success-contrast); }
+  .button.compact { min-height: 34px; padding: 6px 12px; font-size: 13px; }
+  /* Primary creation action shown as a labelled button in list headings. */
+  .resource-action.action-create {
+    width: auto;
+    height: auto;
+    min-height: var(--control-height);
+    flex: 0 0 auto;
+    gap: 8px;
+    padding: 8px 16px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    font-size: 14px;
+    font-weight: 550;
+  }
+  /* Icon actions: frameless, brightened on hover. Declared after the button
+     variants so they win over `.button.secondary` at equal specificity. */
+  .button.icon-button, .icon-button, .theme-toggle, .resource-action:not(.action-create, .action-add) {
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+    flex: 0 0 36px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--muted-foreground);
+    box-shadow: none;
+    transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+  }
+  :is(.button.icon-button, .icon-button, .theme-toggle, .resource-action:not(.action-create, .action-add)):hover:not(:disabled) {
+    background: var(--muted);
+    color: var(--foreground);
+  }
+  .resource-action.action-delete:hover:not(:disabled) { background: var(--error-background); color: var(--error-foreground); }
+  .icon-button.is-busy .action-icon { animation: icon-spin .8s linear infinite; }
+  /* Disabled actions remain readable, but never look like active destinations.
+     Declared after every variant so it wins at equal specificity. */
+  :is(.button, .resource-action, .configuration-kind):disabled {
+    border-color: var(--border);
+    background: var(--muted);
+    color: var(--muted-foreground);
+    box-shadow: none;
+    opacity: .6;
+    cursor: not-allowed;
+  }
+  /* A disabled action explains itself on hover or keyboard focus. */
+  .disabled-action-hint { position: relative; display: flex; min-width: 0; }
+  .disabled-action-hint > button, .disabled-action-hint > .resource-action { width: 100%; }
+  .disabled-action-hint > button:disabled { pointer-events: none; }
+  .disabled-action-hint:has(> button:disabled) { cursor: not-allowed; }
+  .disabled-action-hint:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: var(--radius-sm); }
+  .disabled-action-tooltip {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    z-index: 100;
+    width: max-content;
+    max-width: min(320px, calc(100vw - 32px));
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--foreground);
+    color: var(--background);
+    font: 400 12px/1.5 var(--font-sans);
+    text-align: left;
+    box-shadow: var(--shadow-md);
+    pointer-events: none;
+  }
+  .disabled-action-tooltip[hidden] { display: none; }
+  .text-button { color: var(--foreground); font-weight: 550; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--input); }
+  .text-button:hover { background: transparent; text-decoration-color: var(--foreground); }
+  .chart-export-button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+  .chart-export-indicator { display: inline-flex; align-items: center; width: 12px; height: 12px; }
+  .chart-export-indicator .loading-indicator { width: 12px; height: 12px; border-width: 2px; }
+  .chart-export-indicator > svg { width: 12px; height: 12px; }
+  tr.is-unavailable > td:first-child { color: var(--muted-foreground); text-decoration: line-through; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .chart-export-indicator .loading-indicator { animation: none; }
+  }
+
+  @keyframes icon-spin { to { transform: rotate(360deg); } }
+}

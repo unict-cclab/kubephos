@@ -1,0 +1,135 @@
+/* Load profiles and their phases. */
+
+@layer base {
+  .load-progress-marker circle { transform-box: fill-box; transform-origin: center; animation: load-marker-pulse 1.4s ease-in-out infinite; }
+  .load-profile-editor { display: grid; gap: 12px; margin-top: 8px; }
+  .input-load-card { margin: 8px 0 0; }
+  .input-load-card .metric-card-header > div:first-child > span { display: block; margin-top: 4px; color: var(--muted-foreground); font-size: 12px; }
+  .input-load-card .chart-legend { margin: 0; border-top: 1px solid var(--line); }
+  .timeline-heading { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-top: 8px; }
+  .timeline-heading strong { font-size: 13px; }
+  .timeline-heading p { margin: 4px 0 0; color: var(--muted-foreground); font-size: 12px; line-height: 1.45; }
+  .timeline-card { border: 1px solid var(--line); border-radius: 8px; padding: 13px; background: white; }
+  .timeline-card-head { display: grid; grid-template-columns: 28px minmax(140px, 230px) 1fr; align-items: center; gap: 9px; }
+  .timeline-card-head select { padding: 8px 10px; }
+  .timeline-actions { display: flex; justify-self: end; gap: 5px; }
+  .timeline-actions .icon-button { font-size: 15px; }
+  .timeline-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 4px; }
+  .timeline-fields label { margin: 10px 0 0; font-size: 12px; }
+  .timeline-fields input { padding: 9px 10px; }
+  .weight-transition { display: grid; grid-template-columns: 1fr 22px 1fr; align-items: center; gap: 7px; }
+  .weight-transition > span { color: var(--primary); font-size: 18px; font-weight: 600; text-align: center; }
+  .weight-grid { margin-top: 11px; border: 1px solid var(--line); border-radius: 9px; padding: 9px 11px; }
+  .weight-grid legend { padding: 0 5px; color: var(--muted-foreground); font-size: 12px; font-weight: 500; text-transform: none; }
+  .weight-grid > div { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .weight-grid label { margin: 0; color: var(--muted-foreground); font-size: 12px; }
+  .weight-grid input { padding: 8px; }
+
+  @media (max-width: 720px) {
+    .timeline-heading { align-items: flex-start; }
+    .timeline-fields, .weight-grid > div, .weight-transition { grid-template-columns: 1fr; }
+    .weight-transition > span { transform: rotate(90deg); }
+  }
+
+  @keyframes load-marker-pulse { 50% { transform: scale(1.35); opacity: .72; } }
+}
+
+@layer screens {
+  @media screen {
+    .timeline-actions, .history-row-actions, .managed-actions, .chart-export-actions { display: flex; align-items: center; gap: 8px; }
+    .load-profile-editor { container-type: inline-size; gap: 16px; }
+    .timeline-card { min-width: 0; padding: 20px; display: grid; gap: 16px; }
+    .timeline-card-head { gap: 12px; }
+    .timeline-fields { gap: 16px; margin-top: 20px; }
+    .timeline-fields label, .weight-grid label { min-width: 0; margin: 0; color: var(--foreground); font-size: 14px; line-height: 1.45; }
+    .weight-grid { min-width: 0; margin: 24px 0 0; padding: 0; border: 0; }
+    .weight-grid > .weight-grid-title { display: block; margin-bottom: 12px; color: var(--foreground); font-size: 14px; font-weight: 500; line-height: 1.45; }
+    .weight-grid > .weight-grid-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 16px; }
+    .weight-grid label > span { overflow-wrap: anywhere; }
+    .weight-transition { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 24px; }
+    .load-profile-editor-tabbed { display: block; }
+    .load-profile-editor-tabbed .form-tab-panel { gap: 16px; }
+    .load-profile-editor-tabbed .timeline-heading { margin: 0; }
+    .load-profile-editor-tabbed .timeline-fields { margin-top: 16px; }
+    .load-profile-editor-tabbed .form-tab-panel > .action-create { justify-self: start; }
+    .timeline-card > :is(.timeline-card-head, .timeline-fields, .weight-grid, .weight-transition) { margin-block: 0; }
+  }
+
+  @container (max-width: 620px) {
+    .weight-transition { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  }
+
+  @container (max-width: 380px) {
+    .timeline-card-head { grid-template-columns: 28px minmax(0, 1fr); }
+    .timeline-card-head .timeline-actions { grid-column: 2; }
+  }
+
+  @media screen {
+    .timeline-card-head { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+    .timeline-card-head h4 { margin: 0; font-size: 14px; font-weight: 700; }
+    .timeline-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }
+    .load-profile-editor .timeline-heading { justify-content: flex-start; gap: 12px; }
+    .timeline-duration { font-weight: 400; }
+    .timeline-duration-summary { display: flex; flex-wrap: wrap; gap: 16px 32px; }
+    .timeline-duration-summary > div { display: flex; align-items: baseline; gap: 12px; }
+    .timeline-duration-summary strong { font-size: 13px; font-weight: 700; }
+    .timeline-duration-summary span { font-size: 13px; font-weight: 400; }
+    .timeline-card-head > label { margin: 0; }
+    .state-transfer-scope { margin: 0 0 32px; color: var(--muted-foreground); max-width: 90ch; }
+    .state-transfer-tabs .form-tab-panel { padding: 28px 0 0; }
+    .state-transfer-panel { min-width: 0; max-width: 880px; }
+    .state-transfer-panel > p:not(.form-error):not(.state-transfer-success) { margin: 0 0 24px; color: var(--muted-foreground); }
+    .state-transfer-panel fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 20px; min-width: 0; }
+    .state-transfer-panel label { display: grid; gap: 8px; margin: 0; min-width: 0; }
+    .state-transfer-panel input { width: 100%; min-width: 0; font-weight: 400; }
+    .state-transfer-panel input[type=file] { height: auto; padding: 10px; }
+    .state-transfer-panel .button { justify-self: start; }
+    .state-transfer-review { margin-top: 32px; display: grid; gap: 20px; }
+    .state-transfer-review h4 { margin: 0; font-weight: 600; }
+    .state-transfer-review table { width: 100%; }
+    .state-transfer-review td { overflow-wrap: anywhere; }
+    .state-transfer-success { margin: 0 0 24px; }
+    /* Explains, before an archive is chosen, why this instance cannot accept an import. */
+    .state-transfer-notice {
+      display: grid;
+      gap: 4px;
+      margin: 0 0 24px;
+      padding: 14px 16px;
+      border: 1px solid color-mix(in srgb, var(--amber) 30%, transparent);
+      border-radius: var(--radius-md);
+      background: var(--amber-background);
+    }
+    .state-transfer-notice strong { color: var(--foreground); font-size: 14px; font-weight: 600; }
+    .state-transfer-notice p { margin: 0; color: var(--muted-foreground); font-size: 14px; line-height: 1.5; }
+  }
+
+  @container (max-width: 500px) {
+    .timeline-card-head { grid-template-columns: minmax(0, 1fr) auto; }
+    .timeline-card-head .timeline-actions { grid-column: 2; }
+  }
+
+  .network-phase-actions { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; justify-content: flex-start; }
+  .network-phase-actions > label { width: 160px; max-width: 100%; margin: 0; }
+  .network-phase-panel { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 20px; background: transparent; }
+  .network-phases-editor .form-tab-list { flex-wrap: wrap; }
+  .network-phases-editor > .network-phase-actions { align-items: center; }
+  .network-phases-editor > .network-phase-actions > span { margin-left: auto; }
+  .load-profile-editor .timeline-card { border: 0; padding: 0; }
+}
+
+@layer components {
+  /* Network and mesh editors avoid adding full section spacing again when nested. */
+  .network-phases-editor, .network-phase-panel { gap: 16px; }
+  /* Phases on the left, a sticky live chart on the right; stacked when narrow. */
+  .load-profile-workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 24px; }
+  .load-profile-live { position: sticky; top: 16px; min-width: 0; }
+  .load-profile-live .input-load-card { margin: 0; }
+  /* The chart scales with its column instead of scrolling sideways. */
+  .load-profile-live .chart-wrap { overflow: hidden; padding: 8px 12px 12px; }
+  .load-profile-live .chart-wrap svg { width: 100%; min-width: 0; max-width: 100%; height: auto; }
+
+  @container (max-width: 760px) {
+    .load-profile-workspace { grid-template-columns: minmax(0, 1fr); }
+    .load-profile-live { position: static; }
+  }
+}

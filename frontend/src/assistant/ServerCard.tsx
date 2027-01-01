@@ -1,3 +1,4 @@
+import {ExplainedError} from '../errors/ExplainedError'
 import {gib, type AIServer} from './settings'
 
 type Step = AIServer['steps'][number]
@@ -20,7 +21,7 @@ export function ServerCard({server, model, enabled, busy, onEnable, onRetry, onD
       <div><dt>Model</dt><dd>{model}</dd></div>
     </dl>
     {server.status === 'preparing' && <ol className="assistant-steps" aria-label="Setup progress">{server.steps.map(step => <SetupStep key={step.title} step={step} />)}</ol>}
-    {server.status === 'failed' && <p className="assistant-server-error" role="alert"><strong>The setup did not complete.</strong> {server.error || 'Open the infrastructure operations for details.'} Retry to set it up again with the same settings, or delete it and create it with another size.</p>}
+    {server.status === 'failed' && <div className="assistant-server-error" role="alert"><strong>The setup did not complete.</strong><ExplainedError message={server.error || 'Open the infrastructure operations for details.'} /><p>Retry to set it up again with the same settings, or delete it and create it with another size.</p></div>}
     <ul className="assistant-protections" aria-label="Protections">
       <li>Reachable only from KubePhos</li>
       <li>TLS with a pinned certificate</li>

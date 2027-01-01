@@ -1,3 +1,5 @@
+import {ExplainedError} from '../errors/ExplainedError'
+import {explainError} from '../errors/explainError'
 import {createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type PropsWithChildren, type SetStateAction} from 'react'
 import {createPortal} from 'react-dom'
 import {ActionIcon} from './ActionIcon'
@@ -110,7 +112,7 @@ export function ToastRegion({items, dismiss}: {items: ToastMessage[]; dismiss: (
   return createPortal(<div ref={reference} popover={typeof HTMLElement.prototype.showPopover === 'function' ? 'manual' : undefined} className="toast-region" role="region" aria-label="Notifications">
     {items.map(item => {
       let timing = timings.current.get(item.id)
-      if (!timing) {timing = {remaining: item.error ? 4000 : 3000}; timings.current.set(item.id, timing)}
+      if (!timing) {timing = {remaining: !item.error ? 3000 : explainError(item.message) ? 12000 : 4000}; timings.current.set(item.id, timing)}
       return <Toast key={item.id} item={item} dismiss={dismiss} timing={timing} />
     })}
   </div>, host)
@@ -129,7 +131,7 @@ function Toast({item, dismiss, timing}: {item: ToastMessage; dismiss: (id: numbe
     }
   }, [dismiss, item.id, hovered, focused, timing])
   return <div className={`toast ${item.kind ?? (item.error ? 'error' : 'success')}`} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} onFocus={() => setFocused(true)} onBlur={event => {if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false)}}>
-    <span className="toast-message" role={item.error ? 'alert' : 'status'}>{item.message}</span>
+    <div className="toast-message" role={item.error ? 'alert' : 'status'}>{item.error ? <ExplainedError message={item.message} /> : item.message}</div>
     <button type="button" className="icon-button" aria-label="Dismiss notification" onClick={() => dismiss(item.id)}><ActionIcon name="close" /></button>
   </div>
 }

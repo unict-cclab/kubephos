@@ -1,321 +1,434 @@
-/*
- * Application chrome and page compositions: grouped sidebar, page headings,
- * the overview home and the application catalog. Loaded in the `shell`
- * cascade layer, after `components`, so contextual rules here can adapt
- * shared components.
- */
+/* The frame of the application: sidebar, page headings, command palette. */
 
-/* Canvas ------------------------------------------------------------------ */
+@layer base {
+  .page-content { min-width: 0; }
+  .section-heading h2, .modal h2 { margin: 3px 0 0; letter-spacing: -.035em; }
+  .theme-toggle { display: grid; place-items: center; cursor: pointer; }
+  .eyebrow { margin: 0; }
+  .view { display: none; min-width: 0; max-width: 100%; }
+  .view.active { display: block; min-width: 0; }
+  .section-heading { display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
+  .section-heading > div:first-child:has(.section-icon) {
+    grid-template-columns: 40px minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    align-items: center;
+    column-gap: 14px;
+  }
+  .section-icon {
+    width: 40px;
+    height: 40px;
+    grid-column: 1;
+    grid-row: 1 / 3;
+    place-items: center;
+    border-radius: 8px;
+    background: white;
+    color: var(--primary);
+  }
+  .section-icon svg { width: 22px; height: 22px; }
+  .section-heading > div:first-child:has(.section-icon) h2 { grid-column: 2; grid-row: 1; }
+  .section-heading > div:first-child:has(.section-icon) .section-copy { grid-column: 2; grid-row: 2; }
+  .section-heading .section-copy { margin-top: 4px; }
+  .signed-user { min-height: 32px; overflow: hidden; line-height: 1; text-overflow: ellipsis; white-space: nowrap; }
+  :root[data-theme="dark"] .section-icon,
+  :root[data-theme="dark"] .resource-action,
+  :root[data-theme="dark"] input,
+  :root[data-theme="dark"] textarea,
+  :root[data-theme="dark"] select,
+  :root[data-theme="dark"] .chart-export-actions button,
+  :root[data-theme="dark"] .statistics-card,
+  :root[data-theme="dark"] .timeline-card,
+  :root[data-theme="dark"] .details-summary > div,
+  :root[data-theme="dark"] .input-data-field,
+  :root[data-theme="dark"] .copy-value,
+  :root[data-theme="dark"] .managed-identities > div,
+  :root[data-theme="dark"] .no-login,
+  :root[data-theme="dark"] .execution-graph-marker,
+  :root[data-theme="dark"] .execution-graph-inspector {
+    background: var(--surface);
+  }
+  .section-copy { margin: 5px 0 0; color: var(--muted-foreground); font-size: 13px; line-height: 1.6; font-weight: 400; max-width: 640px; }
 
-/* A stable scrollbar gutter keeps pages from shifting as their content grows. */
-html { scrollbar-gutter: stable; }
+  @media (max-width: 720px) {
+    /* Title and actions share the row while they fit, then the actions wrap below. */
+    .section-heading { flex-wrap: wrap; }
+  }
 
-/* The frame tone sits behind the raised page sheet. */
-body {
-  background: var(--background);
-  text-rendering: optimizeLegibility;
-}
-::selection { background: var(--foreground); color: var(--background); }
-
-/* Sidebar ----------------------------------------------------------------- */
-
-.app-shell { display: grid; grid-template-columns: var(--sidebar-width) minmax(0, 1fr); min-height: 100vh; }
-
-.app-sidebar {
-  position: sticky;
-  top: 0;
-  z-index: 20;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  height: 100vh;
-  padding: 16px 12px 12px;
-  background: transparent;
-}
-.app-sidebar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.app-sidebar-body { display: flex; flex: 1; flex-direction: column; gap: 16px; min-height: 0; }
-
-.app-brand { display: flex; align-items: center; gap: 10px; padding: 4px 6px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--foreground); cursor: pointer; }
-.app-brand strong { font-size: 17px; font-weight: 650; letter-spacing: -.045em; }
-.brand-mark { display: grid; width: 26px; height: 26px; place-items: center; border-radius: 7px; background: var(--primary); color: var(--primary-foreground); font-size: 14px; font-weight: 700; box-shadow: none; }
-.app-nav-toggle { display: none; }
-
-/* Quick jump: opens the command palette, also reachable with Ctrl/⌘ K. */
-.app-jump {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 36px;
-  padding: 0 8px 0 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--card);
-  color: var(--muted-foreground);
-  font: 500 13px/1 var(--font-sans);
-  cursor: pointer;
-  transition: border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
-}
-.app-jump:hover { border-color: var(--field-border); color: var(--foreground); }
-.app-jump kbd { margin-left: auto; }
-@media (hover: none) { .app-jump kbd { display: none; } }
-
-/* Direct destinations and collapsible groups share one row style; only the
-   group of the current page stays open, so the list fits the viewport. */
-.app-nav { display: flex; flex: 1; flex-direction: column; gap: 6px; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
-.app-nav-section { display: grid; gap: 4px; }
-.app-nav-link { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 38px; padding: 8px 10px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted-foreground); text-align: left; font-size: 14px; font-weight: 500; cursor: pointer; }
-.app-nav-link > svg { width: 18px; height: 18px; flex: 0 0 18px; }
-.app-nav-link:hover { background: var(--accent); color: var(--foreground); }
-.app-nav-link.active { background: var(--card); color: var(--foreground); box-shadow: inset 0 0 0 1px var(--border); }
-.app-nav-section-link { min-height: 42px; }
-.app-nav-section-link > span { flex: 1; }
-.app-nav-link > .app-nav-chevron { width: 16px; height: 16px; flex-basis: 16px; }
-.app-nav-chevron.expanded { transform: rotate(90deg); }
-.app-nav-pages { display: grid; gap: 4px; margin: 0 0 6px 18px; padding-left: 12px; border-left: 1px solid var(--border); }
-.app-nav-pages[hidden] { display: none; }
-.app-nav-pages .app-nav-link { min-height: 36px; font-size: 13px; }
-
-/* Collapsed sidebar: an icon rail that leaves the width to the page. Labels stay
-   available as tooltips and to assistive technology through aria-label/title. */
-.app-nav-collapse { width: 32px; height: 32px; min-height: 32px; flex: 0 0 32px; color: var(--muted-foreground); }
-@media (min-width: 721px) {
-  .app-shell { transition: grid-template-columns var(--duration-base) var(--ease-out); }
-  .app-shell.is-nav-collapsed { grid-template-columns: var(--sidebar-collapsed-width) minmax(0, 1fr); }
-  .is-nav-collapsed .app-sidebar { padding-inline: 10px; }
-  .is-nav-collapsed .app-sidebar-head { flex-direction: column; }
-  .is-nav-collapsed .app-brand { padding: 4px; }
-  .is-nav-collapsed :is(.app-brand strong, .app-jump > span, .app-jump kbd, .app-nav-section-link > span:not(.app-nav-badge), .app-nav-chevron, .app-version, .account-identity) { display: none; }
-  .is-nav-collapsed :is(.app-jump, .app-nav-link) { position: relative; justify-content: center; padding-inline: 0; }
-  .is-nav-collapsed .app-nav-section.is-current > .app-nav-section-link { background: var(--card); color: var(--foreground); box-shadow: inset 0 0 0 1px var(--border); }
-  .is-nav-collapsed .app-nav-badge { position: absolute; top: 2px; right: 2px; min-width: 16px; padding: 0 4px; font-size: 10px; line-height: 16px; }
-  .is-nav-collapsed .app-account { flex-direction: column; padding: 6px; }
-  .is-nav-collapsed .account-menu-panel { right: auto; width: 220px; }
+  @media print {
+    .view { display: none !important; }
+    .view.active { display: block !important; }
+  }
 }
 
-/* Account: a quiet identity card, with the running version anchored above it. */
-.app-version { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; margin: 0 0 12px; padding: 0 4px; color: var(--muted-foreground); font: 400 13px/1.5 var(--font-sans); }
-.app-version strong { color: var(--foreground); font-weight: 600; overflow-wrap: anywhere; }
-.app-account { display: flex; align-items: center; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); color: var(--foreground); }
-/* max-width lifts the legacy 160 px cap: on phones the panel is wider and the settings
-   button must stay at the right edge. */
-.signed-user { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; max-width: none; color: inherit; font-size: 13px; font-weight: 550; }
-.signed-user-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.account-identity { display: grid; gap: 3px; min-width: 0; }
-.account-role { color: var(--muted-foreground); font-size: 12px; font-weight: 400; }
-.app-account .icon-button { width: 32px; height: 32px; min-height: 32px; flex-basis: 32px; }
-
-/* Account menu: opens upward from the account bar. */
-.account-menu { position: relative; }
-.account-menu-panel {
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + 8px);
-  left: 0;
-  z-index: 30;
-  display: grid;
-  gap: 2px;
-  padding: 6px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--popover);
-  box-shadow: var(--shadow-md);
-}
-.account-menu-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 36px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--foreground);
-  font: 500 14px/1 var(--font-sans);
-  text-align: left;
-  text-decoration: none;
-  cursor: pointer;
-}
-.account-menu-item > span:first-of-type { flex: 1; }
-.account-menu-item .action-icon { color: var(--muted-foreground); }
-.account-menu-item:hover:not(:disabled) { background: var(--muted); }
-.account-menu-item:disabled { opacity: .5; cursor: default; }
-.account-menu-sign-out { color: var(--error-foreground); }
-.account-menu-sign-out .action-icon { color: inherit; }
-
-/* Theme switch drawn inside its menu item; the item carries aria-pressed. */
-.account-menu-switch { position: relative; width: 28px; height: 16px; flex: 0 0 28px; border-radius: var(--radius-full); background: var(--input); transition: background-color var(--duration-fast) var(--ease-out); }
-.account-menu-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--card); box-shadow: var(--shadow-sm); transition: transform var(--duration-fast) var(--ease-out); }
-[aria-pressed="true"] > .account-menu-switch { background: var(--foreground); }
-[aria-pressed="true"] > .account-menu-switch::after { transform: translateX(12px); }
-
-
-
-/* Page -------------------------------------------------------------------- */
-
-/* Pages sit on a sheet raised from the frame; the footer stays at its bottom. */
-.app-main {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: calc(100vh - var(--frame-gap) * 2);
-  margin: var(--frame-gap) var(--frame-gap) var(--frame-gap) 0;
-  border-radius: var(--radius-lg);
-  background: var(--sheet);
-  box-shadow: var(--shadow-sheet);
-}
-.page-content { flex: 1; width: 100%; max-width: var(--content-width); margin: 0 auto; padding: 48px 40px 96px; }
-
-.section-heading { gap: 24px; margin: 0 0 28px; }
-.section-heading h2,
-.detail-page-heading h2,
-.results-heading h2,
-.editor-page-header h2 {
-  font-size: clamp(24px, 2.4vw, 32px);
-  font-weight: var(--font-weight-title);
-  letter-spacing: var(--tracking-tight);
-  line-height: 1.2;
-}
-.resource-list-heading { margin-bottom: 24px; }
-
-/* Headings speak for themselves: decorative section icons are not shown. */
-.section-heading > div:first-child:has(.section-icon) { display: block; }
-.section-icon { display: none; }
-
-.eyebrow { color: var(--muted-foreground); font-size: 12px; font-weight: 550; letter-spacing: .06em; text-transform: uppercase; }
-
-/* Signature heading: mono eyebrow with a square mark, title, one-line purpose. */
-.page-eyebrow { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; color: var(--muted-foreground); font: 500 12px/1 var(--font-mono); letter-spacing: .06em; text-transform: uppercase; }
-.page-eyebrow::before { content: ""; width: 6px; height: 6px; border-radius: 1.5px; background: var(--foreground); }
-.page-description { max-width: 640px; margin: 10px 0 0; color: var(--muted-foreground); font-size: 15px; line-height: 1.5; }
-
-/* Technical figures read as instrument output. */
-:is(.stat-value, .activity-meta time, .setup-journey-head span, .list-toolbar > span, .resource-tabs button span) { font-family: var(--font-mono); }
-
-/* Overview ---------------------------------------------------------------- */
-
-/* What to do next on the left, what happened on the right. */
-.overview { display: grid; grid-template-columns: minmax(0, 1fr) 340px; align-items: start; gap: 56px; }
-.overview-main { min-width: 0; }
-.overview-main > :last-child { margin-bottom: 0; }
-
-.overview-activity { position: sticky; top: 48px; min-width: 0; padding-left: 32px; border-left: 1px solid var(--border); }
-.overview-activity h2 { margin: 6px 0 20px; color: var(--muted-foreground); font-size: 12px; font-weight: 550; letter-spacing: .06em; text-transform: uppercase; }
-
-/* A vertical rule threads the events; each dot marks one. */
-.activity-feed { position: relative; display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
-.activity-feed::before { content: ""; position: absolute; inset: 14px auto 14px 5px; width: 1px; background: var(--border); }
-.activity-item {
-  position: relative;
-  display: grid;
-  gap: 8px;
-  width: 100%;
-  padding: 10px 10px 10px 28px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--foreground);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-out);
-}
-.activity-item::before { content: ""; position: absolute; top: 16px; left: 1px; width: 9px; height: 9px; border: 2px solid var(--background); border-radius: 50%; background: var(--field-border); box-sizing: border-box; box-shadow: 0 0 0 1px var(--field-border); }
-.activity-feed li:first-child .activity-item::before { background: var(--foreground); box-shadow: 0 0 0 1px var(--foreground); }
-.activity-item:hover { background: var(--muted); }
-.activity-copy { display: grid; gap: 2px; min-width: 0; }
-.activity-copy strong { font-size: 14px; font-weight: 550; }
-.activity-copy span { overflow: hidden; color: var(--muted-foreground); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
-.activity-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--muted-foreground); font-size: 12px; }
-.overview-activity .empty-state { padding: 0; border: 0; background: transparent; text-align: left; }
-
-.overview-greeting { margin: 0 0 40px; }
-.overview-greeting h2 { margin: 0; font-size: clamp(30px, 3.2vw, 44px); font-weight: 650; letter-spacing: -.05em; line-height: 1.1; }
-.overview-greeting p { margin: 14px 0 0; color: var(--muted-foreground); font-size: 16px; }
-
-.setup-journey { margin-bottom: 48px; padding: 6px; border: 1px solid var(--border); border-radius: var(--radius-lg); }
-.setup-journey-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; padding: 14px 14px 10px; }
-.setup-journey-head h3 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
-.setup-journey-head span { color: var(--muted-foreground); font-size: 13px; font-variant-numeric: tabular-nums; }
-.setup-journey-steps { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
-
-.setup-step { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 12px 14px; border-radius: var(--radius-md); }
-.setup-step-marker { display: grid; width: 28px; height: 28px; place-items: center; border: 1px solid var(--input); border-radius: 50%; color: var(--muted-foreground); font-size: 13px; font-weight: 550; font-variant-numeric: tabular-nums; }
-.setup-step-marker .action-icon { width: 14px; height: 14px; }
-.setup-step-copy { display: grid; gap: 2px; min-width: 0; }
-.setup-step-copy strong { font-size: 14px; font-weight: 550; }
-.setup-step-copy span { color: var(--muted-foreground); font-size: 13px; }
-.setup-step-state { color: var(--muted-foreground); font-size: 13px; }
-
-.setup-step.is-done .setup-step-marker { border-color: var(--foreground); color: var(--foreground); }
-.setup-step.is-done .setup-step-copy strong { color: var(--muted-foreground); font-weight: 500; text-decoration: line-through; text-decoration-color: var(--input); }
-.setup-step.is-current { background: var(--muted); }
-.setup-step.is-current .setup-step-marker { border-color: var(--primary); background: var(--primary); color: var(--primary-foreground); }
-
-/* Stats read as one strip of figures divided by hairlines. */
-.stats-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; margin: 0 0 56px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-lg); }
-.stat-card {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 16px;
-  min-height: 0;
-  padding: 20px 22px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--foreground);
-  font: inherit;
-  text-align: left;
-  box-shadow: none;
-  cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-out);
-}
-.stat-card + .stat-card { border-left: 1px solid var(--border); }
-.stat-card:hover { background: var(--muted); }
-.stat-card:focus-visible { outline-offset: -2px; }
-.stat-card .stat-label { color: var(--muted-foreground); font-size: 13px; font-weight: 500; }
-.stat-card .stat-arrow { color: var(--muted-foreground); opacity: 0; transition: opacity var(--duration-base) var(--ease-out), transform var(--duration-base) var(--ease-out); }
-.stat-card:hover .stat-arrow { color: var(--foreground); opacity: 1; }
-.stat-card .stat-value { grid-column: 1 / -1; margin: 0; font-size: 40px; font-weight: 600; letter-spacing: -.05em; line-height: 1; font-variant-numeric: tabular-nums; }
-
-@media (max-width: 1100px) {
-  .overview { grid-template-columns: minmax(0, 1fr); gap: 48px; }
-  .overview-activity { position: static; padding-left: 0; border-left: 0; }
-  .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .stat-card:nth-child(3) { border-left: 0; }
-  .stat-card:nth-child(n + 3) { border-top: 1px solid var(--border); }
+@layer screens {
+  @media screen {
+    .page-content.has-editor-page > :not(.editor-page) { display: none; }
+    .section-heading h2 { margin: 0; }
+    .section-heading > div:first-child:has(.section-icon) { grid-template-columns: 36px minmax(0, 1fr); column-gap: 12px; }
+    .section-icon { width: 36px; height: 36px; grid-row: 1; align-self: center; }
+    .section-icon svg { display: block; width: 20px; height: 20px; }
+    .section-heading > div:first-child:has(.section-icon) .section-copy { margin: 6px 0 0; }
+  }
 }
 
-/* Phones: the sidebar collapses into a top bar whose body opens as a sheet. */
-@media (max-width: 720px) {
-  /* The bar takes the height it needs and the page the rest: on a short page (an empty list)
-     the extra height used to be shared with the bar, which grew a large grey band. */
-  .app-shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .app-sidebar { height: auto; max-height: 100vh; padding: 10px 16px; border-bottom: 1px solid var(--sidebar-border); background: var(--background); }
-  .app-main { min-height: 0; margin: 0; border-radius: 0; box-shadow: none; }
-  .app-nav-toggle { display: inline-flex; }
-  .app-nav-collapse { display: none; }
-  .app-sidebar-body { display: none; overflow-y: auto; padding-bottom: 6px; }
-  .app-sidebar-body.is-open { display: flex; }
-  .app-nav { flex: none; overflow: visible; }
-  .page-content { padding: 32px 16px 72px; }
-  /* Key numbers stay a 2 × 2 grid, a little smaller. */
-  .stat-card { padding: 16px; }
-  .stat-card .stat-value { font-size: 32px; }
-  /* Section tabs wrap onto a second line rather than run off the edge. */
-  .resource-tabs { display: flex; flex-wrap: wrap; row-gap: 4px; overflow: visible; }
-  /* Short states stay on the step row; the current action wraps below the copy. */
-  .setup-step > .button { grid-column: 2 / -1; justify-self: start; }
+@layer components {
+  /* Views and notifications appear without entrance motion. */
+  .view, .toast { animation: none; }
+  .theme-toggle svg { width: 17px; height: 17px; }
+  .app-nav-link > .beta-badge { margin-left: auto; }
+  .app-nav-badge {
+    min-width: 20px;
+    margin-left: auto;
+    padding: 1px 7px;
+    border-radius: var(--radius-full);
+    background: var(--primary);
+    color: var(--primary-foreground);
+    font: 600 11px/18px var(--font-mono);
+    text-align: center;
+  }
+  kbd {
+    padding: 1px 6px;
+    border: 1px solid var(--input);
+    border-radius: 5px;
+    background: var(--card);
+    color: var(--muted-foreground);
+    font: 500 11px/18px var(--font-mono);
+  }
+  .command-palette { width: min(560px, calc(100vw - 32px)); max-height: min(480px, calc(100vh - 32px)); margin: 14vh auto auto; padding: 0; overflow: hidden; }
+  .command-palette[open] { display: flex; flex-direction: column; max-height: min(480px, 72svh); }
+  /* The search is a single header, rather than a nested form box. */
+  .command-palette-search {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 10px;
+    min-height: 56px;
+    padding: 8px 16px;
+    border-bottom: 1px solid var(--border);
+    color: var(--muted-foreground);
+  }
+  .command-palette-search:focus-within { border-bottom-color: var(--ring); }
+  .command-palette-search > :is(.action-icon, kbd) { flex: none; }
+  .command-palette-search input, .command-palette-search input:hover:not(:disabled):not(:focus), .command-palette-search input:focus {
+    flex: 1 1 0;
+    width: 0;
+    min-width: 0;
+    height: 40px;
+    min-height: 40px;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    color: var(--foreground);
+    font-size: 16px;
+  }
+  .command-palette [role="listbox"] {
+    display: grid;
+    gap: 2px;
+    min-height: 0;
+    margin: 0;
+    padding: 6px;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+    list-style: none;
+  }
+  .command-palette [role="listbox"]:empty { display: none; }
+  .command-palette li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 12px;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+  }
+  .command-palette li strong { font-size: 14px; font-weight: 550; }
+  .command-palette li span { grid-column: 1; color: var(--muted-foreground); font-size: 13px; }
+  .command-palette li .action-icon {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    align-self: center;
+    opacity: 0;
+    transition: opacity var(--duration-fast) var(--ease-out);
+  }
+  .command-palette li[aria-selected="true"] { background: var(--muted); }
+  .command-palette li[aria-selected="true"] .action-icon { opacity: 1; }
+  .command-palette-empty { margin: 0; padding: 32px 16px; color: var(--muted-foreground); font-size: 14px; text-align: center; }
 }
 
-@media print {
-  .app-shell { display: block; }
-  .app-sidebar { display: none; }
-}
+@layer shell {
+  .app-shell { display: grid; grid-template-columns: var(--sidebar-width) minmax(0, 1fr); min-height: 100vh; }
+  .app-sidebar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    height: 100vh;
+    padding: 16px 12px 12px;
+    background: transparent;
+  }
+  .app-sidebar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .app-sidebar-body { display: flex; flex: 1; flex-direction: column; gap: 16px; min-height: 0; }
+  .app-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 4px 6px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--foreground);
+    cursor: pointer;
+  }
+  .app-brand strong { font-size: 17px; font-weight: 650; letter-spacing: -.045em; }
+  .brand-mark {
+    display: grid;
+    width: 26px;
+    height: 26px;
+    place-items: center;
+    border-radius: 7px;
+    background: var(--primary);
+    color: var(--primary-foreground);
+    font-size: 14px;
+    font-weight: 700;
+    box-shadow: none;
+  }
+  .app-nav-toggle { display: none; }
+  /* Quick jump: opens the command palette, also reachable with Ctrl/⌘ K. */
+  .app-jump {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 36px;
+    padding: 0 8px 0 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--card);
+    color: var(--muted-foreground);
+    font: 500 13px/1 var(--font-sans);
+    cursor: pointer;
+    transition: border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+  }
+  .app-jump:hover { border-color: var(--field-border); color: var(--foreground); }
+  .app-jump kbd { margin-left: auto; }
+  /* Direct destinations and collapsible groups share one row style; only the
+     group of the current page stays open, so the list fits the viewport. */
+  .app-nav {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 6px;
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+  .app-nav-section { display: grid; gap: 4px; }
+  .app-nav-link {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 38px;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--muted-foreground);
+    text-align: left;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .app-nav-link > svg { width: 18px; height: 18px; flex: 0 0 18px; }
+  .app-nav-link:hover { background: var(--accent); color: var(--foreground); }
+  .app-nav-link.active { background: var(--card); color: var(--foreground); box-shadow: inset 0 0 0 1px var(--border); }
+  .app-nav-section-link { min-height: 42px; }
+  .app-nav-section-link > span { flex: 1; }
+  .app-nav-link > .app-nav-chevron { width: 16px; height: 16px; flex-basis: 16px; }
+  .app-nav-chevron.expanded { transform: rotate(90deg); }
+  .app-nav-pages { display: grid; gap: 4px; margin: 0 0 6px 18px; padding-left: 12px; border-left: 1px solid var(--border); }
+  .app-nav-pages[hidden] { display: none; }
+  .app-nav-pages .app-nav-link { min-height: 36px; font-size: 13px; }
+  /* Collapsed sidebar: an icon rail that leaves the width to the page. Labels stay
+     available as tooltips and to assistive technology through aria-label/title. */
+  .app-nav-collapse { width: 32px; height: 32px; min-height: 32px; flex: 0 0 32px; color: var(--muted-foreground); }
+  /* Account: a quiet identity card, with the running version anchored above it. */
+  .app-version {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 0 0 12px;
+    padding: 0 4px;
+    color: var(--muted-foreground);
+    font: 400 13px/1.5 var(--font-sans);
+  }
+  .app-version strong { color: var(--foreground); font-weight: 600; overflow-wrap: anywhere; }
+  .app-account {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--card);
+    color: var(--foreground);
+  }
+  /* max-width lifts the legacy 160 px cap: on phones the panel is wider and the settings
+     button must stay at the right edge. */
+  .signed-user { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; max-width: none; color: inherit; font-size: 13px; font-weight: 550; }
+  .signed-user-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .account-identity { display: grid; gap: 3px; min-width: 0; }
+  .account-role { color: var(--muted-foreground); font-size: 12px; font-weight: 400; }
+  .app-account .icon-button { width: 32px; height: 32px; min-height: 32px; flex-basis: 32px; }
+  /* Account menu: opens upward from the account bar. */
+  .account-menu { position: relative; }
+  .account-menu-panel {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 8px);
+    left: 0;
+    z-index: 30;
+    display: grid;
+    gap: 2px;
+    padding: 6px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--popover);
+    box-shadow: var(--shadow-md);
+  }
+  .account-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 36px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--foreground);
+    font: 500 14px/1 var(--font-sans);
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+  }
+  .account-menu-item > span:first-of-type { flex: 1; }
+  .account-menu-item .action-icon { color: var(--muted-foreground); }
+  .account-menu-item:hover:not(:disabled) { background: var(--muted); }
+  .account-menu-item:disabled { opacity: .5; cursor: default; }
+  .account-menu-sign-out { color: var(--error-foreground); }
+  .account-menu-sign-out .action-icon { color: inherit; }
+  /* Theme switch drawn inside its menu item; the item carries aria-pressed. */
+  .account-menu-switch {
+    position: relative;
+    width: 28px;
+    height: 16px;
+    flex: 0 0 28px;
+    border-radius: var(--radius-full);
+    background: var(--input);
+    transition: background-color var(--duration-fast) var(--ease-out);
+  }
+  .account-menu-switch::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--card);
+    box-shadow: var(--shadow-sm);
+    transition: transform var(--duration-fast) var(--ease-out);
+  }
+  [aria-pressed="true"] > .account-menu-switch { background: var(--foreground); }
+  [aria-pressed="true"] > .account-menu-switch::after { transform: translateX(12px); }
+  /* Pages sit on a sheet raised from the frame; the footer stays at its bottom. */
+  .app-main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: calc(100vh - var(--frame-gap) * 2);
+    margin: var(--frame-gap) var(--frame-gap) var(--frame-gap) 0;
+    border-radius: var(--radius-lg);
+    background: var(--sheet);
+    box-shadow: var(--shadow-sheet);
+  }
+  .page-content { flex: 1; width: 100%; max-width: var(--content-width); margin: 0 auto; padding: 48px 40px 96px; }
+  .section-heading { gap: 24px; margin: 0 0 28px; }
+  .section-heading h2, .detail-page-heading h2, .results-heading h2, .editor-page-header h2 {
+    font-size: clamp(24px, 2.4vw, 32px);
+    font-weight: var(--font-weight-title);
+    letter-spacing: var(--tracking-tight);
+    line-height: 1.2;
+  }
 
-/* Shared back-to-title spacing follows the configuration detail header. */
-.page-header { display: grid; gap: 32px; min-width: 0; margin-bottom: 24px; }
-.detail-page > .page-header { margin-bottom: 0; }
-.page-header .detail-return { margin: 0; }
-.page-header > :is(.detail-page-heading, .results-heading, .section-heading) { margin: 0; align-items: start; }
-.page-header h2 { min-width: 0; margin: 0; white-space: normal; overflow-wrap: anywhere; }
+  @media (hover: none) {
+    .app-jump kbd { display: none; }
+  }
+
+  @media (min-width: 721px) {
+    .app-shell { transition: grid-template-columns var(--duration-base) var(--ease-out); }
+    .app-shell.is-nav-collapsed { grid-template-columns: var(--sidebar-collapsed-width) minmax(0, 1fr); }
+    .is-nav-collapsed .app-sidebar { padding-inline: 10px; }
+    .is-nav-collapsed .app-sidebar-head { flex-direction: column; }
+    .is-nav-collapsed .app-brand { padding: 4px; }
+    .is-nav-collapsed :is(.app-brand strong, .app-jump > span, .app-jump kbd, .app-nav-section-link > span:not(.app-nav-badge), .app-nav-chevron, .app-version, .account-identity) {
+      display: none;
+    }
+    .is-nav-collapsed :is(.app-jump, .app-nav-link) { position: relative; justify-content: center; padding-inline: 0; }
+    .is-nav-collapsed .app-nav-section.is-current > .app-nav-section-link {
+      background: var(--card);
+      color: var(--foreground);
+      box-shadow: inset 0 0 0 1px var(--border);
+    }
+    .is-nav-collapsed .app-nav-badge { position: absolute; top: 2px; right: 2px; min-width: 16px; padding: 0 4px; font-size: 10px; line-height: 16px; }
+    .is-nav-collapsed .app-account { flex-direction: column; padding: 6px; }
+    .is-nav-collapsed .account-menu-panel { right: auto; width: 220px; }
+  }
+
+  /* Headings speak for themselves: decorative section icons are not shown. */
+  .section-heading > div:first-child:has(.section-icon) { display: block; }
+  .section-icon { display: none; }
+  .eyebrow { color: var(--muted-foreground); font-size: 12px; font-weight: 550; letter-spacing: .06em; text-transform: uppercase; }
+  /* Signature heading: mono eyebrow with a square mark, title, one-line purpose. */
+  .page-eyebrow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 12px;
+    color: var(--muted-foreground);
+    font: 500 12px/1 var(--font-mono);
+    letter-spacing: .06em;
+    text-transform: uppercase;
+  }
+  .page-eyebrow::before { content: ""; width: 6px; height: 6px; border-radius: 1.5px; background: var(--foreground); }
+  /* Shared back-to-title spacing follows the configuration detail header. */
+  .page-header { display: grid; gap: 32px; min-width: 0; margin-bottom: 24px; }
+  .page-header .detail-return { margin: 0; }
+  .page-header > :is(.detail-page-heading, .results-heading, .section-heading) { margin: 0; align-items: start; }
+  .page-header h2 { min-width: 0; margin: 0; white-space: normal; overflow-wrap: anywhere; }
+
+  @media (max-width: 720px) {
+    /* Phones: the sidebar collapses into a top bar whose body opens as a sheet. */
+    /* The bar takes the height it needs and the page the rest: on a short page (an empty list)
+       the extra height used to be shared with the bar, which grew a large grey band. */
+    .app-shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+    .app-sidebar { height: auto; max-height: 100vh; padding: 10px 16px; border-bottom: 1px solid var(--sidebar-border); background: var(--background); }
+    .app-main { min-height: 0; margin: 0; border-radius: 0; box-shadow: none; }
+    .app-nav-toggle { display: inline-flex; }
+    .app-nav-collapse { display: none; }
+    .app-sidebar-body { display: none; overflow-y: auto; padding-bottom: 6px; }
+    .app-sidebar-body.is-open { display: flex; }
+    .app-nav { flex: none; overflow: visible; }
+    .page-content { padding: 32px 16px 72px; }
+  }
+
+  @media print {
+    .app-shell { display: block; }
+    .app-sidebar { display: none; }
+  }
+}

@@ -1,0 +1,162 @@
+/* Services, replicas and strategy targets. */
+
+@layer base {
+  .strategy-config-editor { min-height: 360px; font-family: var(--font-mono); font-size: 13px; line-height: 1.5; }
+  .runtime-log-panel .operation-section-heading { align-items: flex-start; }
+  .runtime-log-panel .operation-section-heading small {
+    display: block;
+    max-width: 540px;
+    margin-top: 4px;
+    overflow: hidden;
+    color: var(--muted-foreground);
+    font-size: 11px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .runtime-log-panel .log-console { min-height: 150px; max-height: 280px; }
+  .runtime-log-line { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .autoscaler-target-editor { margin-top: 13px; border-top: 1px solid var(--line); padding-top: 13px; }
+  .initial-replica-editor { margin-top: 12px; }
+  .initial-replica-editor > label { max-width: 240px; }
+  .replica-override-value {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 0 auto !important;
+    color: var(--muted-foreground);
+    font-size: 12px !important;
+  }
+  .replica-override-value input { width: 84px; padding: 8px; }
+  .target-editor-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 15px; }
+  .target-editor-heading strong, .target-editor-heading p { display: block; }
+  .target-editor-heading strong { font-size: 12px; }
+  .target-editor-heading p { margin: 3px 0 0; color: var(--muted-foreground); font-size: 12px; }
+  .target-editor-heading > span { border-radius: 999px; padding: 5px 8px; background: var(--muted); color: var(--primary); font-size: 12px; font-weight: 600; }
+  .strategy-target-editor > summary.target-editor-heading { display: grid; align-items: center; list-style: none; cursor: pointer; }
+  .strategy-target-editor > summary.target-editor-heading::-webkit-details-marker { display: none; }
+  .strategy-target-editor > summary.target-editor-heading::after {
+    width: 8px;
+    height: 8px;
+    border-right: 2px solid var(--muted-foreground);
+    border-bottom: 2px solid var(--muted-foreground);
+    content: "";
+    transform: rotate(45deg) translateY(-2px);
+    transition: transform .16s ease;
+  }
+  .strategy-target-editor[open] > summary.target-editor-heading::after { transform: rotate(225deg) translate(-2px, -2px); }
+  .target-editor-list { display: grid; gap: 7px; margin-top: 10px; }
+  .target-editor-list article { border: 1px solid var(--line); border-radius: 10px; padding: 10px 11px; background: var(--surface); opacity: .7; }
+  .target-editor-list article.enabled { border-color: var(--line); background: var(--surface); opacity: 1; }
+  .target-editor-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .target-editor-row .checkbox-field { margin: 0; }
+  .target-override-toggle { color: var(--muted-foreground); font-size: 12px !important; font-weight: 600 !important; }
+  .target-override-fields {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    margin-top: 10px;
+    border-top: 1px solid var(--line);
+    padding-top: 9px;
+  }
+  .target-override-fields label { margin: 0; color: var(--muted-foreground); font-size: 12px; }
+  .target-override-fields input, .target-override-fields textarea { padding: 8px; }
+  .target-override-fields label:has(textarea) { grid-column: 1 / -1; }
+  .effect-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
+  .effect-card { min-width: 0; border: 1px solid var(--line); border-radius: 11px; padding: 11px; background: var(--muted); opacity: .68; }
+  .effect-card.enabled { border-color: var(--line); background: var(--muted); opacity: 1; }
+  .effect-card > .checkbox-field { margin: 0; font-size: 12px; }
+  .effect-fields { display: grid; gap: 7px; margin-top: 9px; }
+  .effect-fields label { margin: 0; color: var(--muted-foreground); font-size: 12px; }
+  .effect-fields input { padding: 8px; }
+  .effect-fields input[readonly] { color: var(--muted-foreground); background: var(--muted); }
+  :root[data-theme="dark"] .target-editor-heading > span, :root[data-theme="dark"] .no-login > span { background: var(--muted); }
+  :root[data-theme="dark"] .effect-card { background: var(--muted); }
+  :root[data-theme="dark"] .effect-fields input[readonly] { background: var(--muted); color: var(--muted-foreground); }
+  .runtime-log-loading { display: flex; align-items: center; gap: 10px; padding: 16px 0; color: var(--muted-foreground); font-size: 13px; }
+  .service-resources { margin: 12px 0; padding: 16px; border: 1px solid var(--line); border-radius: 12px; }
+  .service-resource-grid { display: grid; grid-template-columns: minmax(60px, .5fr) minmax(0, 1fr) minmax(0, 1fr); gap: 10px 14px; margin: 12px 0; }
+  .service-resource-grid > .service-resource-input { margin: 0; min-width: 0; }
+  .service-resource-grid input { width: 100%; min-width: 0; }
+  .service-resources .target-editor-heading { margin-top: 20px; }
+  .service-resources .target-editor-list > article { padding: 12px; }
+
+  @media (max-width: 720px) {
+    .effect-grid { grid-template-columns: 1fr; }
+  }
+}
+
+@layer screens {
+  @media screen {
+    .service-resource-grid { gap: 12px 16px; margin: 16px 0; }
+    .service-resource-grid > strong { color: var(--foreground); font-size: 12px; font-weight: 600; }
+    .target-editor-heading { margin-top: 24px; padding-block: 12px; }
+    .target-editor-list { gap: 10px; }
+    .target-editor-list > article { padding: 14px 16px; border-color: var(--line); background: var(--surface); }
+    /* Autoscaler microservices read as one list of rows, not a stack of boxes. */
+    .autoscaler-target-editor:not(.strategy-target-editor) .target-editor-list { gap: 0; border-top: 1px solid var(--line); }
+    .autoscaler-target-editor:not(.strategy-target-editor) .target-editor-list > article {
+      padding: 10px 0;
+      border: 0;
+      border-bottom: 1px solid var(--line);
+      border-radius: 0;
+      background: transparent;
+    }
+    .autoscaler-target-editor:not(.strategy-target-editor) .target-override-fields { margin-top: 8px; padding-top: 0; border-top: 0; }
+    :root[data-theme="dark"] :is(.strategy-config-editor, .code-editor, textarea[spellcheck="false"]) {
+      color: var(--code-foreground);
+      border-color: var(--code-border);
+    }
+    :root[data-theme] .target-editor-heading > span, :root[data-theme] .no-login > span {
+      background: var(--success-background);
+      color: var(--success-foreground);
+    }
+    /* Shared editor groups: short controls, optional service overrides and balanced nested forms. */
+    .initial-replica-editor { margin: 0; padding: 0; border: 0; }
+    .initial-replica-editor .field-row > label { max-width: 200px; }
+    .initial-replica-editor .service-overrides { margin-top: 24px; }
+  }
+
+  @media screen and (max-width: 720px) {
+    .service-resource-grid { grid-template-columns: 52px minmax(0, 1fr) minmax(0, 1fr); gap: 12px 8px; }
+  }
+}
+
+@layer components {
+  .recommended-resources > :not(summary) { margin-block-start: 12px; }
+  /* Service resources: label, request and limit per row, aligned to the top. */
+  .service-resources .form-tab-panel > .form-stack { gap: 12px; }
+  .service-resources .service-resource-grid { margin-block: 0; }
+  .service-resource-grid { align-items: start; }
+  .service-resource-grid > :nth-child(3n + 1) { align-self: start; padding-top: 8px; }
+  .service-resource-grid > strong { align-self: start; }
+  .strategy-target-editor { min-width: 0; padding: 0; background: transparent; }
+  .strategy-target-editor > .target-editor-heading { min-width: 0; margin: 0; padding: 12px 16px; gap: 12px; grid-template-columns: minmax(0, 1fr) auto 12px; }
+  .strategy-target-editor > .target-editor-heading strong { min-width: 0; overflow-wrap: anywhere; }
+  .strategy-target-editor > .target-editor-heading::after { justify-self: center; }
+  .strategy-target-editor .target-editor-heading > span { padding: 0; background: transparent; color: var(--muted-foreground); font-weight: 400; }
+  .strategy-target-editor .target-editor-list { gap: 8px; margin: 0; padding: 8px 16px 16px; }
+  .strategy-target-editor .target-editor-list article { padding: 8px 12px; border: 1px solid var(--border); background: transparent; }
+  /* Application step: each section opens with one line saying what it is for. */
+  /* Replicas by service read as one list, with the inherited value in view. */
+  .replica-service-overrides .replica-list {
+    gap: 0;
+    margin: 0;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--card);
+  }
+  .replica-list > article {
+    min-height: 52px;
+    padding: 8px 16px;
+    border: 0;
+    border-bottom: 1px solid var(--table-rule);
+    border-radius: 0;
+    background: transparent;
+    opacity: 1;
+  }
+  .replica-list > article:last-child { border-bottom: 0; }
+  .replica-list > article.enabled { background: color-mix(in srgb, var(--muted) 45%, transparent); }
+  .replica-list .target-editor-row { min-height: 36px; }
+  .replica-inherited { color: var(--muted-foreground); font-size: 13px; }
+}

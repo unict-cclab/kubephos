@@ -1,0 +1,365 @@
+/* Resource lists and their toolbars. */
+
+@layer base {
+  .owner-filter { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--muted-foreground); font-size: 12px; font-weight: 500; }
+  .owner-filter span { white-space: nowrap; }
+  .owner-filter select { min-width: 150px; padding: 9px 32px 9px 10px; font-size: 12px; }
+  .owner-filter select:focus { outline-offset: 1px; }
+  .empty-state {
+    display: grid;
+    min-height: 180px;
+    place-items: center;
+    border: 1px dashed var(--line);
+    border-radius: 14px;
+    padding: 25px;
+    color: var(--muted-foreground);
+    text-align: center;
+    border-color: var(--line-strong);
+    background: var(--surface);
+    line-height: 1.6;
+  }
+  .empty-state strong { display: block; margin-bottom: 6px; }
+  .history-filters { display: flex; gap: 6px; margin: 0 0 15px; }
+  .history-filters button {
+    border: 1px solid transparent;
+    border-radius: 8px;
+    padding: 8px 12px;
+    background: transparent;
+    color: var(--muted-foreground);
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .history-filters button:hover { background: #eef0f8; }
+  .history-filters button.active { border-color: #dfe3f8; background: #eff1ff; color: var(--primary); }
+  .history-row-actions { display: flex; justify-content: flex-end; gap: 10px; }
+  .user-identity { display: grid; min-width: 0; gap: 4px; }
+  .user-identity strong, .user-identity small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .user-identity strong { color: var(--ink); font-size: 13px; }
+  .user-identity small { color: var(--muted-foreground); font-size: 12px; }
+  .user-role {
+    display: inline-flex;
+    align-items: center;
+    min-height: 25px;
+    border-radius: 999px;
+    padding: 3px 9px;
+    background: #eef1f4;
+    color: #596273;
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .user-role.admin { background: var(--accent); color: var(--primary); }
+  .user-cluster-count {
+    display: inline-grid;
+    min-width: 26px;
+    height: 26px;
+    place-items: center;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    color: var(--ink);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+  }
+  .empty-inline { color: var(--muted-foreground); font-size: 12px; display: inline-block; padding: 8px 0; }
+  :root[data-theme="dark"] .history-filters button:hover, :root[data-theme="dark"] .resource-action:hover { background: var(--accent); }
+  :root[data-theme="dark"] .user-role { background: var(--muted); color: var(--muted-foreground); }
+  :root[data-theme="dark"] .user-role.admin { background: var(--accent); color: var(--foreground); }
+  .resource-list-table-wrap { width: 100%; }
+  .resource-list-table { width: 100%; text-align: left; font-size: 13px; }
+  .resource-list-table th, .resource-list-table td { padding: 16px 20px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  .resource-list-table th { color: var(--muted-foreground); font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .resource-list-table th button { background: transparent; border: 0; padding: 0; cursor: pointer; }
+  .resource-list-table tbody tr:last-child td { border-bottom: 0; }
+  .resource-list-table h3 { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+  .resource-list-table small { display: block; color: var(--muted-foreground); font-size: 12px; margin-top: 5px; }
+  .resource-list-date { color: var(--muted-foreground); font-size: 12px; white-space: nowrap; }
+  .resource-list-table td:first-child { min-width: 180px; }
+  .resource-list-table .history-row-actions { white-space: nowrap; }
+  .empty-state > div { max-width: 460px; }
+  .list-toolbar { display: flex; align-items: center; gap: 16px; margin: 0 0 16px; }
+  .list-toolbar input {
+    width: min(100%, 360px);
+    min-height: 40px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--ink);
+    padding: 9px 12px;
+  }
+  .list-toolbar > span { color: var(--muted-foreground); font-size: 12px; white-space: nowrap; }
+  .resource-attribution { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 10px 0; font-size: 12px; }
+  .resource-attribution > div { display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; }
+  .resource-attribution dd { overflow-wrap: anywhere; }
+
+  @media (max-width: 680px) {
+    .history-filters { overflow-x: auto; }
+  }
+}
+
+@layer screens {
+  @media screen {
+    .list-toolbar { gap: 16px; margin-bottom: var(--space-8); flex-wrap: wrap; min-width: 0; }
+    .list-toolbar input { max-width: 400px; }
+    .list-toolbar > span { font-size: 12px; font-variant-numeric: tabular-nums; }
+    .adaptive-resource-list { container: resource-list / inline-size; }
+    .resource-list-table th { padding: 12px 20px; background: transparent; letter-spacing: 0; font-size: 11px; white-space: normal; }
+    .resource-list-table td { padding: 16px 20px; font-size: 13px; padding-block: 16px; overflow-wrap: break-word; }
+    .resource-list-date { color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: normal; max-width: 120px; }
+    .resource-list-table th button { display: inline-flex; align-items: center; gap: 8px; text-align: left; }
+    .resource-list-table th button .action-icon { color: var(--muted-foreground); width: 14px; height: 14px; flex-basis: 14px; }
+    .resource-list-table td:last-child { vertical-align: middle; }
+    .owner-filter { gap: 8px; font-size: 14px; }
+    .owner-filter select { padding: 6px 32px 6px 12px; font-size: 14px; }
+    .resource-list-heading { align-items: center; margin: 0 0 48px; min-height: 40px; }
+    .resource-list-heading-actions, .resource-list-action-slot, .resource-list-standalone-actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 12px;
+    }
+    .resource-list-heading-actions { margin-left: auto; }
+    .resource-list-heading-actions:has(.resource-list-action-slot:empty) { display: none; }
+    .resource-list-standalone-actions { margin-bottom: 24px; }
+    .resource-list-heading + .resource-tabs { margin-top: 0; }
+    .list-toolbar-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; margin-left: auto; max-width: 100%; }
+    .list-toolbar-controls .table-columns { margin-left: 0; }
+    .list-toolbar > input[type=search] { flex: 1 1 240px; width: auto; min-width: 0; max-width: 360px; }
+    .list-toolbar .owner-filter { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; max-width: 100%; color: var(--ink); font-weight: 700; }
+    .list-toolbar .owner-filter select { width: auto; min-width: 150px; padding-block: 6px; font-weight: 400; }
+    .resource-list-table .table-empty .table-empty-copy > strong { display: block; }
+    .history-filters { margin-bottom: 32px; flex-wrap: wrap; }
+    .resource-sharing-fields { display: grid; gap: 20px; min-width: 0; }
+    .resource-sharing-fields > label { min-width: 0; margin: 0; }
+    .resource-sharing-modal .sharing-recipients { min-width: 0; margin: 0; padding: 0; border: 0; }
+    .sharing-recipients legend { margin-bottom: 10px; padding: 0; font-size: 14px; font-weight: 500; }
+    .resource-sharing-modal .sharing-recipient-list .checkbox-field { align-items: flex-start; gap: 12px; margin: 0; padding: 12px 14px; cursor: pointer; }
+    .sharing-recipient-list .checkbox-field + .checkbox-field { border-top: 1px solid var(--line); }
+    .sharing-recipient-list .checkbox-field input { margin-top: 2px; }
+    .sharing-recipient-list .checkbox-field > span { min-width: 0; overflow-wrap: anywhere; }
+    .sharing-recipient-list > p { margin: 0; padding: 14px; color: var(--muted-foreground); font-size: 14px; }
+    .sharing-error { display: grid; justify-items: start; gap: 12px; }
+    .resource-list-table h3 { font-size: 14px; font-weight: 600; }
+    .empty-state { min-height: 144px; padding: 28px; border-style: solid; background: var(--surface); }
+    .resource-sharing-modal { width: min(480px, calc(100vw - 32px)); }
+    .sharing-recipients { padding: 0; border: 0; }
+    .sharing-recipient-list { max-height: 280px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; }
+    .sharing-recipient-list .checkbox-field { padding: 10px 12px; margin: 0; border-bottom: 1px solid var(--line); }
+    .sharing-recipient-list .checkbox-field:last-child { border-bottom: 0; }
+    .resource-list-table th, .resource-list-table td { padding-inline: 12px; }
+    .resource-list-table td:first-child { min-width: 130px; }
+    .resource-list-table td[data-label="Type"] { white-space: nowrap; }
+    .resource-list-table:has(th:nth-child(9)) :is(th, td) { padding-inline: 10px; }
+    .resource-list-table:has(th:nth-child(9)) td:first-child { min-width: 100px; }
+    .resource-list-author { font-size: 12px !important; }
+    .resource-list-table th:last-child, .resource-list-table td:last-child { width: 1%; white-space: nowrap; }
+    .list-toolbar .table-columns { margin-block: 0; }
+    :root[data-theme] .resource-attribution {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0;
+      margin: 0 0 24px;
+      padding: 0;
+      font-size: 12px;
+    }
+    :root[data-theme] .resource-attribution:has(> div:nth-child(4)) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    :root[data-theme] .resource-attribution > div { display: grid; align-content: start; gap: 8px; margin: 0; min-width: 0; }
+    .resource-attribution dd { font-variant-numeric: tabular-nums; }
+    .resource-list-table td :is(strong, .user-role, .user-cluster-count, .status-pill, .status) { font-weight: 400; }
+    .resource-list-table .resource-list-author, .resource-list-table .user-role { white-space: nowrap; overflow-wrap: normal; }
+    :is(.resource-list-table, .responsive-data-table) td[data-label]::before { font-weight: 700; }
+  }
+
+  @media screen and (max-width: 720px) {
+    .owner-filter { flex-wrap: wrap; }
+    .resource-list-heading { align-items: center; gap: 12px 16px; }
+  }
+
+  @media screen and (min-width: 721px) {
+    /* Shared table rules keep cell boundaries visible without changing the overview. */
+    .resource-list-table :is(th, td) { border: 1px solid var(--line); }
+  }
+
+  @media screen and (max-width: 1000px) {
+    :root[data-theme] .resource-attribution:has(> div:nth-child(4)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
+  @media screen and (max-width: 480px) {
+    :root[data-theme] .resource-attribution, :root[data-theme] .resource-attribution:has(> div:nth-child(4)) { grid-template-columns: minmax(0, 1fr); }
+  }
+
+  @container resource-list (max-width: 1040px) {
+    /* Adapt resource lists to their available content width, including the sidebar. */
+    .resource-list-table { display: block; white-space: normal; }
+    .resource-list-table thead { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+    .resource-list-table tbody { display: block; }
+    .resource-list-table tbody tr {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 16px;
+      padding: 16px;
+      border-bottom: 1px solid var(--line);
+    }
+    .resource-list-table tbody tr:last-child { border-bottom: 0; }
+    .resource-list-table tbody td { min-width: 0; width: auto; max-width: none; padding: 0; border: 0; }
+    .resource-list-table tbody td:first-child { grid-column: 1 / -1; min-width: 0; }
+    .resource-list-table tbody td:last-child { grid-column: 1 / -1; width: auto; }
+    .resource-list-table td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 4px; }
+    .resource-list-table td[data-label="Actions"]::before { display: none; }
+    .resource-list-table .history-row-actions { justify-content: flex-end; flex-wrap: wrap; }
+    .resource-list-table-wrap { overflow: visible; }
+    .resource-list-table .resource-list-author { white-space: normal; overflow-wrap: anywhere; }
+  }
+
+  @container resource-list (max-width: 540px) {
+    .resource-list-table tbody tr { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
+  .resource-selection-scroll table { width: 100%; }
+  .resource-selection-scroll { max-height: min(26rem, 50vh); overflow: auto; min-width: 0; }
+  .resource-selection-scroll thead th { position: sticky; top: 0; z-index: 1; background: var(--card); }
+  .resource-selection-scroll input[type="text"], .resource-selection-scroll input:not([type]) { min-width: 10rem; }
+  .selection-toolbar { margin-bottom: 0; align-items: center; }
+  .selection-count { margin-right: auto; color: var(--muted-foreground); font-size: 13px; }
+}
+
+@layer components {
+  :is(.resource-list-table, .readout-table) { border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
+  :is(.resource-list-table, .readout-table) :is(th, td) { text-align: left; line-height: 1.5; }
+  :is(.resource-list-table, .readout-table) :is(thead th, thead th button) {
+    color: var(--muted-foreground);
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: .01em;
+  }
+  /* Resource lists: a card whose rows are separated by hairlines, with people
+     and dates as light metadata. A table wider than its card scrolls inside it,
+     so the row actions stay reachable. */
+  .resource-list-table-wrap { overflow-x: auto; }
+  .resource-list-table tbody tr { transition: background-color var(--duration-fast) var(--ease-out); }
+  .resource-list-table tbody tr:hover { background: color-mix(in srgb, var(--muted) 70%, transparent); }
+  /* Rows with details open them on click, as their hover already suggests. */
+  .resource-list-table tbody tr.is-openable { cursor: pointer; }
+  .resource-list-table td h3 { margin: 0; color: var(--foreground); font-size: 14px; font-weight: 550; letter-spacing: -.01em; }
+  .resource-list-date time { font-size: 12px; white-space: nowrap; }
+  .resource-list-table th button { color: inherit; font: inherit; }
+  /* The sorted column reads in full ink, so the current order is visible at a glance. */
+  .resource-list-table :is(th[aria-sort="ascending"], th[aria-sort="descending"]),
+  .resource-list-table :is(th[aria-sort="ascending"], th[aria-sort="descending"]) button {
+    color: var(--foreground);
+  }
+  /* Row actions stay visible in muted ink and brighten with their row. */
+  .resource-list-table .history-row-actions { opacity: 1; visibility: visible; pointer-events: auto; }
+  .resource-list-table tbody tr:is(:hover, :focus-within) .history-row-actions .resource-action:not(:disabled) { color: var(--foreground); }
+  .list-person {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    max-width: 100%;
+    overflow: hidden;
+    color: var(--foreground);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .list-person-avatar {
+    display: grid;
+    width: 22px;
+    height: 22px;
+    flex: 0 0 22px;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--secondary);
+    color: var(--muted-foreground);
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+  }
+  .list-toolbar > input[type="search"] { max-width: 420px; }
+  /* Bulk selection: a narrow checkbox column and a bar with the shared actions. */
+  .resource-list-table :is(th, td).resource-list-select { width: 44px; padding-right: 0; }
+  .resource-list-select input[type="checkbox"] { width: 16px; height: 16px; margin: 0; cursor: pointer; }
+  .list-bulk-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    margin: 0 0 12px;
+    padding: 10px 12px 10px 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--muted);
+    font-size: 13px;
+    animation: list-bulk-in var(--duration-fast) var(--ease-out);
+  }
+
+  @container resource-list (min-width: 1041px) {
+    /* Lists carry up to ten columns: a tighter gutter keeps them within a laptop-width card. */
+    .resource-list-table { --table-cell-x: 12px; }
+    .resource-list-table thead th {
+      height: 44px;
+      padding: 0 var(--table-cell-x);
+      border: 0;
+      border-bottom: 1px solid var(--border);
+      background: var(--table-head-tint);
+      text-transform: none;
+      white-space: nowrap;
+    }
+    .resource-list-table td {
+      height: 56px;
+      padding: var(--table-cell-y) var(--table-cell-x);
+      border: 0;
+      border-bottom: 1px solid var(--table-rule);
+      color: var(--muted-foreground);
+      font-size: 13px;
+      vertical-align: middle;
+    }
+    .resource-list-table :is(th, td):first-child { padding-left: 20px; }
+    .resource-list-table td:first-child { color: var(--foreground); font-size: 14px; }
+    .resource-list-table tbody tr:last-child td { border-bottom: 0; }
+    .resource-list-table tbody tr:hover { background: color-mix(in srgb, var(--muted) 45%, transparent); }
+  }
+
+  @container resource-list (max-width: 1040px) {
+    /* Narrow lists render rows as cards (console layer); keep their labels quiet. */
+    .resource-list-table td[data-label]::before { color: var(--muted-foreground); font-size: 11.5px; font-weight: 500; }
+    .resource-list-table tbody td h3 { margin: 0; font-size: 15px; font-weight: 600; }
+  }
+
+  .resource-list-table tbody tr.is-selected { background: var(--muted); }
+  .list-bulk-bar > strong { font-weight: 600; }
+  .list-bulk-actions { display: flex; align-items: center; gap: 8px; }
+  /* The created and updated strip uses the same label and value hierarchy, in columns. */
+  .resource-attribution { border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); overflow: hidden; }
+  .resource-attribution > div { padding: var(--table-cell-y) var(--table-cell-x); border: 0; border-inline-end: 1px solid var(--table-rule); }
+  .resource-attribution > div:last-child { border-inline-end: 0; }
+  .resource-attribution dt { margin: 0 0 4px; color: var(--muted-foreground); font-size: 12px; font-weight: 400; }
+  .resource-attribution dd { margin: 0; color: var(--foreground); font-size: 14px; font-weight: 400; }
+  .empty-state p { margin: 6px 0 0; }
+  .empty-state .button { margin-top: 14px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .list-bulk-bar { animation: none; }
+  }
+
+  @media (max-width: 600px) {
+    /* On phones the search shrinks first, so search, count and display options share one row. */
+    .list-toolbar > input[type="search"] { flex: 1 1 0; max-width: none; }
+  }
+
+  @media screen and (max-width: 1000px) {
+    .resource-attribution > div:nth-child(2n) { border-inline-end: 0; }
+    .resource-attribution > div:nth-last-child(n + 3) { border-bottom: 1px solid var(--table-rule); }
+  }
+
+  @media screen and (max-width: 480px) {
+    .resource-attribution > div { border-inline-end: 0; }
+    .resource-attribution > div:not(:last-child) { border-bottom: 1px solid var(--table-rule); }
+  }
+
+  @keyframes list-bulk-in { from { opacity: 0; transform: translateY(-4px); } }
+}
+
+@layer shell {
+  .resource-list-heading { margin-bottom: 24px; }
+}

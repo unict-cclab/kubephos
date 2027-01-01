@@ -1,0 +1,187 @@
+/* Overview page. */
+
+@layer base {
+  .stats-grid { display: grid; }
+  .stat-card span { color: var(--muted-foreground); font-size: 13px; font-weight: 600; }
+  .stat-card strong { display: block; margin: 5px 0 0; font-size: 23px; letter-spacing: -.025em; }
+  .stat-card small { color: var(--muted-foreground); }
+  .activity-meta { margin-top: 6px; }
+  .activity-status { display: flex; align-items: center; gap: 32px; }
+  .activity-status > div { display: grid; gap: 5px; }
+  .activity-status > div > span { color: var(--muted-foreground); font-size: 12px; font-weight: 500; }
+  .activity-status > .button { margin-left: auto; }
+  :root[data-theme="dark"] .stat-card small, :root[data-theme="dark"] .notice p, :root[data-theme="dark"] label small { color: var(--muted-foreground); }
+
+  @media (max-width: 720px) {
+    .activity-status { align-items: stretch; flex-direction: column; gap: 14px; }
+    .activity-status > .button { align-self: flex-start; margin-left: 0; }
+  }
+}
+
+@layer screens {
+  @media screen {
+    .stat-card strong { font-size: 28px; font-weight: 600; line-height: 1.2; margin-top: 12px; }
+  }
+}
+
+@layer components {
+  .activity-status { margin-bottom: 24px; }
+}
+
+@layer shell {
+  /* Technical figures read as instrument output. */
+  :is(.stat-value, .activity-meta time, .setup-journey-head span, .list-toolbar > span, .resource-tabs button span) { font-family: var(--font-mono); }
+  /* What to do next on the left, what happened on the right. */
+  .overview { display: grid; grid-template-columns: minmax(0, 1fr) 340px; align-items: start; gap: 56px; }
+  .overview-main { min-width: 0; }
+  .overview-main > :last-child { margin-bottom: 0; }
+  .overview-activity { position: sticky; top: 48px; min-width: 0; padding-left: 32px; border-left: 1px solid var(--border); }
+  .overview-activity h2 {
+    margin: 6px 0 20px;
+    color: var(--muted-foreground);
+    font-size: 12px;
+    font-weight: 550;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+  }
+  /* A vertical rule threads the events; each dot marks one. */
+  .activity-feed { position: relative; display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+  .activity-feed::before { content: ""; position: absolute; inset: 14px auto 14px 5px; width: 1px; background: var(--border); }
+  .activity-item {
+    position: relative;
+    display: grid;
+    gap: 8px;
+    width: 100%;
+    padding: 10px 10px 10px 28px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--foreground);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color var(--duration-fast) var(--ease-out);
+  }
+  .activity-item::before {
+    content: "";
+    position: absolute;
+    top: 16px;
+    left: 1px;
+    width: 9px;
+    height: 9px;
+    border: 2px solid var(--background);
+    border-radius: 50%;
+    background: var(--field-border);
+    box-sizing: border-box;
+    box-shadow: 0 0 0 1px var(--field-border);
+  }
+  .activity-feed li:first-child .activity-item::before { background: var(--foreground); box-shadow: 0 0 0 1px var(--foreground); }
+  .activity-item:hover { background: var(--muted); }
+  .activity-copy { display: grid; gap: 2px; min-width: 0; }
+  .activity-copy strong { font-size: 14px; font-weight: 550; }
+  .activity-copy span { overflow: hidden; color: var(--muted-foreground); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+  .activity-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--muted-foreground); font-size: 12px; }
+  .overview-activity .empty-state { padding: 0; border: 0; background: transparent; text-align: left; }
+  .overview-greeting { margin: 0 0 40px; }
+  .overview-greeting h2 { margin: 0; font-size: clamp(30px, 3.2vw, 44px); font-weight: 650; letter-spacing: -.05em; line-height: 1.1; }
+  .overview-greeting p { margin: 14px 0 0; color: var(--muted-foreground); font-size: 16px; }
+  .setup-journey { margin-bottom: 48px; padding: 6px; border: 1px solid var(--border); border-radius: var(--radius-lg); }
+  .setup-journey-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; padding: 14px 14px 10px; }
+  .setup-journey-head h3 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
+  .setup-journey-head span { color: var(--muted-foreground); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .setup-journey-steps { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+  .setup-step {
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 14px;
+    padding: 12px 14px;
+    border-radius: var(--radius-md);
+  }
+  .setup-step-marker {
+    display: grid;
+    width: 28px;
+    height: 28px;
+    place-items: center;
+    border: 1px solid var(--input);
+    border-radius: 50%;
+    color: var(--muted-foreground);
+    font-size: 13px;
+    font-weight: 550;
+    font-variant-numeric: tabular-nums;
+  }
+  .setup-step-marker .action-icon { width: 14px; height: 14px; }
+  .setup-step-copy { display: grid; gap: 2px; min-width: 0; }
+  .setup-step-copy strong { font-size: 14px; font-weight: 550; }
+  .setup-step-copy span { color: var(--muted-foreground); font-size: 13px; }
+  .setup-step-state { color: var(--muted-foreground); font-size: 13px; }
+  .setup-step.is-done .setup-step-marker { border-color: var(--foreground); color: var(--foreground); }
+  .setup-step.is-done .setup-step-copy strong {
+    color: var(--muted-foreground);
+    font-weight: 500;
+    text-decoration: line-through;
+    text-decoration-color: var(--input);
+  }
+  .setup-step.is-current { background: var(--muted); }
+  .setup-step.is-current .setup-step-marker { border-color: var(--primary); background: var(--primary); color: var(--primary-foreground); }
+  /* Stats read as one strip of figures divided by hairlines. */
+  .stats-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0;
+    margin: 0 0 56px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+  }
+  .stat-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 16px;
+    min-height: 0;
+    padding: 20px 22px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--foreground);
+    font: inherit;
+    text-align: left;
+    box-shadow: none;
+    cursor: pointer;
+    transition: background-color var(--duration-fast) var(--ease-out);
+  }
+  .stat-card + .stat-card { border-left: 1px solid var(--border); }
+  .stat-card:hover { background: var(--muted); }
+  .stat-card:focus-visible { outline-offset: -2px; }
+  .stat-card .stat-label { color: var(--muted-foreground); font-size: 13px; font-weight: 500; }
+  .stat-card .stat-arrow {
+    color: var(--muted-foreground);
+    opacity: 0;
+    transition: opacity var(--duration-base) var(--ease-out), transform var(--duration-base) var(--ease-out);
+  }
+  .stat-card:hover .stat-arrow { color: var(--foreground); opacity: 1; }
+  .stat-card .stat-value {
+    grid-column: 1 / -1;
+    margin: 0;
+    font-size: 40px;
+    font-weight: 600;
+    letter-spacing: -.05em;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+  }
+
+  @media (max-width: 1100px) {
+    .overview { grid-template-columns: minmax(0, 1fr); gap: 48px; }
+    .overview-activity { position: static; padding-left: 0; border-left: 0; }
+    .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .stat-card:nth-child(3) { border-left: 0; }
+    .stat-card:nth-child(n + 3) { border-top: 1px solid var(--border); }
+  }
+
+  @media (max-width: 720px) {
+    /* Key numbers stay a 2 × 2 grid, a little smaller. */
+    .stat-card { padding: 16px; }
+    .stat-card .stat-value { font-size: 32px; }
+    /* Short states stay on the step row; the current action wraps below the copy. */
+    .setup-step > .button { grid-column: 2 / -1; justify-self: start; }
+  }
+}

@@ -1,0 +1,60 @@
+/* Network links and profiles. */
+
+@layer base {
+  .network-profile-editor { display: grid; gap: 12px; }
+  .network-mode-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    padding: 12px 14px;
+    background: var(--muted);
+  }
+  .network-mode-heading strong, .network-mode-heading p { display: block; }
+  .network-mode-heading strong { font-size: 12px; }
+  .network-mode-heading p { margin: 3px 0 0; color: var(--muted-foreground); font-size: 12px; }
+  .network-mode-heading .checkbox-field { flex: 0 0 auto; margin: 0; font-size: 12px; }
+
+  @media (max-width: 720px) {
+    .network-mode-heading { align-items: flex-start; flex-direction: column; }
+  }
+}
+
+@layer screens {
+  @media screen {
+    .network-profile-editor .effect-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 16px; }
+    .network-profile-editor .effect-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 16px; margin-top: 16px; }
+    :root[data-theme] .network-profile-editor .effect-card { padding: 20px; background: var(--surface); opacity: 1; }
+    .network-mode-heading .checkbox-field { flex: 0 1 auto; min-width: 0; }
+    .network-links-editor-wrap { min-width: 0; container-type: inline-size; }
+    .network-links-editor { width: 100%; table-layout: fixed; }
+    .network-links-editor :is(th, td) { padding: 8px 6px; vertical-align: middle; }
+    .network-links-editor :is(th, td):first-child { padding-left: 6px; }
+    .network-links-editor th { font-size: 12px; text-align: left; }
+    .network-links-editor :is(input, select) { min-width: 0; width: 100%; padding-inline: 6px; font-size: 13px; }
+    .network-links-editor :is(th, td):last-child { width: 64px; text-align: center; }
+    .network-profile-editor .timeline-heading { justify-content: flex-end; }
+    .network-mode-heading { padding: 0; border: 0; background: transparent; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+    .network-profile-editor .network-mode-heading > .checkbox-field { margin: 0; }
+    .network-injection-settings > summary { padding: 20px 28px; }
+    .network-injection-settings > .form-disclosure-body { padding: 20px 28px 28px; }
+  }
+
+  @media screen and (max-width: 760px) {
+    .network-injection-settings > summary { padding: 20px; }
+    .network-injection-settings > .form-disclosure-body { padding: 16px 20px 24px; }
+  }
+
+  .network-links-editor .network-link-direction { text-align: center; }
+  .network-links-editor .network-link-direction input[type="checkbox"] { width: 16px; min-width: 16px; padding: 0; }
+  .network-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .network-section-heading h4 { margin: 0; font-size: 14px; font-weight: 600; }
+  .network-target-fields > .checkbox-field { align-self: end; min-height: var(--control-height); display: flex; align-items: center; }
+}
+
+@layer components {
+  .network-link-settings { min-width: 0; margin: 0; padding: 0; border: 0; }
+  .network-link-settings[hidden] { display: none; }
+}

@@ -1,0 +1,97 @@
+/* Istio settings. */
+
+@layer screens {
+  @media screen {
+    .mesh-dashboard {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 20px 32px;
+      padding: 20px;
+      margin-bottom: 28px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+    }
+    .mesh-dashboard-title { flex: 1; min-width: 170px; }
+    .mesh-dashboard-title strong { display: block; font-size: 14px; font-weight: 600; }
+    .mesh-dashboard-title > span { display: block; margin-top: 6px; font-size: 12px; color: var(--muted-foreground); }
+    .mesh-dashboard label { display: grid; min-width: 180px; margin: 0; gap: 8px; }
+    .mesh-dashboard select { font-weight: 400; }
+    .mesh-dashboard > a { align-self: end; text-decoration: none; }
+  }
+
+  @media screen and (max-width: 600px) {
+    .mesh-dashboard { gap: 20px; padding: 16px; }
+    .mesh-dashboard-title { flex-basis: 100%; }
+    .mesh-dashboard label { flex: 1; min-width: 0; }
+  }
+
+  .proxy-resource-fields { min-width: 0; border: 0; padding: 0; margin: 0; }
+}
+
+@layer components {
+  .istio-injection-editor .form-disclosure-body { gap: 12px; padding-bottom: 16px; }
+  .istio-injection-editor .form-section-actions { margin-bottom: 0; }
+  .istio-service-heading { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: start; gap: 16px; }
+  /* Istio: enabling it comes first, then the mode, then one panel with that mode's settings. */
+  .istio-settings { display: grid; gap: 20px; }
+  .istio-switch {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    margin: 0;
+    padding: 16px 18px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--card);
+    font-weight: 400;
+    cursor: pointer;
+  }
+  .istio-switch > input { flex: 0 0 16px; width: 16px; height: 16px; margin: 2px 0 0; }
+  .istio-switch > span { display: grid; gap: 2px; }
+  .istio-switch strong { font-size: 14px; font-weight: 600; }
+  .istio-switch:has(input:disabled) { cursor: not-allowed; }
+  .istio-mode-picker { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 0; border: 0; }
+  .istio-mode-picker > legend { margin: 0 0 10px; padding: 0; font-size: 14px; font-weight: 550; }
+  .istio-mode-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .istio-mode-option {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: 4px 10px;
+    margin: 0;
+    padding: 14px 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--card);
+    font-weight: 400;
+    cursor: pointer;
+    transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
+  }
+  .istio-mode-option:hover { border-color: var(--field-border); }
+  .istio-mode-option:has(input:checked) { border-color: var(--foreground); box-shadow: inset 0 0 0 1px var(--foreground); }
+  .istio-mode-option:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .istio-mode-option > input { width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--primary); }
+  .istio-service-heading > button { align-self: start; margin-top: 28px; }
+  .istio-mode-option > strong { font-size: 14px; font-weight: 600; }
+  .istio-mode-settings { min-width: 0; margin: 0; padding: 0; border: 0; }
+  .istio-mode-settings[hidden] { display: none; }
+  .istio-panel { display: grid; gap: 16px; padding: 18px 20px 20px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); }
+  .istio-panel-head { display: grid; gap: 2px; }
+  .istio-panel-head > h4 { margin: 0; font-size: 15px; font-weight: 600; }
+  .istio-panel .form-tab-list { margin-bottom: 16px; }
+  .istio-injection-editor { display: grid; gap: 20px; }
+  .istio-overrides { display: grid; gap: 10px; }
+  .istio-overrides-title { margin: 0; font-size: 14px; font-weight: 550; }
+  .waypoint-replicas { max-width: 200px; margin: 0; }
+  .waypoint-resource-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 20px; }
+  .waypoint-resource { display: grid; gap: 8px; min-width: 0; }
+  .waypoint-resource-label { font-size: 14px; font-weight: 550; }
+
+  @media (max-width: 600px) {
+    .istio-service-heading { grid-template-columns: minmax(0, 1fr) auto; }
+    .istio-service-heading > label:first-child { grid-column: 1 / -1; }
+    .istio-mode-options, .waypoint-resource-grid { grid-template-columns: minmax(0, 1fr); }
+  }
+}

@@ -196,7 +196,7 @@ describe('repetition progress in the run list', () => {
     const summary = within(row()).getByText('Result kept — cleanup failed')
     expect(summary.closest('summary')).toHaveAttribute('title', 'Baseline · Execution 1: namespace kubephos-run-1 stuck terminating')
     fireEvent.click(summary)
-    expect(within(row()).getByText('Baseline · Execution 1: namespace kubephos-run-1 stuck terminating')).toBeVisible()
+    expect(within(row()).getByText('namespace kubephos-run-1 stuck terminating')).toBeVisible()
     expect(window.location.hash).toBe('#results')
   })
 })

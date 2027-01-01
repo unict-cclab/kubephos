@@ -1,0 +1,102 @@
+/* Status pills, dots and badges. */
+
+@layer base {
+  .status { display: inline-flex; width: max-content; align-items: center; letter-spacing: .06em; text-transform: uppercase; }
+  .status::before { border-radius: 50%; background: currentColor; content: ""; }
+  .status-dot { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; background: var(--muted); }
+  .status-dot.succeeded, .status-dot.ready { background: var(--primary); }
+  .status-dot.failed, .status-dot.canceled { background: var(--red); }
+  .status-dot.initializing,
+  .status-dot.initialized,
+  .status-dot.queued,
+  .status-dot.prechecking,
+  .status-dot.running,
+  .status-dot.verifying,
+  .status-dot.inspecting,
+  .status-dot.validating,
+  .status-dot.activating {
+    background: var(--blue);
+    box-shadow: 0 0 0 3px rgba(49,105,168,.12);
+  }
+  .status-pill { text-transform: none; }
+}
+
+@layer screens {
+  @media screen {
+    .status, .status-pill { letter-spacing: 0; text-transform: capitalize; }
+    .status::before { flex: 0 0 6px; }
+    .status-dot.stopping { background: var(--amber); }
+    :root[data-theme] .status-dot.succeeded,
+    :root[data-theme] .status-dot.ready,
+    :root[data-theme] .experiment-history-title b,
+    :root[data-theme] .dataset-picker-title b,
+    :root[data-theme] .experiment-progress span,
+    :root[data-theme] .execution-graph-node.complete::after {
+      background: var(--success-foreground);
+      color: var(--success-contrast);
+    }
+    :root[data-theme] :is(.status, .status-pill):is(.failed, .maintenance-failed, .recreation-failed, .deletion-failed, .unreachable, .access-denied, .unavailable) {
+      background: var(--error-background);
+      color: var(--error-foreground);
+    }
+  }
+}
+
+@layer components {
+  .status, .status-pill {
+    --status-color: var(--muted-foreground);
+    gap: 6px;
+    padding: 1px 10px 1px 8px;
+    border: 0;
+    border-radius: var(--radius-full);
+    background: color-mix(in srgb, var(--status-color) 10%, transparent);
+    color: var(--status-color);
+    font-size: 12px;
+    font-weight: 550;
+    line-height: 22px;
+  }
+  .status::before { width: 6px; height: 6px; }
+  :is(.status, .status-pill):is(.ready, .succeeded, .available, .validated, .reachable, .built-in, .imported) { --status-color: var(--success-foreground); }
+  :is(.status, .status-pill):is(.failed, .canceled, .cancelled, .invalid, .unreachable, .access-denied, .deletion-failed, .recreation-failed, .maintenance-failed) {
+    --status-color: var(--error-foreground);
+  }
+  :is(.status, .status-pill):is(.stopping, .maintaining, .waiting, .unavailable) { --status-color: var(--amber); }
+  :is(.status, .status-pill):is(.queued, .pending, .running, .initializing, .initialized, .prechecking, .verifying, .validating, .checking, .provisioning, .deleting, .recreating, .inspecting, .activating) {
+    --status-color: var(--blue);
+  }
+  .status:is(.running, .provisioning, .prechecking, .verifying, .validating, .initializing, .deleting, .recreating)::before {
+    animation: status-pulse 1.8s ease-in-out infinite;
+  }
+  /* Sidebar counter for items that need attention. */
+  .beta-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 8px;
+    border: 1px solid color-mix(in srgb, var(--blue) 35%, transparent);
+    border-radius: var(--radius-full);
+    background: var(--blue-background);
+    color: var(--blue);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0;
+    line-height: 18px;
+  }
+  .comparison-source-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px 2px 6px;
+    border: 1px solid color-mix(in srgb, var(--amber) 35%, transparent);
+    border-radius: var(--radius-full);
+    background: var(--amber-background);
+    color: var(--amber);
+    font-size: 12px;
+    font-weight: 550;
+    line-height: 18px;
+    white-space: nowrap;
+    text-decoration: none;
+  }
+  .comparison-source-badge > svg { width: 13px; height: 13px; flex: 0 0 13px; }
+
+  @keyframes status-pulse { 50% { opacity: .3; } }
+}

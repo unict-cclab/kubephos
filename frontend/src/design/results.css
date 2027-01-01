@@ -1,0 +1,131 @@
+/* Results of the experiments shared by many pages; components/results has the rest. */
+
+@layer base {
+  .results-heading { display: flex; align-items: center; justify-content: space-between; gap: 30px; margin-bottom: 20px; }
+  .results-heading.focused { display: grid; grid-template-columns: 1fr auto; align-items: center; }
+  .results-heading h2 { margin: 5px 0 8px; }
+  .results-heading > div > p:last-child { max-width: 650px; margin: 0; color: var(--muted-foreground); font-size: 13px; line-height: 1.55; }
+  .results-heading-actions { display: flex; align-items: center; gap: 10px; }
+  .results-count {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 7px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 8px 11px;
+    background: var(--surface);
+    color: var(--ink);
+    text-align: left;
+  }
+  .results-count strong { font-size: 17px; letter-spacing: -.03em; }
+  .results-count span { color: var(--muted-foreground); font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+  .results-detail-actions { display: flex; align-items: center; gap: 10px; }
+  .results-detail-actions > .status { min-height: 40px; }
+  .results-layout { display: grid; grid-template-columns: 290px minmax(0, 1fr); align-items: start; gap: 16px; }
+  .results-content { min-width: 0; container-type: inline-size; }
+  .results-workbench-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 22px;
+    margin-bottom: 12px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 16px 18px;
+    background: var(--surface);
+  }
+  .results-workbench-head h3 { margin: 3px 0 4px; font-size: 17px; }
+  .results-workbench-head p:last-child { margin: 0; color: var(--muted-foreground); font-size: 12px; }
+  .results-placeholder {
+    display: grid;
+    min-height: 310px;
+    place-content: center;
+    justify-items: center;
+    border: 1px dashed var(--line);
+    border-radius: 15px;
+    padding: 30px;
+    background: rgba(255,255,255,.45);
+    color: var(--muted-foreground);
+    text-align: center;
+  }
+  .results-placeholder > span:first-child { margin-bottom: 14px; color: var(--primary); font-size: 28px; }
+  .results-placeholder strong { color: var(--ink); }
+  .results-placeholder p { max-width: 360px; margin: 7px 0 0; font-size: 12px; }
+  .results-spinner {
+    width: 24px;
+    height: 24px;
+    border: 3px solid var(--line);
+    border-top-color: var(--primary);
+    border-radius: 50%;
+    animation: spin .8s linear infinite;
+  }
+  .metric-card { overflow: hidden; }
+  .metric-card-header { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 16px 18px 8px; }
+  .metric-card-header h3 { margin: 0; font-size: 15px; letter-spacing: -.015em; }
+  .metric-card-header > strong { border-radius: 999px; padding: 6px 9px; background: var(--muted); color: var(--muted-foreground); font-size: 12px; }
+  .chart-wrap { overflow-x: auto; padding: 10px 18px 14px; background: white; }
+  .chart-wrap svg { display: block; min-width: 540px; width: min(100%, 700px); margin: 0 auto; }
+  .chart-wrap text { fill: #111; }
+  .chart-grid-line { stroke: var(--muted); stroke-width: 1; }
+  .chart-legend { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 18px; border-top: 1px solid var(--line); padding: 13px 20px 16px; }
+  .chart-legend > div { display: grid; grid-template-columns: 8px 1fr; column-gap: 8px; align-items: center; }
+  .chart-legend > div > span { grid-row: 1 / 3; width: 8px; height: 8px; border-radius: 50%; }
+  .chart-legend strong, .chart-legend small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chart-legend strong { font-size: 12px; }
+  .chart-legend small { margin-top: 2px; color: var(--muted-foreground); font-size: 12px; }
+  .results-layout.focused { grid-template-columns: minmax(0, 1fr); }
+  .results-layout.focused .results-workbench-head { border-radius: 11px; }
+  :root[data-theme="dark"] .metric-card-header > strong { background: var(--muted); }
+  :root[data-theme="dark"] .results-placeholder { background: rgba(25, 31, 40, .6); }
+  :root[data-theme="dark"] .chart-wrap { background: white; color-scheme: light; }
+
+  @media (max-width: 1000px) {
+    .results-layout { grid-template-columns: 235px minmax(0, 1fr); }
+  }
+
+  @media (max-width: 720px) {
+    .results-heading { align-items: stretch; flex-direction: column; }
+    .results-heading.focused { display: flex; }
+    .results-heading-actions { justify-content: space-between; }
+    .results-count { align-self: flex-start; }
+    .results-detail-actions { align-items: flex-start; flex-direction: column-reverse; }
+    .results-layout { grid-template-columns: 1fr; }
+    .results-workbench-head, .detail-page-heading { align-items: stretch; flex-direction: column; }
+    .results-workbench-head .results-heading-actions { flex-wrap: wrap; justify-content: flex-start; }
+    .chart-legend { grid-template-columns: 1fr; }
+  }
+
+  @media print {
+    .results-layout { display: block; }
+    .results-content { width: 100%; }
+    .metric-card, .statistics-card { break-inside: avoid; box-shadow: none; }
+    .chart-wrap svg { width: 100%; }
+  }
+
+  @keyframes spin { to { transform: rotate(360deg); } }
+}
+
+@layer screens {
+  @media screen {
+    .results-heading { gap: 24px; margin-bottom: 24px; }
+    .results-layout { gap: 24px; }
+    .results-workbench-head { border: 0; padding: 0 0 20px; border-radius: 0; background: transparent; margin-bottom: 0; }
+    .results-workbench-head h3 { font-size: 20px; line-height: 1.3; }
+    .metric-card-header { padding: 18px 20px 12px; }
+    .metric-card-header strong { font-size: 14px; }
+    .chart-wrap text { font-family: var(--font-sans); }
+    :root[data-theme] .results-spinner { border-top-color: var(--success-foreground); }
+  }
+
+  @media screen and (max-width: 1100px) {
+    .results-layout { gap: 20px; }
+    .results-heading.focused { grid-template-columns: minmax(0, 1fr); }
+    .results-heading-actions { justify-content: flex-start; }
+  }
+
+  @media screen and (max-width: 720px) {
+    .results-heading.focused, .detail-page-heading { align-items: flex-start; }
+    .results-heading > div, .detail-page-heading > div { min-width: 0; max-width: 100%; }
+    .results-detail-actions, .detail-page-actions { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; width: 100%; }
+  }
+}

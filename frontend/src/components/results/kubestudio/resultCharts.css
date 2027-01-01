@@ -12,7 +12,6 @@
 }
 @container (max-width: 559px) {
   .result-chart-grid > li, .result-chart-grid > li[data-size] { grid-column: span 6; }
-  .result-chart-resize { display: none; }
 }
 .result-chart-grid[data-resizing] { cursor: ew-resize; user-select: none; }
 /* Where a dragged chart will land: a bar before (or after the last) card. */
@@ -53,8 +52,6 @@
 .result-charts-empty { padding: 32px 16px; border: 1px dashed var(--border); border-radius: var(--radius-md, 10px); color: var(--muted-foreground); text-align: center; }
 .result-charts-empty p { margin: 0; }
 /* One line: cut with an ellipsis when the page is too narrow (the full text stays in the title). */
-.report-head > .result-charts-hint { max-width: none; margin: 0; overflow: hidden; color: var(--muted-foreground); font-size: 13px; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
-@media (hover: none) { .result-charts-hint { display: none; } }
 /* Hidden charts: collapsed under the grid, each shown again with its eye button. */
 .result-charts-hidden { margin-top: 20px; padding-top: 12px; border-top: 1px dashed var(--border); }
 .result-charts-hidden-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 8px 0 4px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--muted-foreground); font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; }

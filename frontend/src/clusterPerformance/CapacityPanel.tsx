@@ -1,3 +1,4 @@
+import {ExplainedError} from '../errors/ExplainedError'
 import {useCallback, useEffect, useState} from 'react'
 import {request} from '../api'
 import type {Application} from '../types'
@@ -85,7 +86,7 @@ export function CapacityPanel({clusterId}: {clusterId: string}) {
       <h3 id={`capacity-${clusterId}`}>Capacity</h3>
       <button type="button" className="button secondary compact" onClick={() => void load()} disabled={loading}>Refresh</button>
     </header>
-    {error && <p className="performance-error" role="alert">{error}</p>}
+    {error && <div className="performance-error" role="alert"><ExplainedError message={error} /></div>}
     {capacity && <>
       <div className="capacity-overview">{units.map(unit => {
         const planned = placement?.fits ? placement.requested[unit.key] : 0

@@ -1,0 +1,73 @@
+/* The look cards and fact lists share. */
+
+@layer base {
+  .input-data-grid .input-data-grid { grid-template-columns: 1fr; margin-top: 7px; }
+  .input-data-grid .input-data-grid .input-data-field { padding: 14px 16px; border-right: 0; background: var(--muted); }
+}
+
+@layer screens {
+  @media screen {
+    :root[data-theme] :is(.input-data-grid > .input-data-field, .simple-detail-grid > div), .detail-page .details-summary > div, .wizard-review dl > div {
+      border: 1px solid var(--line);
+      border-bottom: 0;
+      padding: 0;
+      gap: 0;
+    }
+    :root[data-theme] :is(.input-data-grid > .input-data-field, .simple-detail-grid > div):last-child,
+    .detail-page .details-summary > div:last-child,
+    .wizard-review dl > div:last-child {
+      border-bottom: 1px solid var(--line);
+    }
+    :root[data-theme] :is(.input-data-field, .simple-detail-grid > div) > dt, .wizard-review dl > div > dt { border-right: 1px solid var(--line); }
+    :root[data-theme] :is(.input-data-field dt, .simple-detail-grid dt, .resource-attribution dt, .wizard-review dt),
+    :is(.resource-list-table, .readout-table) th,
+    :is(.resource-list-table, .readout-table) th button {
+      color: var(--ink);
+      font-weight: 700;
+    }
+    :root[data-theme] :is(.input-data-field dd, .simple-detail-grid dd, .resource-attribution dd, .wizard-review dd),
+    :is(.resource-list-table, .readout-table) td {
+      color: var(--ink);
+      font-weight: 400;
+    }
+    :root[data-theme] :is(.input-data-field, .simple-detail-grid > div) > :is(dt, dd),
+    .detail-page .details-summary > div > :is(span, strong),
+    .wizard-review dl > div > :is(dt, dd) {
+      padding: 10px 12px;
+    }
+  }
+
+  :root[data-theme] :is(.input-data-grid > .input-data-field,.simple-detail-grid > div,.wizard-review dl > div) > dt {
+    background: color-mix(in srgb, var(--muted) 22%, var(--background));
+    padding: 10px 14px;
+    font-weight: 600;
+  }
+  :root[data-theme] :is(.input-data-grid > .input-data-field,.simple-detail-grid > div,.wizard-review dl > div) > dd { padding: 10px 14px; line-height: 1.5; }
+}
+
+@layer components {
+  :is(.detail-page-card, .metric-card, .editor-page-body, .experiment-detail, .experiment-progress-card, .run-detail, .results-download-panel, .comparative-view-list > li, .resource-list-table-wrap) {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--card);
+    box-shadow: none;
+  }
+  /* Detail field lists share the property-sheet look of field and value tables. */
+  :is(.input-data-grid, .simple-detail-grid, .detail-page .details-summary, .wizard-review dl) {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--card);
+    overflow: hidden;
+  }
+  :is(.input-data-grid, .simple-detail-grid, .detail-page .details-summary, .wizard-review dl) > div {
+    gap: 0;
+    padding: 0;
+    border: 0;
+    border-bottom: 1px solid var(--table-rule);
+    background: transparent;
+  }
+  :is(.input-data-grid, .simple-detail-grid, .detail-page .details-summary, .wizard-review dl) > div:last-child { border-bottom: 0; }
+  /* A list nested inside a value is part of that value: no second frame. */
+  .input-data-grid .input-data-grid { border: 0; border-radius: 0; background: transparent; }
+  .input-data-grid .input-data-grid > div > :is(dt, dd) { padding-inline: 0; }
+}

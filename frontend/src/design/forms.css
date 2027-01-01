@@ -1,0 +1,169 @@
+/* Fields and form layout. */
+
+@layer base {
+  input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+  .form-section { margin: 28px 0 2px; border-top: 1px solid var(--line); padding-top: 22px; }
+  .form-section:first-child { margin-top: 0; border-top: 0; padding-top: 0; }
+  .form-section strong { font-size: 14px; font-weight: 600; }
+  .form-section p { margin: 4px 0 0; color: var(--muted-foreground); font-size: 12px; line-height: 1.5; }
+  .advanced-fields { margin: 18px 0; }
+  .advanced-fields > p { margin: 8px 0 0; color: var(--muted-foreground); font-size: 12px; }
+  .field-description { margin: 4px 0 0; color: var(--muted-foreground); font-size: 12px; }
+  label { display: grid; gap: 8px; margin: 16px 0; font-size: 13px; }
+  label small { color: var(--muted-foreground); font-weight: 500; }
+  .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .schema-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+  .schema-fields .wide { grid-column: 1 / -1; }
+  .dynamic-schema { margin: 8px 0 14px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-soft); }
+  .dynamic-schema > div:first-child { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+  .dynamic-schema > div:first-child small { color: var(--muted-foreground); text-align: right; }
+  .dynamic-schema > .schema-fields { margin-top: 8px; }
+  .schema-advanced > .schema-fields { margin-top: 14px; }
+  .field-hint { margin: 0 0 10px; border-left: 3px solid var(--primary); padding: 7px 10px; background: var(--muted); font-size: 12px; }
+  :root[data-theme="dark"] input::placeholder, :root[data-theme="dark"] textarea::placeholder { color: var(--muted-foreground); }
+  .schema-list-row { display: flex; gap: 12px; margin: 12px 0; }
+  .schema-list-row > label { flex: 1; min-width: 0; margin: 0; }
+  .schema-list-row > button { margin-bottom: 2px; }
+  .schema-list, .service-resources { background: transparent; }
+
+  @media (max-width: 720px) {
+    .field-row { grid-template-columns: 1fr; gap: 0; }
+    .schema-fields { grid-template-columns: 1fr; }
+    .schema-fields .wide { grid-column: auto; }
+  }
+}
+
+@layer screens {
+  @media screen {
+    label { gap: 8px; margin-block: 16px; font-size: 14px; line-height: 1.45; }
+    input:not([type="checkbox"]):not([type="radio"]):not([type="color"]), select {
+      min-height: var(--control-height);
+      border-radius: var(--radius-sm);
+      padding: 6px 12px;
+      background: transparent;
+      color: var(--ink);
+      border-color: var(--field-border);
+      font-size: 14px;
+      line-height: 20px;
+      box-shadow: 0 1px 2px rgb(0 0 0 / .05);
+    }
+    textarea { padding: 12px; background: transparent; font-size: 14px; line-height: 1.5; }
+    :root[data-theme="dark"] :is(input:not([type="checkbox"]):not([type="radio"]):not([type="color"]), textarea, select) { background-color: var(--surface); }
+    /* Placeholders are lighter than entered text, so a suggestion never reads as a value. */
+    input::placeholder, textarea::placeholder { color: color-mix(in srgb, var(--muted-foreground) 60%, transparent); opacity: 1; font-weight: 400; }
+    input:disabled, select:disabled, textarea:disabled { background: var(--surface-soft); opacity: .75; }
+    .field-row { gap: 20px; }
+    .schema-fields { gap: 20px 24px; }
+    .schema-fields > label { margin: 0; }
+    .dynamic-schema > strong, .initial-replica-editor > strong, .service-resources > strong { display: block; margin-bottom: 16px; font-size: 14px; }
+    .dynamic-schema > .schema-fields { margin-top: 20px; }
+    .schema-list-row { gap: 16px; margin: 16px 0; }
+    .schema-list-row > label { margin: 0; }
+    .schema-list > button { margin-top: 8px; }
+    .schema-list-row > button { margin-bottom: 0; }
+    :root[data-theme] select { background: var(--popover); color-scheme: inherit; }
+    select option, select optgroup { background: var(--popover); color: var(--popover-foreground); }
+    :root[data-theme] .field-hint { padding: 4px 0; border: 0; background: transparent; line-height: 1.6; }
+    .form-section > strong,
+    .details-heading strong,
+    .timeline-heading strong,
+    .target-editor-heading strong,
+    .network-mode-heading strong,
+    .execution-graph-heading strong,
+    .experiment-component-head > strong,
+    .experiment-history-title strong,
+    .dataset-picker-title strong {
+      font-weight: var(--font-weight-heading);
+    }
+    .field-description:empty { display: none; }
+    .field-row.field-row-compact { grid-template-columns: repeat(auto-fit, minmax(160px, 200px)); justify-content: start; gap: 24px; }
+    .form-stack { display: grid; gap: 24px; }
+    .form-disclosure { margin-block: 24px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: transparent; }
+    .form-disclosure > summary { display: flex; align-items: center; gap: 10px; list-style: none; padding: 16px 24px; font-size: 13px; cursor: pointer; }
+    .form-disclosure > summary::-webkit-details-marker { display: none; }
+    .form-disclosure > summary strong { flex: 1; font-weight: 500; }
+    .form-disclosure > summary > span { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+    .form-disclosure-body { display: grid; gap: 20px; min-width: 0; padding: 12px 24px 24px; }
+    .form-disclosure-body > .checkbox-field { margin: 0; }
+    .form-disclosure .target-editor-list { padding: 0; }
+    .form-stack-compact { gap: 12px; }
+    .form-stack > .advanced-fields, .form-stack > .form-disclosure, .form-stack > .timeline-heading { margin: 0; }
+    .form-stack > label, .form-stack > .field-row, .form-stack > .field-row > label { margin: 0; }
+    /* Form labels follow the same hierarchy as detail and table headers. */
+    form label { color: var(--ink); }
+    form :is(legend, .form-disclosure > summary strong, .experiment-component-head > strong, .network-mode-heading > strong, .timeline-heading > strong, .weight-grid-title, .checkbox-field > span) {
+      font-weight: 700;
+    }
+    form :is(input, select, textarea), form label small { font-weight: 400; }
+    /* Keep a distinct, consistently spaced native select affordance across forms and filters. */
+    :root[data-theme] select:not([multiple]):not([size]), :root[data-theme] select[size="1"] {
+      appearance: none;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23485260' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 12px center;
+      background-size: 16px;
+      padding-right: 40px;
+    }
+    :root[data-theme="dark"] select:not([multiple]):not([size]), :root[data-theme="dark"] select[size="1"] {
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23c8d3df' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    }
+  }
+
+  @media screen and (max-width: 720px) {
+    .schema-fields { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+    .schema-fields .wide { grid-column: 1; }
+    .field-row { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  }
+
+  @media (forced-colors: active) {
+    :root[data-theme] select:not([multiple]):not([size]), :root[data-theme] select[size="1"] { appearance: auto; background-image: none; }
+  }
+
+  /* Layout containers own their spacing: nested disclosures must not double it. */
+  .form-stack > :is(label,h3,h4,.form-disclosure,.details-section,.readout-section), .form-tab-panel > .form-disclosure { margin-block: 0; }
+  .form-section-actions > :is(h3,h4,strong) { margin-right: auto; }
+  .form-section-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 12px; min-width: 0; }
+  :is(.form-disclosure-body,.maintenance-section) > .form-disclosure { margin-block: 0; }
+}
+
+@layer components {
+  /* Field states rise in specificity: base < hover < invalid < focus. The base
+     selectors use :where() so contextual field rules win without escalation. */
+  label { font-weight: 550; }
+  input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
+  select { cursor: pointer; }
+  input[type="file"] { padding: 6px; border: 1px dashed var(--field-border); border-radius: var(--radius-md); background: var(--card); }
+  input[type="file"]::file-selector-button {
+    margin-right: 12px;
+    padding: 6px 14px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: var(--primary);
+    color: var(--primary-foreground);
+    font: 550 13px/20px var(--font-sans);
+    cursor: pointer;
+  }
+  input[type="file"]:not(:disabled)::file-selector-button:hover { background: var(--primary-hover); }
+  input[type="file"]:disabled { opacity: .6; cursor: not-allowed; }
+  input[type="file"]:disabled::file-selector-button { background: var(--muted); color: var(--muted-foreground); cursor: not-allowed; }
+  .field-hint { color: var(--muted-foreground); }
+  /* Inline feedback grows below each field without shifting adjacent controls. */
+  .field-validation-error {
+    display: block;
+    margin: 0;
+    color: var(--error-foreground);
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 1.4;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  /* Keep the controls level when a single field displays validation feedback. */
+  :is(.field-row, .schema-fields, .capacity-grid, .pool-row, .timeline-fields, .weight-grid-fields, .effect-fields, .waypoint-resource-grid, .waypoint-resource, .schema-list-row) {
+    align-items: start;
+  }
+  .schema-list-row > button { align-self: start; margin-top: 28px; }
+  .form-disclosure, .form-disclosure > summary { min-width: 0; }
+  .form-disclosure > summary strong { min-width: 0; overflow-wrap: anywhere; }
+  .form-disclosure > summary > :is(svg,span) { flex-shrink: 0; }
+}
