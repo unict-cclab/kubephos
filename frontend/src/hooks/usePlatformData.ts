@@ -1,5 +1,5 @@
 import {useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction} from 'react'
-import {ApiError, request} from '../api'
+import {ApiError, request, type Snapshots} from '../api'
 import type {PlatformData, Session} from '../types'
 import {loadExperimentHistory} from '../experimentHistory'
 
@@ -27,6 +27,9 @@ const endpoints: Array<{key: keyof PlatformData; path: string; admin: boolean; l
   {key: 'adminRequests', path: '/admin-requests', admin: false, live: true, list: true},
 ]
 
+// An unchanged answer keeps its items, so a list is the same when they all are.
+const same = (left: unknown, right: unknown) => left === right || Array.isArray(left) && Array.isArray(right) && left.length === right.length && left.every((item, index) => item === right[index])
+
 export function usePlatformData(session: Session | null, setSession: Dispatch<SetStateAction<Session | null>>, notify: (message: string, error?: boolean) => void) {
   const [data, setData] = useState<PlatformData>(emptyData)
   const [connected, setConnected] = useState(false)
@@ -35,6 +38,7 @@ export function usePlatformData(session: Session | null, setSession: Dispatch<Se
   const controller = useRef<AbortController | null>(null)
   const flight = useRef<Promise<void> | null>(null)
   const lastFullRefresh = useRef(0)
+  const snapshots = useRef<Snapshots>(new Map())
   const failedEndpoints = useRef(new Set<keyof PlatformData>())
 
   const load = useCallback(async (silent = true, live = false, polling = false): Promise<void> => {
@@ -48,10 +52,11 @@ export function usePlatformData(session: Session | null, setSession: Dispatch<Se
       return
     }
     if (!live) setRefreshing(true)
+    const known = snapshots.current
     const selected = endpoints.filter(endpoint => (!endpoint.admin || session.user?.role === 'admin') && (!live || endpoint.live))
     const pending = (async () => {
       const results = await Promise.allSettled(selected.map(async endpoint => {
-        const value: Record<string, unknown> = endpoint.key === 'experiments' ? await loadExperimentHistory(active.signal) : await request<Record<string, unknown>>(endpoint.path, {}, undefined, active.signal)
+        const value: Record<string, unknown> = endpoint.key === 'experiments' ? await loadExperimentHistory(active.signal, known) : await request<Record<string, unknown>>(endpoint.path, {}, undefined, active.signal, known)
         if (!value || typeof value !== 'object' || endpoint.list && !Array.isArray(value.items)) throw new ApiError(200, {code: 'invalid_response', message: 'KubePhos returned incomplete data. Refresh the page and try again.'})
         return {...endpoint, value}
       }))
@@ -69,7 +74,8 @@ export function usePlatformData(session: Session | null, setSession: Dispatch<Se
         setSession({authenticated: false, setupRequired: false})
         return
       }
-      setData(current => ({...current, ...patch}))
+      // Nothing new: the same object, and the page is not drawn again.
+      setData(current => Object.entries(patch).every(([key, value]) => same(current[key as keyof PlatformData], value)) ? current : {...current, ...patch})
       setReady(true)
       setConnected(failedEndpoints.current.size === 0)
       if (!live && !failures.length) lastFullRefresh.current = Date.now()
@@ -87,6 +93,7 @@ export function usePlatformData(session: Session | null, setSession: Dispatch<Se
     controller.current = active
     flight.current = null
     lastFullRefresh.current = 0
+    snapshots.current = new Map()
     failedEndpoints.current.clear()
     setData(emptyData)
     setReady(false)

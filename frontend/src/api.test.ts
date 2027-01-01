@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, it, vi} from 'vitest'
-import {ApiError, apiErrorMessage, refreshComparison, request} from './api'
+import {ApiError, apiErrorMessage, refreshComparison, request, type Snapshots} from './api'
 
 describe('apiErrorMessage', () => {
   it('shows validation details when the API has no top-level message', () => {
@@ -87,4 +87,21 @@ describe('refreshComparison', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({code: 'source_unavailable', message: 'A source experiment is unavailable.'}), {status: 409})))
     await expect(refreshComparison('cmp', 'csrf')).rejects.toMatchObject({status: 409, body: {code: 'source_unavailable'}, message: 'A source experiment is unavailable.'})
   })
+})
+
+it('reuses the previous answer when the server says it has not changed', async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({items: [1]}, {headers: {ETag: '"a"'}})).mockResolvedValueOnce(new Response(null, {status: 304})).mockResolvedValueOnce(Response.json({items: [2]}, {headers: {ETag: '"b"'}}))
+  vi.stubGlobal('fetch', fetch)
+  const snapshots: Snapshots = new Map()
+  const read = () => request<{items: number[]}>('/operations', {}, undefined, undefined, snapshots)
+  const first = await read()
+  expect(await read()).toBe(first)
+  expect(await read()).toEqual({items: [2]})
+  expect(fetch.mock.calls.map(([, options]) => options.headers.get('If-None-Match'))).toEqual([null, '"a"', '"a"'])
+  expect(snapshots.get('/operations')?.tag).toBe('"b"')
+})
+
+it('reports an unexpected 304 instead of returning nothing', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, {status: 304})))
+  await expect(request('/operations')).rejects.toMatchObject({status: 304})
 })

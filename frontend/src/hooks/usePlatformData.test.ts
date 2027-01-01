@@ -75,3 +75,36 @@ it('keeps the previous list when a refresh returns incomplete data', async () =>
   expect(result.current.data.operations).toEqual([{id: 'op_saved'}])
   expect(result.current.connected).toBe(false)
 })
+
+it('keeps the same data while nothing changes and only replaces the list that did', async () => {
+  const users = {items: [{id: 'usr_1'}], assignments: []}, experiments = {items: [{id: 'exp_1'}], nextOffset: null}
+  let operations = {items: [{id: 'op_1'}]}
+  const system = {status: 'healthy'}
+  vi.mocked(request).mockImplementation(async path => path === '/users' ? users : path.startsWith('/experiments?') ? experiments : path === '/operations' ? operations : path === '/system' ? system : {items: []})
+  const setSession = vi.fn(), notify = vi.fn()
+  const {result} = renderHook(() => usePlatformData(session, setSession, notify))
+  await flush()
+  const before = result.current.data
+  await act(async () => {await vi.advanceTimersByTimeAsync(5000)})
+  expect(result.current.data).toBe(before)
+  operations = {items: [{id: 'op_1'}, {id: 'op_2'}]}
+  await act(async () => {await vi.advanceTimersByTimeAsync(5000)})
+  expect(result.current.data.operations).toHaveLength(2)
+  expect(result.current.data.system).toBe(before.system)
+  operations = {items: []}
+  await act(async () => {await vi.advanceTimersByTimeAsync(5000)})
+  expect(result.current.data.operations).toEqual([])
+})
+
+it('never offers one person the answers kept for another', async () => {
+  const setSession = vi.fn(), notify = vi.fn()
+  const {rerender} = renderHook(({current}) => usePlatformData(current, setSession, notify), {initialProps: {current: session}})
+  await flush()
+  const first = vi.mocked(request).mock.calls.at(-1)![4]
+  expect(first).toBeInstanceOf(Map)
+  vi.mocked(request).mockClear()
+  rerender({current: {authenticated: true, user: {id: 'guest', username: 'guest', role: 'user'}}})
+  await flush()
+  expect(vi.mocked(request).mock.calls.length).toBeGreaterThan(0)
+  expect(vi.mocked(request).mock.calls.every(call => call[4] !== first)).toBe(true)
+})

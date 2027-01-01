@@ -23,6 +23,10 @@ export function apiErrorMessage(body: Record<string, unknown>, fallback = 'The r
   return details.length ? details.join(' ') : fallback
 }
 
+// The last answer of each path, so the server can reply "not modified" instead of
+// sending it again. Kept in memory for one session only.
+export type Snapshots = Map<string, {tag: string; value: unknown}>
+
 // Shared transport also handles archive uploads and binary downloads.
 export async function requestResponse(path: string, options: RequestInit = {}, csrfToken?: string, signal?: AbortSignal): Promise<Response> {
   const method = options.method ?? 'GET'
@@ -36,7 +40,7 @@ export async function requestResponse(path: string, options: RequestInit = {}, c
     if (isAbort(cause)) throw cause
     throw new ApiError(0, {code: 'connection_failed', message: 'Cannot reach KubePhos. Check your connection and try again.'})
   }
-  if (response.ok) return response
+  if (response.ok || response.status === 304 && headers.has('If-None-Match')) return response
   let body: unknown
   try {body = await response.json()} catch (cause) {
     if (isAbort(cause)) throw cause
@@ -46,15 +50,22 @@ export async function requestResponse(path: string, options: RequestInit = {}, c
   throw new ApiError(response.status, {...details, message: apiErrorMessage(details, fallback)})
 }
 
-export async function request<T>(path: string, options: RequestInit = {}, csrfToken?: string, signal?: AbortSignal): Promise<T> {
-  const response = await requestResponse(path, options, csrfToken, signal)
+export async function request<T>(path: string, options: RequestInit = {}, csrfToken?: string, signal?: AbortSignal, snapshots?: Snapshots): Promise<T> {
+  const known = snapshots?.get(path)
+  const headers = new Headers(options.headers)
+  if (known) headers.set('If-None-Match', known.tag)
+  const response = await requestResponse(path, {...options, headers}, csrfToken, signal)
+  if (known && response.status === 304) return known.value as T
   if (response.status === 204) return undefined as T
   try {
     if (response.status === 202) {
       const body = await response.text()
       return body.trim() ? JSON.parse(body) as T : undefined as T
     }
-    return await response.json() as T
+    const value = await response.json() as T
+    const tag = snapshots && response.headers.get('ETag')
+    if (tag) snapshots.set(path, {tag, value})
+    return value
   } catch (cause) {
     if (isAbort(cause)) throw cause
     throw new ApiError(response.status, {code: 'invalid_response', message: 'KubePhos returned an incomplete response. Refresh the page and try again.'})
