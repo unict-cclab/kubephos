@@ -1,3 +1,4 @@
+import {ExplainedError} from '../errors/ExplainedError'
 import {useCallback, useEffect, useState} from 'react'
 import {request} from '../api'
 import type {Session} from '../types'
@@ -108,7 +109,7 @@ export function BenchmarkPanel({resourceId, kind = 'kubernetes-cluster', session
       <h3 id={`benchmark-${resourceId}`}>Benchmark</h3>
       {session.user?.role === 'admin' && <button type="button" className="button secondary compact" onClick={() => void start()} disabled={starting || running || !benchmarks}>{shown ? 'Run again' : 'Run benchmark'}</button>}
     </header>
-    {error && <p className="performance-error" role="alert">{error}</p>}
+    {error && <div className="performance-error" role="alert"><ExplainedError message={error} /></div>}
     {running && <Progress benchmark={latest} />}
     {latest?.status === 'failed' && <p className="performance-error" role="alert">Failed: {latest.error}</p>}
     {shown?.result ? <>

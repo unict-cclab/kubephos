@@ -1,3 +1,4 @@
+import {ExplainedError} from '../errors/ExplainedError'
 import {FormTabs} from './FormTabs'
 import {ErrorFeedback} from './ToastRegion'
 import {useErrorState} from './ToastRegion'
@@ -51,7 +52,7 @@ export function ResourceActivity({resource, initialRun, openOperation, openPipel
  const status = runID ? run?.status : operation?.status
  const showLogs = runID && openPipelineRun ? ()=>openPipelineRun(runID) : operationID ? ()=>openOperation(operationID) : undefined
  return <>
-  {resource.error&&<ErrorFeedback message={resource.error}/>}
+  {resource.error&&!nodes.some(node=>node.detail===resource.error)&&<div className="error-notice" role="alert"><ExplainedError message={resource.error}/></div>}
   <ErrorFeedback message={error}/>
   <section className="details-section activity-status"><div><span>Status</span><strong className={`status-pill ${resource.status}`}>{resource.status}</strong></div>{nodes.length>0&&<div><span>Progress</span><strong>{nodes.filter(node=>node.status==='succeeded').length}/{nodes.length}</strong></div>}</section>
   <FormTabs label="Activity sections" selectedId={tab} onSelect={setTab} items={[

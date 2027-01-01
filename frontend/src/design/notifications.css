@@ -85,6 +85,8 @@
   .toast.info { border: 1px solid color-mix(in srgb, var(--blue) 30%, transparent); background: var(--blue-background); color: var(--blue); }
   .toast-message { line-height: 1.4; }
   .toast-message::before { content: none; }
+  .toast:has(.explained-error) { align-items: flex-start; }
+  .toast-message p { margin: 0; }
   .toast .icon-button { color: inherit; }
   .toast .icon-button:hover:not(:disabled) { background: color-mix(in srgb, currentColor 10%, transparent); color: inherit; }
   .loading-indicator { border-color: var(--border); border-top-color: var(--foreground); }
@@ -155,4 +157,25 @@
   @media (max-width: 600px) {
     .source-alert { grid-template-columns: minmax(0, 1fr); padding: 16px; }
   }
+
+  /* An error in plain words, with the original text one click away. */
+  .explained-error { display: grid; gap: 4px; min-width: 0; white-space: normal; }
+  .explained-error strong { display: block; font-weight: 600; }
+  .explained-error p { margin: 0; }
+  .explained-error details { margin: 0; border: 0; padding: 0; background: transparent; }
+  .explained-error summary { width: fit-content; color: inherit; font-size: 12px; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+  .explained-error pre {
+    max-height: 160px;
+    margin: 6px 0 0;
+    border: 0;
+    padding: 0;
+    overflow: auto;
+    background: transparent;
+    color: inherit;
+    font: 12px/1.5 var(--font-mono);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .error-notice { margin-bottom: 24px; border-radius: var(--radius-md); padding: 12px 16px; background: var(--error-background); color: var(--error-foreground); font-size: 13px; }
+  .error-notice p { margin: 0; }
 }

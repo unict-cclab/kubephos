@@ -1,3 +1,4 @@
+import {ExplainedError} from '../errors/ExplainedError'
 import {useState, type ReactNode} from 'react'
 import {ActionIcon} from '../components/ActionIcon'
 import {FormTabs} from '../components/FormTabs'
@@ -53,7 +54,7 @@ export function SimulatorResult({simulation, reference, actions}: {simulation: S
     </header>
     {status === 'running' && <Progress percent={simulation.percent} stop={actions.stop} />}
     {status === 'stopped' && <Empty title="Simulation stopped">It has no result.</Empty>}
-    {status === 'failed' && <p className="performance-error" role="alert">{simulation.error}</p>}
+    {status === 'failed' && simulation.error && <div className="performance-error" role="alert"><ExplainedError message={simulation.error} /></div>}
     {simulation.result && <Answer key={simulation.id} result={simulation.result} settings={settings} reference={reference} actions={actions} />}
   </section>
 }

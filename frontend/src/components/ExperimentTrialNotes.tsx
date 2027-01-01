@@ -1,3 +1,4 @@
+import {ExplainedError} from '../errors/ExplainedError'
 import {formatDate} from '../lib'
 import type {Experiment, ExperimentTrial} from '../types'
 
@@ -35,14 +36,13 @@ export function ExperimentExecutionCount({experiment}: {experiment: Experiment})
 // Notes under a run's status: resting between repetitions and kept results with failed cleanup.
 export function ExperimentTrialNotes({experiment, now}: {experiment: Experiment; now?: number}) {
   const resting = ['queued', 'running'].includes(experiment.status) ? restingUntil(experiment, now) : undefined
-  const failedCleanups = experiment.variants.flatMap(variant => variant.trials.filter(trial => trial.cleanupError).map(trial => ({variant, trial})))
+  const failedCleanups = experiment.variants.flatMap(variant => variant.trials.filter(trial => trial.cleanupError).map(trial => ({id: trial.id, name: `${variant.alias || variant.name} · ${trialLabel(trial)}`, error: trial.cleanupError!})))
   if (!resting && !failedCleanups.length) return null
-  const details = failedCleanups.map(({variant, trial}) => `${variant.alias || variant.name} · ${trialLabel(trial)}: ${trial.cleanupError}`)
   return <span className="trial-notes">
     {resting && <small className="trial-note">Resting until {formatDate(resting)}</small>}
     {failedCleanups.length > 0 && <details className="trial-cleanup-warning" onClick={event => event.stopPropagation()}>
-      <summary title={details.join('\n')}><WarningIcon />Result kept — cleanup failed{failedCleanups.length > 1 ? ` (${failedCleanups.length})` : ''}</summary>
-      <ul>{details.map(detail => <li key={detail}>{detail}</li>)}</ul>
+      <summary title={failedCleanups.map(({name, error}) => `${name}: ${error}`).join('\n')}><WarningIcon />Result kept — cleanup failed{failedCleanups.length > 1 ? ` (${failedCleanups.length})` : ''}</summary>
+      <ul>{failedCleanups.map(({id, name, error}) => <li key={id}>{name}<ExplainedError message={error} /></li>)}</ul>
     </details>}
   </span>
 }

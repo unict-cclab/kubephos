@@ -1,3 +1,4 @@
+import {ExplainedError} from '../errors/ExplainedError'
 import {ActionIcon} from './ActionIcon'
 import {useState, type CSSProperties} from 'react'
 
@@ -80,6 +81,6 @@ export function ExecutionProgressGraph({nodes, label, openOperation, showLogs}: 
     <div className={`execution-graph-track${visibleNodes.length > 6 ? ' dense' : ''}`} role="group" aria-label={`${label} steps`} style={{'--execution-step-count': visibleNodes.length} as CSSProperties}>{visibleNodes.map((node, index) => <button type="button" key={node.id} className={`execution-graph-node ${phase(node.status)} ${selected.id === node.id ? 'selected' : ''}`} aria-pressed={selected.id === node.id} aria-current={phase(node.status) === 'active' ? 'step' : undefined} aria-label={`${index + 1}. ${node.title}: ${statusLabel(node.status)}`} onClick={() => setChosen(node.id)}>
       <span className="execution-graph-marker" aria-hidden="true">{phase(node.status) === 'complete' ? <ActionIcon name="check" /> : phase(node.status) === 'failed' ? <ActionIcon name="close" /> : phase(node.status) === 'canceled' ? <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2" /></svg> : index + 1}</span><span className="execution-graph-caption"><strong>{node.title}</strong><small>{statusLabel(node.status)}</small></span>
     </button>)}</div>
-    <div className="execution-graph-inspector"><div><span className={`execution-graph-state ${phase(selected.status)}`}>{statusLabel(selected.status)}</span><strong>{selected.title}</strong>{selected.detail && <p>{selected.detail}</p>}</div>{selected.operationId && openOperation ? <button type="button" className="button secondary compact" onClick={() => openOperation(selected.operationId!)}>Open logs</button> : showLogs ? <button type="button" className="button secondary compact" onClick={showLogs}>Open logs</button> : null}</div>
+    <div className="execution-graph-inspector"><div><span className={`execution-graph-state ${phase(selected.status)}`}>{statusLabel(selected.status)}</span><strong>{selected.title}</strong>{selected.detail && (['failed', 'canceled'].includes(phase(selected.status)) ? <ExplainedError message={selected.detail} /> : <p>{selected.detail}</p>)}</div>{selected.operationId && openOperation ? <button type="button" className="button secondary compact" onClick={() => openOperation(selected.operationId!)}>Open logs</button> : showLogs ? <button type="button" className="button secondary compact" onClick={showLogs}>Open logs</button> : null}</div>
   </div>
 }

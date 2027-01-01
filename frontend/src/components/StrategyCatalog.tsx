@@ -1,3 +1,4 @@
+import {ExplainedError} from '../errors/ExplainedError'
 import {ErrorFeedback, useErrorState} from './ToastRegion'
 import {ValidatedInput} from './ValidatedInput'
 import {ResourceListAction} from './ResourceListHeading'
@@ -56,7 +57,7 @@ export function StrategyCatalog(props: Props) {
     <div className="details-summary"><div><span>Status</span><strong>{strategyStatus(selected.status)}</strong></div><div><span>Type</span><strong>{pluginName(selected)}</strong></div>{selected.sourceImage && <div><span>Image</span><strong>{selected.sourceImage}</strong></div>}</div>
     {selected.source && <StrategySourceSummary strategy={selected} />}
     {hasInputData(selected.defaultConfiguration) && <section className="details-section"><div className="details-heading"><strong>Default settings</strong></div><StrategyDefaults value={selected.defaultConfiguration} /></section>}
-    {selected.error && <ErrorFeedback message={selected.error}/>}
+    {selected.error && <div className="error-notice" role="alert"><ExplainedError message={selected.error} /></div>}
     <div className="managed-actions">{props.isAdmin && <button className="button secondary compact" disabled={!['succeeded', 'failed', 'canceled'].includes(selected.status)} onClick={() => edit(selected)}>Edit settings</button>}{selected.operationId && <button className="button secondary compact" onClick={() => props.openOperation(selected.operationId!)}>Activity</button>}</div>
   </article></div></>
   return <>
