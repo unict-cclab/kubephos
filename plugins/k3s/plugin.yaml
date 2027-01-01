@@ -112,6 +112,9 @@ spec:
       previousNodeSettings:
         type: object
         x-kubephos-hidden: true
+      autoscaling:
+        type: boolean
+        x-kubephos-hidden: true
       reconcile:
         type: boolean
       previousMachineSetRef:

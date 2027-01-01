@@ -36,6 +36,7 @@ type Invocation struct {
 }
 
 type Spec struct {
+	allowSparseTopology      bool
 	Phases                   []Phase           `json:"phases,omitempty"`
 	ClusterName              string            `json:"clusterName,omitempty"`
 	ClusterNetworks          map[string]string `json:"clusterNetworks,omitempty"`
@@ -257,6 +258,14 @@ func (plugin Plugin) Execute(ctx context.Context, step domain.PlanStep, log plug
 	if err != nil {
 		return nil, err
 	}
+	ctx, release, err := LockTopology(ctx, func(ctx context.Context, stdin []byte, args ...string) (string, error) {
+		return plugin.runner().Run(ctx, cluster.Spec.Kubeconfig, stdin, args...)
+	})
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
 	nodes, zones, err := discoverNodes(ctx, plugin.runner(), cluster.Spec.Kubeconfig, spec)
 	if err != nil {
 		return nil, err
@@ -268,11 +277,17 @@ func (plugin Plugin) Execute(ctx context.Context, step domain.PlanStep, log plug
 	if err := log("info", "Applying node-pinned traffic shaping across application zones"); err != nil {
 		return nil, err
 	}
+	if _, err := plugin.runner().Run(ctx, cluster.Spec.Kubeconfig, profileStateManifest(application, nodes, spec), "create", "-f", "-"); err != nil {
+		return nil, fmt.Errorf("record live network profile: %w", err)
+	}
 	if _, err := plugin.runner().Run(ctx, cluster.Spec.Kubeconfig, manifest, "apply", "-f", "-"); err != nil {
 		return nil, err
 	}
 	if _, err := plugin.runner().Run(ctx, cluster.Spec.Kubeconfig, nil, "rollout", "status", "daemonset", "-n", chaosNS, "-l", profileLabel+"="+application.Metadata.OwnershipMarker, "--timeout=3m"); err != nil {
 		return nil, fmt.Errorf("network shapers did not become ready: %w", err)
+	}
+	if err := verifyAppliedProfile(ctx, plugin.runner(), cluster.Spec.Kubeconfig, application, nodes, zones, spec); err != nil {
+		return nil, err
 	}
 	activeNodes, links := profileDimensions(nodes, zones, spec)
 	value := result{NetworkInjection: networkInjection{APIVersion: artifactAPI, Kind: "NetworkInjection", Metadata: networkInjectionMetadata{Name: application.Spec.Namespace, Version: "v1alpha1"}, Spec: networkInjectionSpec{ApplicationRef: application.Spec.ApplicationRef, ClusterServer: cluster.Spec.Server, Namespace: application.Spec.Namespace, Zones: zones, Nodes: len(nodes), Links: len(zones) * (len(zones) - 1), Configuration: spec}}}
@@ -286,6 +301,14 @@ func (plugin Plugin) Verify(ctx context.Context, step domain.PlanStep, raw json.
 	if err != nil {
 		return domain.HealthReport{}, err
 	}
+	ctx, release, err := LockTopology(ctx, func(ctx context.Context, stdin []byte, args ...string) (string, error) {
+		return plugin.runner().Run(ctx, cluster.Spec.Kubeconfig, stdin, args...)
+	})
+	if err != nil {
+		return domain.HealthReport{}, err
+	}
+	defer release()
+
 	count, err := profileCount(ctx, plugin.runner(), cluster.Spec.Kubeconfig, application)
 	if step.Cleanup {
 		if err != nil || count != 0 {
@@ -297,9 +320,35 @@ func (plugin Plugin) Verify(ctx context.Context, step domain.PlanStep, raw json.
 	if err := json.Unmarshal(raw, &value); err != nil {
 		return domain.HealthReport{}, err
 	}
+	spec.allowSparseTopology = true
 	nodes, zones, err := discoverNodes(ctx, plugin.runner(), cluster.Spec.Kubeconfig, spec)
 	if err != nil {
 		return unhealthy("Selected nodes cannot be rediscovered: "+err.Error(), "nodes", "unavailable"), nil
+	}
+	stateRaw, stateErr := plugin.runner().Run(ctx, cluster.Spec.Kubeconfig, nil, "get", "configmap", ProfileStateName(application.Metadata.OwnershipMarker), "-n", chaosNS, "--ignore-not-found", "-o", "json")
+	if stateErr != nil {
+		return domain.HealthReport{}, stateErr
+	}
+	if strings.TrimSpace(stateRaw) != "" {
+		var state profileState
+		var live liveProfile
+		if json.Unmarshal([]byte(stateRaw), &state) != nil || json.Unmarshal([]byte(state.Data["profile"]), &live) != nil {
+			return unhealthy("Live network profile is invalid", "networkInjection", "invalid"), nil
+		}
+		before, _ := json.Marshal(live.InitialNodes)
+		after, _ := json.Marshal(nodes)
+		if string(before) != string(after) {
+			if value.NetworkInjection.Spec.ClusterServer != cluster.Spec.Server || value.NetworkInjection.Spec.Namespace != application.Spec.Namespace {
+				return unhealthy("Network injection result is invalid", "artifact", "invalid"), nil
+			}
+			runner := topologyRunner{func(ctx context.Context, stdin []byte, args ...string) (string, error) {
+				return plugin.runner().Run(ctx, cluster.Spec.Kubeconfig, stdin, args...)
+			}}
+			if err := reconcileProfile(ctx, runner, state, live, nil); err != nil {
+				return unhealthy("Could not reconcile network topology: "+err.Error(), "networkInjection", "incomplete"), nil
+			}
+			return domain.HealthReport{Status: domain.HealthHealthy, Summary: "Inter-zone network injection follows the active node topology", Checks: map[string]string{"networkInjection": "verified"}}, nil
+		}
 	}
 	activeNodes, links := profileDimensions(nodes, zones, spec)
 	if value.NetworkInjection.APIVersion != artifactAPI || value.NetworkInjection.Kind != "NetworkInjection" || value.NetworkInjection.Spec.ClusterServer != cluster.Spec.Server || value.NetworkInjection.Spec.Namespace != application.Spec.Namespace || value.NetworkInjection.Spec.Nodes != activeNodes || value.NetworkInjection.Spec.Links != links {
@@ -322,7 +371,20 @@ func (plugin Plugin) Cleanup(ctx context.Context, step domain.PlanStep, _ json.R
 	if err != nil {
 		return err
 	}
+	ctx, release, err := LockTopology(ctx, func(ctx context.Context, stdin []byte, args ...string) (string, error) {
+		return plugin.runner().Run(ctx, cluster.Spec.Kubeconfig, stdin, args...)
+	})
+	if err != nil {
+		return err
+	}
+	defer release()
+
 	if err := log("warning", "Removing all owned node traffic shapers"); err != nil {
+		return err
+	}
+	// Remove the live descriptor first: concurrent scaling cannot resurrect a
+	// profile after cleanup. Late children reference this deleted UID and are GC'd.
+	if _, err = plugin.runner().Run(ctx, cluster.Spec.Kubeconfig, nil, "delete", "configmap", "-n", chaosNS, "-l", profileLabel+"="+application.Metadata.OwnershipMarker, "--ignore-not-found", "--wait=true"); err != nil {
 		return err
 	}
 	_, err = plugin.runner().Run(ctx, cluster.Spec.Kubeconfig, nil, "delete", "daemonset", "-n", chaosNS, "-l", profileLabel+"="+application.Metadata.OwnershipMarker, "--ignore-not-found", "--wait=true", "--timeout=5m")
@@ -480,7 +542,7 @@ func discoverNodes(ctx context.Context, runner commandRunner, kubeconfig string,
 		if !zones[spec.ClusterName] || len(nodes) < 1 || len(zones) < 2 {
 			return nil, nil, errors.New("Cilium shaping requires local nodes and remote cluster networks")
 		}
-	} else if len(nodes) < 2 || len(zones) < 2 {
+	} else if !spec.allowSparseTopology && (len(nodes) < 2 || len(zones) < 2) {
 		return nil, nil, errors.New("at least two selected nodes in two different zones are required")
 	}
 	zoneNames := make([]string, 0, len(zones))
@@ -617,7 +679,7 @@ func networkManifest(application applicationDeployment, nodes []node, spec Spec)
 			labels["kubephos.dev/network-timeline"] = "true"
 			labels["kubephos.dev/network-duration"] = fmt.Sprint(total)
 		}
-		resources = append(resources, map[string]any{"apiVersion": "apps/v1", "kind": "DaemonSet", "metadata": map[string]any{"name": name, "namespace": chaosNS, "labels": labels}, "spec": map[string]any{"selector": map[string]any{"matchLabels": map[string]string{"app.kubernetes.io/name": name}}, "template": map[string]any{"metadata": map[string]any{"labels": labels}, "spec": map[string]any{"hostPID": true, "nodeSelector": map[string]string{"kubernetes.io/hostname": source.Name}, "tolerations": []map[string]string{{"operator": "Exists"}}, "terminationGracePeriodSeconds": 15, "containers": []map[string]any{{"name": "node-shaper", "image": chaosImage, "imagePullPolicy": "IfNotPresent", "securityContext": map[string]bool{"privileged": true}, "command": []string{"/bin/sh", "-ec"}, "args": []string{func() string {
+		resources = append(resources, map[string]any{"apiVersion": "apps/v1", "kind": "DaemonSet", "metadata": map[string]any{"name": name, "namespace": chaosNS, "labels": labels}, "spec": map[string]any{"selector": map[string]any{"matchLabels": map[string]string{"app.kubernetes.io/name": name}}, "template": map[string]any{"metadata": map[string]any{"labels": labels}, "spec": map[string]any{"volumes": []map[string]any{{"name": "topology", "configMap": map[string]any{"name": name, "optional": true}}, {"name": "profile-clock", "configMap": map[string]any{"name": ProfileStateName(application.Metadata.OwnershipMarker), "optional": true}}}, "hostPID": true, "nodeSelector": map[string]string{"kubernetes.io/hostname": source.Name}, "tolerations": []map[string]string{{"operator": "Exists"}}, "terminationGracePeriodSeconds": 15, "containers": []map[string]any{{"name": "node-shaper", "volumeMounts": []map[string]any{{"name": "topology", "mountPath": "/var/run/kubephos-topology", "readOnly": true}, {"name": "profile-clock", "mountPath": "/var/run/kubephos-profile", "readOnly": true}}, "image": chaosImage, "imagePullPolicy": "IfNotPresent", "securityContext": map[string]bool{"privileged": true}, "command": []string{"/bin/sh", "-ec"}, "args": []string{func() string {
 			if len(spec.Phases) > 0 {
 				return phasedShapingScript(spec, source.Zone, targetZones, byZone)
 			}
@@ -629,7 +691,7 @@ func networkManifest(application applicationDeployment, nodes []node, spec Spec)
 
 func shapingScript(spec Spec, sourceZone string, targetZones []string, networks map[string][]string) string {
 	var value strings.Builder
-	value.WriteString("host() { nsenter -t 1 -n -- \"$@\"; }\nowns=false\ncleanup() { if [ \"$owns\" = true ]; then host tc qdisc del dev " + spec.NetworkInterface + " root 2>/dev/null || true; fi; }\ntrap cleanup EXIT\ntrap 'exit 0' INT TERM\nexisting=\"$(host tc qdisc show dev " + spec.NetworkInterface + ")\"\ncase \"$existing\" in *\"qdisc noqueue 0:\"*) ;; *\"qdisc prio 1:\"*) owns=true; cleanup; owns=false ;; *) echo \"refusing to replace existing qdisc: $existing\" >&2; exit 1 ;; esac\nhost tc qdisc add dev " + spec.NetworkInterface + " root handle 1: prio bands " + fmt.Sprint(len(targetZones)+1) + " priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\nowns=true\n")
+	value.WriteString("host() { nsenter -t 1 -n -- \"$@\"; }\nowns=false\ncleanup() { if [ \"$owns\" = true ]; then host tc qdisc del dev " + spec.NetworkInterface + " root 2>/dev/null || true; fi; }\ntrap cleanup EXIT\ntrap 'exit 0' INT TERM\nexisting=\"$(host tc qdisc show dev " + spec.NetworkInterface + ")\"\ncase \"$existing\" in *\"qdisc noqueue 0:\"*) ;; *\"qdisc prio 1:\"*) owns=true; cleanup; owns=false ;; *) echo \"refusing to replace existing qdisc: $existing\" >&2; exit 1 ;; esac\nhost tc qdisc add dev " + spec.NetworkInterface + " root handle 1: prio bands 16 priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\nowns=true\n")
 	for index, zone := range targetZones {
 		link := effective(spec, sourceZone, zone)
 		band, handle := index+2, (index+2)*10
@@ -651,7 +713,8 @@ func shapingScript(spec Spec, sourceZone string, targetZones []string, networks 
 			value.WriteString(fmt.Sprintf("host tc filter add dev %s protocol ip parent 1:0 prio 3 u32 match ip dst %s flowid 1:%d\n", spec.NetworkInterface, destination, band))
 		}
 	}
-	value.WriteString("while :; do sleep 3600 & wait $!; done\n")
+	value.WriteString(topologyHook())
+	value.WriteString("phase=0\nwhile :; do refresh_topology; sleep 0.1 & wait $!; done\n")
 	return value.String()
 }
 
@@ -825,7 +888,7 @@ func verifyQdiscs(raw []byte, nodeName, sourceZone string, targetZones []string,
 			children[qdisc.Parent] = qdisc
 		}
 	}
-	if rootBands != len(targetZones)+1 || len(children) != len(targetZones) {
+	if rootBands != 16 || len(children) != len(targetZones) {
 		return fmt.Errorf("kernel profile topology on %s is incomplete", nodeName)
 	}
 	for index, target := range targetZones {

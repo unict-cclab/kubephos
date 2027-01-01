@@ -70,8 +70,26 @@ func (s *Server) getArtifact(response http.ResponseWriter, request *http.Request
 }
 
 func (s *Server) downloadArtifact(response http.ResponseWriter, request *http.Request) {
+	response.Header().Set("Cache-Control", "no-store")
 	artifact, ok := s.browserArtifact(response, request)
 	if !ok {
+		return
+	}
+	// Dataset IDs and verified digests are immutable. Revalidate cached browser
+	// copies only after the current user's access has been checked above.
+	etag := ""
+	if artifact.Type == "TimeSeriesDataset" && artifact.Digest != "" && !artifact.VerifiedAt.IsZero() {
+		etag = "W/" + strconv.Quote(artifact.Digest)
+	}
+	cacheHeaders := func() {
+		response.Header().Set("Cache-Control", "private, no-cache")
+		response.Header().Set("ETag", etag)
+		response.Header().Add("Vary", "Cookie")
+		response.Header().Add("Vary", "Accept-Encoding")
+	}
+	if etag != "" && datasetETagMatches(request.Header.Get("If-None-Match"), etag) {
+		cacheHeaders()
+		response.WriteHeader(http.StatusNotModified)
 		return
 	}
 	value, err := s.readArtifactPayload(request.Context(), artifact)
@@ -79,10 +97,24 @@ func (s *Server) downloadArtifact(response http.ResponseWriter, request *http.Re
 		writeError(response, http.StatusBadGateway, "storage_error", "Artifact integrity verification failed.")
 		return
 	}
+	if etag != "" {
+		cacheHeaders()
+	}
 	response.Header().Set("Content-Type", artifact.MediaType)
 	response.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": artifactFilename(artifact)}))
 	response.Header().Set("X-Content-Type-Options", "nosniff")
 	writeArtifactBody(response, request, artifact, value)
+}
+
+// A weak validator covers both identity and gzip representations of a dataset.
+func datasetETagMatches(header, etag string) bool {
+	for _, candidate := range strings.Split(header, ",") {
+		candidate = strings.TrimSpace(candidate)
+		if candidate == "*" || strings.TrimPrefix(candidate, "W/") == strings.TrimPrefix(etag, "W/") {
+			return true
+		}
+	}
+	return false
 }
 
 // comparisonRetainedArtifact lets a comparison owner read results frozen by

@@ -14,13 +14,15 @@ import (
 
 	"kubephos.dev/kubephos/internal/domain"
 	"kubephos.dev/kubephos/internal/id"
+	"kubephos.dev/kubephos/internal/nodeautoscaling"
 	"kubephos.dev/kubephos/internal/placement"
 	"kubephos.dev/kubephos/internal/storage"
 )
 
 type clusterMaintenanceInput struct {
-	PoolSettings *[]poolSettingsUpdate `json:"poolSettings,omitempty"`
-	UpdatedAt    *time.Time            `json:"updatedAt,omitempty"`
+	PoolAutoscaling []storage.PoolAutoscaler `json:"poolAutoscaling,omitempty"`
+	PoolSettings    *[]poolSettingsUpdate    `json:"poolSettings,omitempty"`
+	UpdatedAt       *time.Time               `json:"updatedAt,omitempty"`
 	clusterTopologyChange
 	// Members changes the topology of the named clusters of a multi cluster environment.
 	Members []memberTopologyChange `json:"members,omitempty"`
@@ -170,6 +172,10 @@ func maintenanceMachines(saved managedKubernetesClusterInput, input clusterTopol
 		m.Storage = desired.MachineStorages[name]
 		result = append(result, m)
 	}
+	desired.MachineAllocations = map[string]managedMachineAllocation{}
+	for _, machine := range result {
+		desired.MachineAllocations[machine.Name] = managedMachineAllocation{VMID: machine.VMID, Address: machine.Address}
+	}
 	if reflect.DeepEqual(saved.ApplicationPools, desired.ApplicationPools) && reflect.DeepEqual(previous, result) {
 		return desired, nil, errors.New("No topology or placement changes were selected.")
 	}
@@ -197,11 +203,15 @@ func (s *Server) reconfigureKubernetesCluster(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if input.PoolSettings != nil {
+		if len(input.PoolAutoscaling) > 0 {
+			writeError(w, 422, "invalid_settings", "Save pool labels and taints separately from autoscaling.")
+			return
+		}
 		s.updateClusterPoolSettings(w, r, resource, input)
 		return
 	}
 	if saved.Mode == "multi" {
-		s.reconfigureMultiCluster(w, r, resource, saved, input.Members)
+		s.reconfigureMultiCluster(w, r, resource, saved, input.Members, input.PoolAutoscaling)
 		return
 	}
 
@@ -233,8 +243,11 @@ func (s *Server) reconfigureKubernetesCluster(w http.ResponseWriter, r *http.Req
 	pipeline := domain.Pipeline{ID: id.New("pipe"), WorkspaceID: resource.WorkspaceID, Name: fmt.Sprintf("maintain-%s-%s", resource.ID, id.New("change")), Definition: validated.Definition, Resolution: validated.Resolution, Validation: validated.Validation, Hash: validated.Hash}
 	lifecycle := pipelineRunForManagedPipeline(pipeline, "Maintain "+resource.Name)
 	spec, _ := json.Marshal(desired)
-	if err := s.store.CreateManagedClusterMaintenance(r.Context(), resource.ID, resource.PipelineRunID, spec, pipeline, lifecycle); err != nil {
-		if errors.Is(err, storage.ErrConflict) {
+	if err := s.store.CreateManagedClusterMaintenanceWithAutoscaling(r.Context(), resource.ID, resource.PipelineRunID, spec, pipeline, lifecycle, input.PoolAutoscaling, requestUser(r).ID); err != nil {
+		var invalid *nodeautoscaling.InvalidSettings
+		if errors.As(err, &invalid) {
+			writeError(w, 422, "invalid_settings", invalid.Message)
+		} else if errors.Is(err, storage.ErrConflict) {
 			writeError(w, 409, "cluster_in_use", "Maintenance requires no queued or running experiments or other lifecycle operations.")
 		} else {
 			writeError(w, 500, "database_error", "Could not queue cluster maintenance.")
@@ -307,6 +320,7 @@ func withTopologyMaintenance(definition domain.PipelineDefinition, prefix string
 			if topology == nil || json.Unmarshal(stage.Spec, &spec) != nil || spec == nil {
 				return definition, errors.New("Kubernetes configuration is invalid.")
 			}
+			delete(spec, "autoscaling")
 			spec["reconcile"] = true
 			spec["previousMachineSetRef"] = verified.machineSet.ID
 			spec["nodePools"] = managedClusterNodePools(desired)

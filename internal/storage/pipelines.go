@@ -396,6 +396,13 @@ func (s *Store) ClaimPipelineRun(ctx context.Context, owner string) (domain.Pipe
 			  AND candidate.scheduled_for <= now()
               AND (candidate.application_namespace='' OR NOT application_namespace_reserved(candidate.cluster_resource_id,candidate.application_namespace,candidate.id))
 			  AND (candidate.lease_until IS NULL OR candidate.lease_until < now())
+              -- Active trials keep running during pool scaling. Queued trials
+              -- wait for its lifecycle, so they cannot starve the scaling run.
+              AND (candidate.status=$2 OR NOT EXISTS (
+                SELECT 1 FROM managed_resources m WHERE m.id=candidate.cluster_resource_id
+                AND (m.deleted_at IS NOT NULL OR m.recreation_pipeline_run_id IS NOT NULL
+                     OR m.deletion_pipeline_run_id IS NOT NULL OR m.deletion_operation_id IS NOT NULL)
+              ))
 			  AND NOT EXISTS (
 				SELECT 1
 				FROM experiment_variants earlier_variant

@@ -49,6 +49,9 @@ func installCommandForSpec(spec Spec, role, nodeName, server, token string, firs
 		}
 		command += " --cluster-dns=" + shellQuote(dnsAddress.String()) + " --flannel-backend=none --disable-network-policy --disable-kube-proxy --disable=traefik --disable=servicelb --cluster-cidr=" + shellQuote(spec.PodCIDR) + " --service-cidr=" + shellQuote(spec.ServiceCIDR)
 	}
+	if spec.Autoscaling && role == "agent" {
+		command += " --node-taint " + shellQuote("kubephos.dev/autoscaling-pending:NoSchedule")
+	}
 	for _, taint := range machineTaints(spec, nodeName) {
 		value := taint.Key
 		if taint.Value != "" {

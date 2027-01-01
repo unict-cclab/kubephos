@@ -53,11 +53,11 @@ describe('platform refresh', () => {
 
   it('clears the session on an unauthorized endpoint and aborts requests on unmount', async () => {
     const setSession = vi.fn(), notify = vi.fn()
-    vi.mocked(request).mockImplementation(async path => {if (path === '/operations') throw new ApiError(401, {}); return respond(path)})
+    vi.mocked(request).mockImplementation(async path => {if (path === '/operations') throw new ApiError(401, {}); if(path === '/users') return new Promise(() => {}); return respond(path)})
     const {unmount} = renderHook(() => usePlatformData(session, setSession, notify))
     await flush()
     expect(setSession).toHaveBeenCalledWith({authenticated: false, setupRequired: false})
-    const signal = vi.mocked(request).mock.calls[0][3]!
+    const signal = vi.mocked(request).mock.calls.find(([path]) => path === '/users')![3]!
     unmount()
     expect(signal.aborted).toBe(true)
   })
@@ -74,6 +74,106 @@ it('keeps the previous list when a refresh returns incomplete data', async () =>
   await act(async () => {await vi.advanceTimersByTimeAsync(5000)})
   expect(result.current.data.operations).toEqual([{id: 'op_saved'}])
   expect(result.current.connected).toBe(false)
+})
+
+it('loads Overview without fetching experiment history, operations or users', async () => {
+  const setSession=vi.fn(), notify=vi.fn()
+  const {result}=renderHook(()=>usePlatformData(session,setSession,notify,'overview'))
+  await flush()
+  expect(result.current.ready).toBe(true)
+  expect(vi.mocked(request).mock.calls.some(([path])=>path==='/overview')).toBe(true)
+  expect(vi.mocked(request).mock.calls.some(([path])=>path.startsWith('/experiments') || path==='/users' || path==='/operations')).toBe(false)
+  await act(async()=>{await vi.advanceTimersByTimeAsync(15000)})
+  expect(vi.mocked(request).mock.calls.filter(([path])=>path==='/overview')).toHaveLength(4)
+  expect(vi.mocked(request).mock.calls.filter(([path])=>path==='/catalog/applications')).toHaveLength(1)
+})
+
+it('does not let a slow endpoint in the previous section block navigation or polling',async()=>{
+  let done!:(value:unknown)=>void
+  vi.mocked(request).mockImplementation(path=>path==='/users'?new Promise(resolve=>{done=resolve}):respond(path))
+  const setSession=vi.fn(),notify=vi.fn()
+  const {result,rerender}=renderHook(({view}:{view:'users'|'overview'})=>usePlatformData(session,setSession,notify,view),{initialProps:{view:'users'}})
+  await flush()
+  expect(result.current.ready).toBe(false)
+  rerender({view:'overview'})
+  await flush()
+  expect(result.current.ready).toBe(true)
+  await act(async()=>{await vi.advanceTimersByTimeAsync(5000)})
+  expect(vi.mocked(request).mock.calls.filter(([path])=>path==='/users')).toHaveLength(1)
+  expect(vi.mocked(request).mock.calls.filter(([path])=>path==='/overview')).toHaveLength(2)
+  await act(async()=>done({items:[],assignments:[]}))
+})
+
+it('retains cached lists while refreshing the section after navigation',async()=>{
+  const setSession=vi.fn(),notify=vi.fn()
+  const {result,rerender}=renderHook(({view}:{view:'users'|'overview'})=>usePlatformData(session,setSession,notify,view),{initialProps:{view:'users'}})
+  await flush()
+  rerender({view:'overview'});await flush()
+  let done!:(value:unknown)=>void
+  vi.mocked(request).mockImplementation(path=>path==='/users'?new Promise(resolve=>{done=resolve}):respond(path))
+  rerender({view:'users'})
+  expect(result.current.ready).toBe(true)
+  await flush()
+  expect(result.current.ready).toBe(true)
+  await act(async()=>done({items:[{id:'new-user'}],assignments:[]}))
+  expect(result.current.data.users).toEqual([{id:'new-user'}])
+})
+
+it('refreshes after an in-flight read when a mutation requests fresh data',async()=>{
+  let done!:(value:unknown)=>void
+  let reads=0
+  vi.mocked(request).mockImplementation(path=>path==='/users'?++reads===1?new Promise(resolve=>{done=resolve}):Promise.resolve({items:[{id:'saved'}]}):respond(path))
+  const setSession=vi.fn(),notify=vi.fn()
+  const {result}=renderHook(()=>usePlatformData(session,setSession,notify,'users'))
+  await flush()
+  let refreshed!:Promise<void>
+  act(()=>{refreshed=result.current.load()})
+  await act(async()=>{done({items:[{id:'old'}]});await refreshed})
+  expect(reads).toBe(2)
+  expect(result.current.data.users).toEqual([{id:'saved'}])
+})
+
+it('aborts timed-out reads and allows subsequent retries',async()=>{
+  const visibility=vi.spyOn(document,'visibilityState','get').mockReturnValue('hidden')
+  vi.mocked(request).mockImplementation((path,_options,_csrf,signal)=>path==='/users'?new Promise((_resolve,reject)=>signal?.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')))):respond(path))
+  const setSession=vi.fn(),notify=vi.fn()
+  const {result}=renderHook(()=>usePlatformData(session,setSession,notify,'users'))
+  await flush()
+  await act(async()=>{await vi.advanceTimersByTimeAsync(30000)})
+  expect(result.current.ready).toBe(true)
+  expect(result.current.connected).toBe(false)
+  vi.mocked(request).mockImplementation(respond)
+  await act(async()=>{await result.current.load()})
+  expect(result.current.connected).toBe(true)
+  visibility.mockRestore()
+})
+
+it('preserves result inputs on identical polls but applies nested changes without timestamps', async () => {
+  let status = 'running'
+  vi.mocked(request).mockImplementation(async path => path === '/operations' ? {items: [{id: 'operation', result: {status}}]} : respond(path))
+  const setSession = vi.fn(), notify = vi.fn()
+  const {result} = renderHook(() => usePlatformData(session, setSession, notify, 'results'))
+  await flush()
+  const original = result.current.data
+  await act(async () => {await vi.advanceTimersByTimeAsync(5000)})
+  expect(result.current.data).toBe(original)
+  expect(result.current.data.operations).toBe(original.operations)
+  status = 'succeeded'
+  await act(async () => {await vi.advanceTimersByTimeAsync(5000)})
+  expect(result.current.data.operations).not.toBe(original.operations)
+  expect(result.current.data.operations).toEqual([{id: 'operation', result: {status: 'succeeded'}}])
+  expect(result.current.data.experiments).toBe(original.experiments)
+})
+
+it('does not reuse snapshots across accounts', async () => {
+  const setSession = vi.fn(), notify = vi.fn()
+  const {result, rerender} = renderHook(({account}) => usePlatformData(account, setSession, notify, 'users'), {initialProps: {account: session}})
+  await flush()
+  const original = result.current.data.users
+  rerender({account: {...session, user: {...session.user!, id: 'other'}}})
+  await flush()
+  expect(result.current.data.users).not.toBe(original)
+  expect(result.current.ready).toBe(true)
 })
 
 it('keeps the same data while nothing changes and only replaces the list that did', async () => {

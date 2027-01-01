@@ -8,7 +8,8 @@ import (
 func recoveryStore(t *testing.T) *Store {
 	t.Helper()
 	s := deletionStore(t)
-	_, err := s.pool.Exec(context.Background(), `ALTER TABLE audit_events ADD actor text,ADD action text,ADD target_type text,ADD outcome text,ADD details jsonb,ADD created_at timestamptz DEFAULT now();
+	_, err := s.pool.Exec(context.Background(), `ALTER TABLE managed_resources ADD deleted_at timestamptz, ADD recreation_pipeline_run_id text, ADD deletion_pipeline_run_id text;
+ ALTER TABLE audit_events ADD actor text,ADD action text,ADD target_type text,ADD outcome text,ADD details jsonb,ADD created_at timestamptz DEFAULT now();
  CREATE FUNCTION application_namespace_reserved(text,text,text) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
  INSERT INTO managed_resources(id) VALUES('cluster');
  UPDATE pipeline_runs SET cluster_resource_id='cluster',isolation_mode='exclusive',scheduled_for=now(),status=CASE WHEN id='run_delete' THEN 'failed' ELSE 'queued' END;

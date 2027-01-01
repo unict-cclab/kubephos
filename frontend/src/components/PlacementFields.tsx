@@ -59,11 +59,12 @@ export function TolerationFields({value=[], onChange, empty}: {empty?: string; v
   </div>)}</div>
 }
 
-export function PoolPlacementFields({labels, taints, onChange, name = 'Pool', defaults,disclosure=true,properties,actions}: {actions?:ReactNode;disclosure?:boolean;properties?:ReactNode;defaults?: PoolDefaults; name?: string; labels?: Record<string,string>; taints?: NodeTaint[]; onChange: (change: {labels?: Record<string,string>; taints?: NodeTaint[]}) => void}) {
+export function PoolPlacementFields({labels, taints, onChange, name = 'Pool', defaults,disclosure=true,properties,actions,autoscaling}: {autoscaling?:ReactNode;actions?:ReactNode;disclosure?:boolean;properties?:ReactNode;defaults?: PoolDefaults; name?: string; labels?: Record<string,string>; taints?: NodeTaint[]; onChange: (change: {labels?: Record<string,string>; taints?: NodeTaint[]}) => void}) {
   const content=<><input type="hidden" data-review-title={`${name} · Labels and taints`} data-review-table={JSON.stringify({headers:['Setting','Key','Value','Effect'],rows:[...Object.entries(labels??{}).map(([key,value])=>['Label',key,value,'—']),...(taints??[]).map(t=>['Taint',t.key,t.value??'',t.effect])]})} /><div data-review-skip="true"><FormTabs actions={actions} label="Pool labels and taints" items={[
     ...(properties?[{id:'properties',title:'Properties',content:properties}]:[]),
     {id:'labels',title:'Labels',content:<div className="pool-placement-layout">{defaults&&<PoolDefaultLabels pool={defaults}/>}<div><KeyValueFields label="Label" value={labels} protectManaged onChange={labels => onChange({labels})} /></div></div>},
-    {id:'taints',title:'Taints',content:<div className="pool-placement-layout">{defaults&&<PoolDefaultTaints pool={defaults}/>}<div><TaintFields value={taints} onChange={taints => onChange({taints})} /></div></div>}
+    {id:'taints',title:'Taints',content:<div className="pool-placement-layout">{defaults&&<PoolDefaultTaints pool={defaults}/>}<div><TaintFields value={taints} onChange={taints => onChange({taints})} /></div></div>},
+    ...(autoscaling?[{id:'autoscaling',title:'Autoscaling',content:autoscaling}]:[])
   ]} /></div></>
   return disclosure?<FormDisclosure title="Labels and taints" defaultOpen={Boolean(Object.keys(labels??{}).length||taints?.length)}>{content}</FormDisclosure>:content
 }

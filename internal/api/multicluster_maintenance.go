@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"kubephos.dev/kubephos/internal/domain"
+	"kubephos.dev/kubephos/internal/nodeautoscaling"
 	"kubephos.dev/kubephos/internal/storage"
 	"kubephos.dev/kubephos/internal/workflows"
 )
@@ -84,7 +85,7 @@ func withCleanupsFirst(pipeline domain.Pipeline, cleanups []stageCleanup, messag
 // Proxmox server, disk storage, capacity and application nodes. One cluster changes at a
 // time. Its services and the other clusters are reused as they are, then the mesh is
 // connected and verified again.
-func (s *Server) reconfigureMultiCluster(w http.ResponseWriter, r *http.Request, resource domain.ManagedResource, saved managedKubernetesClusterInput, changes []memberTopologyChange) {
+func (s *Server) reconfigureMultiCluster(w http.ResponseWriter, r *http.Request, resource domain.ManagedResource, saved managedKubernetesClusterInput, changes []memberTopologyChange, autoscaling []storage.PoolAutoscaler) {
 	if len(changes) == 0 {
 		writeError(w, http.StatusUnprocessableEntity, "invalid_maintenance", "Select at least one cluster of the environment to change.")
 		return
@@ -159,7 +160,13 @@ func (s *Server) reconfigureMultiCluster(w http.ResponseWriter, r *http.Request,
 	}
 	desiredSpec, _ := json.Marshal(desired)
 	lifecycle := pipelineRunForManagedPipeline(pipeline, "Maintain "+resource.Name+": change "+strings.Join(names, ", "))
-	s.queueMembershipChange(w, r, resource, resource.PipelineRunID, desiredSpec, pipeline, lifecycle, reused, nil)
+	err = s.store.CreateManagedClusterMemberChangeWithAutoscaling(r.Context(), resource.ID, resource.PipelineRunID, desiredSpec, pipeline, lifecycle, reused, autoscaling, requestUser(r).ID)
+	var invalid *nodeautoscaling.InvalidSettings
+	if errors.As(err, &invalid) {
+		writeError(w, 422, "invalid_settings", invalid.Message)
+		return
+	}
+	s.writeMembershipChange(w, r, resource, err)
 }
 
 // removeMultiClusterMember removes one cluster from a ready environment. The mesh is

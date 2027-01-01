@@ -77,6 +77,9 @@ func (r *clockRunner) Run(_ context.Context, _ string, stdin []byte, args ...str
 	defer r.mu.Unlock()
 	command := strings.Join(args, " ")
 	r.commands = append(r.commands, command)
+	if strings.Contains(command, "get configmap") {
+		return "", nil
+	}
 	if strings.Contains(command, "get pods") {
 		if strings.Contains(command, "-n chaos-mesh") {
 			duration := "60"

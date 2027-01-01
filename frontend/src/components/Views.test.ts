@@ -149,3 +149,12 @@ describe('kubernetes view for other users', () => {
     expect(navigate).toHaveBeenCalledWith('requests')
   })
 })
+
+it('uses exact overview counts and activity without loading full experiment or configuration lists',()=>{
+  const props={...viewProps('catalog'),view:'overview' as const,overview:{configurationCount:190,activeExperiments:2,completedExperiments:191,recentExperiments:[],recentConfigurations:[{id:'recent-config',name:'Recent configuration',ownerUserId:'admin',validation:{valid:true,issues:[]},createdAt:'2027-01-01T10:00:00Z',updatedAt:'2027-01-01T11:00:00Z'}]}}
+  render(createElement(Views,props))
+  expect(screen.getByRole('button',{name:/Configurations\s*190/})).toBeInTheDocument()
+  expect(screen.getByRole('button',{name:/In progress\s*2/})).toBeInTheDocument()
+  expect(screen.getByRole('button',{name:/Completed\s*191/})).toBeInTheDocument()
+  expect(screen.getByText('Recent configuration')).toBeInTheDocument()
+})

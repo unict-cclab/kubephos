@@ -161,7 +161,7 @@ func TestValidateArtifactsAcceptsClusterWithoutRegistryHost(t *testing.T) {
 }
 func TestVerifyQdiscsChecksEveryKernelParameter(t *testing.T) {
 	spec := Spec{EnableLatency: true, LatencyMilliseconds: 100, EnableBandwidth: true, BandwidthBytesPerSecond: 12500000, EnablePacketLoss: true, PacketLossPercent: 20}
-	raw := []byte(`[{"kind":"prio","handle":"1:","root":true,"options":{"bands":2}},{"kind":"netem","handle":"20:","parent":"1:2","options":{"delay":{"delay":0.1,"jitter":0,"correlation":0},"loss-random":{"loss":0.2,"correlation":0},"rate":{"rate":12500000}}}]`)
+	raw := []byte(`[{"kind":"prio","handle":"1:","root":true,"options":{"bands":16}},{"kind":"netem","handle":"20:","parent":"1:2","options":{"delay":{"delay":0.1,"jitter":0,"correlation":0},"loss-random":{"loss":0.2,"correlation":0},"rate":{"rate":12500000}}}]`)
 	if err := verifyQdiscs(raw, "node-a", "zone-a", []string{"zone-b"}, spec); err != nil {
 		t.Fatal(err)
 	}

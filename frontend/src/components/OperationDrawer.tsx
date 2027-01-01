@@ -26,37 +26,46 @@ export function OperationDetailsPage({operationID, session, plugins, close, open
   const [pending, setPending] = useState(false)
   const logsRef = useRef<HTMLDivElement>(null)
 
+  const [logsLoading, setLogsLoading] = useState(false)
   const load = useCallback(async (signal?: AbortSignal) => {
     if (!operationID) return
-    const readLogs = async () => {
-      const entries: LogEntry[] = []
-      let after = 0
-      for (;;) {
-        const result = await request<{items: LogEntry[]}>(`/operations/${operationID}/logs?after=${after}`, {}, undefined, signal)
-        if (signal?.aborted) return entries
-        entries.push(...result.items)
-        if (result.items.length < 1000) return entries
-        after = result.items[result.items.length - 1].sequence
-      }
-    }
-    const [current, entries] = await Promise.all([
-      request<Operation>(`/operations/${operationID}`, {}, undefined, signal), readLogs()
-    ])
-    if (signal?.aborted) return
-    setOperation(current)
-    setLogs(entries)
+    const current = await request<Operation>(`/operations/${operationID}`, {}, undefined, signal)
+    if (!signal?.aborted) setOperation(current)
   }, [operationID])
 
   useEffect(() => {
     const controller = new AbortController()
     setOperation(null)
     setLogs([])
-    if (operationID) load(controller.signal).catch(cause => {if (!controller.signal.aborted) notify(cause instanceof Error ? cause.message : 'Could not open operation.', true)})
+    setLogsLoading(Boolean(operationID))
+    if (operationID) {
+      void load(controller.signal).catch(cause => {if (!controller.signal.aborted) notify(cause instanceof Error ? cause.message : 'Could not open operation.', true)})
+      // Render the header independently and append history as each page arrives.
+      // Live streaming starts afterwards, avoiding a second history download.
+      void (async () => {
+        let after = 0
+        try {
+          for (;;) {
+            const result = await request<{items: LogEntry[]}>(`/operations/${operationID}/logs?after=${after}`, {}, undefined, controller.signal)
+            if (controller.signal.aborted) return
+            if (result.items.length) {
+              setLogs(current => [...current, ...result.items])
+              after = result.items[result.items.length - 1].sequence
+            }
+            if (result.items.length < 1000) break
+          }
+        } catch (cause) {
+          if (!controller.signal.aborted) notify(cause instanceof Error ? cause.message : 'Could not load operation logs.', true)
+        } finally {
+          if (!controller.signal.aborted) setLogsLoading(false)
+        }
+      })()
+    }
     return () => controller.abort()
   }, [load, notify, operationID])
 
   useEffect(() => {
-    if (!operationID || !operation || terminal(operation.status)) return
+    if (!operationID || !operation || logsLoading || terminal(operation.status)) return
     const source = new EventSource(`/api/v1/operations/${operationID}/events?after=${logs.at(-1)?.sequence ?? 0}`)
     source.addEventListener('log', event => {
       const entry = JSON.parse((event as MessageEvent).data) as LogEntry
@@ -72,7 +81,7 @@ export function OperationDetailsPage({operationID, session, plugins, close, open
       }
     })
     return () => source.close()
-  }, [changed, notify, operationID, Boolean(operation), operation ? terminal(operation.status) : false])
+  }, [changed, notify, operationID, logsLoading, Boolean(operation), operation ? terminal(operation.status) : false])
 
   const queue = async () => {
     if (!operation) return
@@ -130,7 +139,7 @@ export function OperationDetailsPage({operationID, session, plugins, close, open
       {operation.error && !progressNodes.some(node => node.detail === operation.error) && <div className="error-notice" role="alert"><ExplainedError message={operation.error} /></div>}
       <div className="operation-live-layout">
         <section className="operation-page-section"><div className="operation-section-heading"><h3>Progress</h3></div><ExecutionProgressGraph nodes={progressNodes} label={`${operation.title} execution progress`} showLogs={() => logsRef.current?.scrollIntoView({behavior: 'smooth', block: 'start'})} /></section>
-        <section className="operation-page-section operation-log-panel" ref={logsRef}><div className="operation-section-heading"><h3>Logs</h3></div><LogViewer entries={logs} label="Operation logs" filename={`${operationID}-logs.txt`} emptyMessage={terminal(operation.status) ? 'This operation has no log entries.' : 'Waiting for the first log entry…'} /></section>
+        <section className="operation-page-section operation-log-panel" ref={logsRef}><div className="operation-section-heading"><h3>Logs</h3></div>{logsLoading && <p role="status">Loading logs…</p>}<LogViewer entries={logs} label="Operation logs" filename={`${operationID}-logs.txt`} emptyMessage={terminal(operation.status) ? 'This operation has no log entries.' : 'Waiting for the first log entry…'} /></section>
       </div>
     </>}
   </div>

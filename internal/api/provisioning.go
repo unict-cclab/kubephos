@@ -91,6 +91,9 @@ func (s *Server) provisioningInventory(ctx context.Context, connectionID, templa
 			return nil, preferred, fmt.Errorf("Could not read saved VM allocations.")
 		}
 		for _, spec := range provisioningClaimSpecs(spec, claim.ConnectionID, connectionID) {
+			if reserveMachineAllocations(inventory, spec) {
+				continue
+			}
 			count, vmid := 1, intField(spec, "vmid")
 			if claim.Kind == "kubernetes-cluster" {
 				vmid = intField(spec, "baseVMID")
@@ -224,4 +227,27 @@ func provisioningClaimSpecs(spec map[string]any, resourceConnectionID, connectio
 		}
 	}
 	return result
+}
+
+// Explicit identities survive maintenance that adds VMs outside the initial range.
+// Reserving them before VM creation prevents another queued workflow reusing them.
+func reserveMachineAllocations(inventory *provisioning.Inventory, spec map[string]any) bool {
+	allocations, ok := spec["machineAllocations"].(map[string]any)
+	if !ok || len(allocations) == 0 {
+		return false
+	}
+	count := 0
+	for _, item := range allocations {
+		if allocation, ok := item.(map[string]any); ok {
+			vmid := intField(allocation, "vmid")
+			if vmid < 100 || vmid > 999999999 {
+				continue
+			}
+			inventory.VMIDs[vmid] = true
+			address, _ := allocation["address"].(string)
+			inventory.AddNetwork(provisioning.Network{Address: address})
+			count++
+		}
+	}
+	return count == len(allocations)
 }

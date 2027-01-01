@@ -1,3 +1,4 @@
+import {ClusterAutoscalers} from './ClusterAutoscalers'
 import {clusterConnectionNames} from '../clusterConnections'
 import {parseDetailRoute} from '../detailRoute'
 import {ApplicationDeploymentsView} from './ApplicationDeploymentsView'
@@ -12,7 +13,7 @@ import {ActionIcon} from './ActionIcon'
 import {lazy, Suspense, useEffect, useState} from 'react'
 import {formatDate, formatRelativeTime} from '../lib'
 import {useDetailRoute} from '../detailRoute'
-import type {AdminRequest, Application, Artifact, AuditEvent, CatalogStrategy, ClusterUserAssignment, Connection, Credential, Experiment, ExperimentConfiguration, InfrastructureResource, ManagedResource, Operation, Pipeline, PipelineRun, Plugin, PluginImportJob, PluginPackage, PluginRuntimeStatus, Session, SystemStatus, User, View, Workspace} from '../types'
+import type {AdminRequest, Application, Artifact, AuditEvent, CatalogStrategy, ClusterUserAssignment, Connection, Credential, Experiment, ExperimentConfiguration, InfrastructureResource, ManagedResource, Operation, Pipeline, PipelineRun, Plugin, PluginImportJob, PluginPackage, PluginRuntimeStatus, Session, SystemStatus, OverviewData, User, View, Workspace} from '../types'
 import {ExperimentConfigurationsView} from './ExperimentConfigurationsView'
 import {ExperimentsHistoryView} from './ExperimentsHistoryView'
 import {ResourceDetailsPage} from './ResourceDetailsDialog'
@@ -33,6 +34,7 @@ const AssistantSettings = lazy(() => import('../assistant/AssistantSettings').th
 import {AdministrationView} from './AdministrationView'
 
 interface ViewProps {
+  overview?: OverviewData | null
   view: View
   system: SystemStatus | null
   pluginRuntime: PluginRuntimeStatus | null
@@ -117,12 +119,13 @@ export function Views(props: ViewProps) {
 const todayLabel = new Intl.DateTimeFormat('en', {weekday: 'long', day: 'numeric', month: 'long'})
 
 function Overview(props: ViewProps) {
+  const configurations = props.overview?.configurationCount ?? props.experimentConfigurations.length
   const clusters = props.kubernetesClusters.filter(item => resourceStatus(item) === 'ready').length
-  const active = props.experiments.filter(item => ['queued', 'running', 'initializing', 'initialized'].includes(item.status)).length
-  const completed = props.experiments.filter(item => item.status === 'succeeded').length
-  const activity = buildRecentActivity({experiments: props.experiments, configurations: props.experimentConfigurations, connections: props.connections, resources: [...props.machineTemplates, ...props.infrastructureServices, ...props.kubernetesClusters], applications: props.applications, ownedBy: props.isAdmin ? undefined : props.session.user?.id ?? ''})
+  const active = props.overview?.activeExperiments ?? props.experiments.filter(item => ['queued', 'running', 'initializing', 'initialized'].includes(item.status)).length
+  const completed = props.overview?.completedExperiments ?? props.experiments.filter(item => item.status === 'succeeded').length
+  const activity = buildRecentActivity({experiments: props.overview?.recentExperiments ?? props.experiments, configurations: props.overview?.recentConfigurations ?? props.experimentConfigurations, connections: props.connections, resources: [...props.machineTemplates, ...props.infrastructureServices, ...props.kubernetesClusters], applications: props.applications, ownedBy: props.isAdmin ? undefined : props.session.user?.id ?? ''})
   const username = props.session.user?.username
-  const steps = setupSteps({isAdmin: props.isAdmin, connections: props.connections.length, readyClusters: clusters, configurations: props.experimentConfigurations.length, completedExperiments: completed})
+  const steps = setupSteps({isAdmin: props.isAdmin, connections: props.connections.length, readyClusters: clusters, configurations, completedExperiments: completed})
   const setupComplete = steps.every(step => step.done)
   return <div className="overview">
     <div className="overview-main">
@@ -134,7 +137,7 @@ function Overview(props: ViewProps) {
       <SetupJourney steps={steps} navigate={props.navigate} />
       <div className="stats-grid">
         <Stat label="Ready clusters" value={clusters} open={() => props.navigate('kubernetes')} />
-        <Stat label="Configurations" value={props.experimentConfigurations.length} open={() => props.navigate('experiments')} />
+        <Stat label="Configurations" value={configurations} open={() => props.navigate('experiments')} />
         <Stat label="In progress" value={active} open={() => props.navigate('results')} />
         <Stat label="Completed" value={completed} open={() => props.navigate('results')} />
       </div>
@@ -169,7 +172,7 @@ export interface RecentActivityItem {
 
 // With ownedBy set (other users), the feed shows only that user's experiments and
 // configurations plus the resources the API already limits them to, such as assigned clusters.
-export function buildRecentActivity({experiments, configurations, connections, resources, applications, ownedBy}: {experiments: Experiment[]; configurations: ExperimentConfiguration[]; connections: Connection[]; resources: ManagedResource[]; applications: Application[]; ownedBy?: string}): RecentActivityItem[] {
+export function buildRecentActivity({experiments, configurations, connections, resources, applications, ownedBy}: {experiments: Pick<Experiment, 'id' | 'ownerUserId' | 'name' | 'status' | 'createdAt' | 'updatedAt'>[]; configurations: Pick<ExperimentConfiguration, 'id' | 'ownerUserId' | 'name' | 'validation' | 'createdAt' | 'updatedAt'>[]; connections: Connection[]; resources: ManagedResource[]; applications: Application[]; ownedBy?: string}): RecentActivityItem[] {
   if (ownedBy !== undefined) {
     experiments = experiments.filter(item => item.ownerUserId === ownedBy)
     configurations = configurations.filter(item => item.ownerUserId === ownedBy)
@@ -214,7 +217,7 @@ function RecentActivity({items}: {items: RecentActivityItem[]}) {
 function CatalogView(props: ViewProps) {
   const modelCatalog = useCatalogModels()
   const detail = useDetailRoute('catalog')
-  const [activeTab, setActiveTab] = useState<'application' | 'model' | CatalogStrategy['kind']>('application')
+  const [activeTab, setActiveTab] = useState<'application' | 'model' | 'cluster-autoscalers' | CatalogStrategy['kind']>(window.location.hash==='#catalog/cluster-autoscalers'?'cluster-autoscalers':'application')
   const visibleApplications = props.applications.filter(item => item.origin !== 'generated').filter((item, index, items) => items.findIndex(candidate => candidate.id === item.id) === index)
   const application = detail.route?.kind === 'application' ? props.applications.find(item => item.reference === detail.route?.id) : undefined
   const selectedStrategy = detail.route?.kind === 'strategy' ? props.strategies.find(item => item.id === detail.route?.id) : undefined
@@ -224,10 +227,10 @@ function CatalogView(props: ViewProps) {
     if (selectedStrategy) setActiveTab(selectedStrategy.kind)
   }, [application?.reference, selectedStrategy?.id, selectedStrategy?.kind, detail.route?.kind])
   if (application) return <ApplicationDetailsPage application={application} close={detail.close} canDelete={props.isAdmin} remove={async item => {const removed = await props.deleteApplication(item); if (removed) detail.close(); return removed}} />
-  const strategies = <StrategyCatalog kind={selectedStrategy?.kind ?? (activeTab === 'application' || activeTab === 'model' ? 'scheduler' : activeTab)} items={props.strategies} plugins={props.plugins} workspaces={props.workspaces} session={props.session} isAdmin={props.isAdmin} changed={props.changed} openOperation={props.openOperation} />
+  const strategies = <StrategyCatalog kind={selectedStrategy?.kind ?? (activeTab === 'application' || activeTab === 'model' || activeTab === 'cluster-autoscalers' ? 'scheduler' : activeTab)} items={props.strategies} plugins={props.plugins} workspaces={props.workspaces} session={props.session} isAdmin={props.isAdmin} changed={props.changed} openOperation={props.openOperation} />
   if (detail.route?.kind === 'strategy') return strategies
   if (detail.route?.kind === 'model') return <ModelCatalogContent catalog={modelCatalog} session={props.session} isAdmin={props.isAdmin} changed={props.changed} />
-  return <ResourceListPage title="Catalog" icon="catalog"><nav className="resource-tabs" aria-label="Catalog items">{([['application', 'Applications', visibleApplications.length], ['scheduler', 'Schedulers', props.strategies.filter(item => item.kind === 'scheduler').length], ['descheduler', 'Deschedulers', props.strategies.filter(item => item.kind === 'descheduler').length], ['autoscaler', 'Autoscalers', props.strategies.filter(item => item.kind === 'autoscaler').length], ['model', 'AI models', modelCatalog.loading ? '…' : modelCatalog.error ? '?' : modelCatalog.models.length]] as const).map(([tab, label, count]) => <button key={tab} className={activeTab === tab ? 'active' : ''} aria-current={activeTab === tab ? 'page' : undefined} onClick={() => setActiveTab(tab)}>{label}{count !== null && <span>{count}</span>}</button>)}</nav>{activeTab === 'application' && props.isAdmin && <ResourceListAction><ResourceAction action="create" label="Import application" onClick={props.importApplication} /></ResourceListAction>}{activeTab === 'application' ? <ApplicationTable items={visibleApplications} isAdmin={props.isAdmin} remove={props.deleteApplication} open={item => detail.open('application', item.reference)} /> : activeTab === 'model' ? <ModelCatalogContent catalog={modelCatalog} session={props.session} isAdmin={props.isAdmin} changed={props.changed} /> : strategies}</ResourceListPage>
+  return <ResourceListPage title="Catalog" icon="catalog"><nav className="resource-tabs" aria-label="Catalog items">{([['application', 'Applications', visibleApplications.length], ['scheduler', 'Schedulers', props.strategies.filter(item => item.kind === 'scheduler').length], ['descheduler', 'Deschedulers', props.strategies.filter(item => item.kind === 'descheduler').length], ['autoscaler', 'Autoscalers', props.strategies.filter(item => item.kind === 'autoscaler').length], ['cluster-autoscalers', 'Cluster autoscalers', null], ['model', 'AI models', modelCatalog.loading ? '…' : modelCatalog.error ? '?' : modelCatalog.models.length]] as const).map(([tab, label, count]) => <button key={tab} className={activeTab === tab ? 'active' : ''} aria-current={activeTab === tab ? 'page' : undefined} onClick={() => setActiveTab(tab)}>{label}{count !== null && <span>{count}</span>}</button>)}</nav>{activeTab === 'application' && props.isAdmin && <ResourceListAction><ResourceAction action="create" label="Import application" onClick={props.importApplication} /></ResourceListAction>}{activeTab === 'application' ? <ApplicationTable items={visibleApplications} isAdmin={props.isAdmin} remove={props.deleteApplication} open={item => detail.open('application', item.reference)} /> : activeTab === 'cluster-autoscalers' ? <ClusterAutoscalers session={props.session}/> : activeTab === 'model' ? <ModelCatalogContent catalog={modelCatalog} session={props.session} isAdmin={props.isAdmin} changed={props.changed} /> : strategies}</ResourceListPage>
 }
 
 function ApplicationTable({items, isAdmin, remove, open}: {items: Application[]; isAdmin: boolean; remove: (application: Application) => Promise<boolean>; open: (application: Application) => void}) {

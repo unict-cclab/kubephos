@@ -828,7 +828,16 @@ export interface SystemStatus {
   stats: {workspaces: number; activeOperations: number; readyOperations: number; failedOperations: number}
 }
 
+export interface OverviewData {
+  configurationCount: number
+  recentConfigurations: Pick<ExperimentConfiguration, 'id' | 'ownerUserId' | 'name' | 'validation' | 'createdAt' | 'updatedAt'>[]
+  activeExperiments: number
+  completedExperiments: number
+  recentExperiments: Pick<Experiment, 'id' | 'ownerUserId' | 'name' | 'status' | 'createdAt' | 'updatedAt'>[]
+}
+
 export interface PlatformData {
+  overview?: OverviewData | null
   system: SystemStatus | null
 	pluginRuntime: PluginRuntimeStatus | null
   workspaces: Workspace[]

@@ -393,15 +393,20 @@ type managedMachineCapacity struct {
 	DiskGiB   int `json:"diskGiB"`
 }
 
+type managedMachineAllocation struct {
+	VMID    int    `json:"vmid"`
+	Address string `json:"address"`
+}
 type managedKubernetesClusterInput struct {
-	SharedSSHKey bool                            `json:"sharedSSHKey,omitempty"`
-	Mode         string                          `json:"mode,omitempty"`
-	Members      []managedKubernetesClusterInput `json:"members,omitempty"`
-	Networking   string                          `json:"networking,omitempty"`
-	ClusterID    int                             `json:"clusterId,omitempty"`
-	PodCIDR      string                          `json:"podCIDR,omitempty"`
-	ServiceCIDR  string                          `json:"serviceCIDR,omitempty"`
-	MachineNodes map[string]string               `json:"machineNodes"`
+	MachineAllocations map[string]managedMachineAllocation `json:"machineAllocations,omitempty"`
+	SharedSSHKey       bool                                `json:"sharedSSHKey,omitempty"`
+	Mode               string                              `json:"mode,omitempty"`
+	Members            []managedKubernetesClusterInput     `json:"members,omitempty"`
+	Networking         string                              `json:"networking,omitempty"`
+	ClusterID          int                                 `json:"clusterId,omitempty"`
+	PodCIDR            string                              `json:"podCIDR,omitempty"`
+	ServiceCIDR        string                              `json:"serviceCIDR,omitempty"`
+	MachineNodes       map[string]string                   `json:"machineNodes"`
 	// MachineStorages names the disk storage of the VMs that do not use the template's.
 	MachineStorages      map[string]string      `json:"machineStorages,omitempty"`
 	WorkspaceID          string                 `json:"workspaceId"`

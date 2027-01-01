@@ -99,10 +99,10 @@ func phasedShapingScript(spec Spec, sourceZone string, targetZones []string, net
 	// replaced, so phase transitions do not inherit omitted settings.
 	initial := phaseSpec(spec, Phase{})
 	base := shapingScript(initial, sourceZone, targetZones, networks)
-	base = strings.TrimSuffix(base, "while :; do sleep 3600 & wait $!; done\n")
+	base = strings.TrimSuffix(base, "phase=0\nwhile :; do refresh_topology; sleep 0.1 & wait $!; done\n")
 	var script strings.Builder
 	script.WriteString(base)
-	script.WriteString("applied=-1\nwhile :; do\n phase=-1\n if test -s /tmp/kubephos-network-start; then\n  start=$(cat /tmp/kubephos-network-start)\n  case \"$start\" in ''|*[!0-9]*) echo 'invalid network start timestamp' >&2; exit 1 ;; esac\n  elapsed=$(( $(date +%s) - start ))\n  if test \"$elapsed\" -ge 0; then phase=0; fi\n")
+	script.WriteString("applied=-1\nwhile :; do\n phase=-1\n clock=/tmp/kubephos-network-start\n if ! test -s \"$clock\"; then clock=/var/run/kubephos-profile/startUnix; fi\n if test -s \"$clock\"; then\n  start=$(cat \"$clock\")\n  case \"$start\" in ''|*[!0-9]*) echo 'invalid network start timestamp' >&2; exit 1 ;; esac\n  elapsed=$(( $(date +%s) - start ))\n  if test \"$elapsed\" -ge 0; then phase=0; fi\n")
 	offset := 0
 	for i, phase := range spec.Phases {
 		if i > 0 {
@@ -125,7 +125,7 @@ func phasedShapingScript(spec Spec, sourceZone string, targetZones []string, net
 		}
 		script.WriteString("   ;;\n")
 	}
-	script.WriteString("  esac\n  applied=$phase\n  printf 'Applied network phase %s\\n' \"$((phase+1))\"\n fi\n sleep 0.1 & wait $!\ndone\n")
+	script.WriteString("  esac\n  applied=$phase\n  printf 'Applied network phase %s\\n' \"$((phase+1))\"\n fi\n refresh_topology\n sleep 0.1 & wait $!\ndone\n")
 	return script.String()
 }
 

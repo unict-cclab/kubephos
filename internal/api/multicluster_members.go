@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -212,7 +213,10 @@ func (s *Server) readyMultiCluster(w http.ResponseWriter, r *http.Request) (doma
 // stages of the current run to reuse: every completed member stage the new
 // workflow still contains. The mesh always runs again.
 func (s *Server) membershipPipeline(r *http.Request, resource domain.ManagedResource, run domain.PipelineRun, definition domain.PipelineDefinition, name string) (domain.Pipeline, []string, *managedOperationFailure) {
-	validated, err := workflows.ValidateDeferred(r.Context(), s.registry, definition)
+	return s.membershipPipelineContext(r.Context(), resource, run, definition, name)
+}
+func (s *Server) membershipPipelineContext(ctx context.Context, resource domain.ManagedResource, run domain.PipelineRun, definition domain.PipelineDefinition, name string) (domain.Pipeline, []string, *managedOperationFailure) {
+	validated, err := workflows.ValidateDeferred(ctx, s.registry, definition)
 	if err != nil {
 		return domain.Pipeline{}, nil, &managedOperationFailure{status: http.StatusUnprocessableEntity, code: "invalid_pipeline", message: err.Error()}
 	}
@@ -222,7 +226,7 @@ func (s *Server) membershipPipeline(r *http.Request, resource domain.ManagedReso
 	reusedStages := slices.DeleteFunc(slices.Clone(run.Stages), func(stage domain.PipelineRunStage) bool {
 		return stage.StageID == "mesh" || stage.Status != domain.StepSucceeded || !slices.ContainsFunc(validated.Definition.Stages, func(item domain.PipelineStage) bool { return item.ID == stage.StageID })
 	})
-	if _, err := s.completedStageOutputs(r.Context(), resource.WorkspaceID, reusedStages); err != nil || len(reusedStages) == 0 {
+	if _, err := s.completedStageOutputs(ctx, resource.WorkspaceID, reusedStages); err != nil || len(reusedStages) == 0 {
 		return domain.Pipeline{}, nil, &managedOperationFailure{status: http.StatusConflict, code: "workflow_unavailable", message: "The completed clusters are no longer available to reuse."}
 	}
 	reused := make([]string, len(reusedStages))

@@ -104,12 +104,162 @@ it.each([['single cluster', {}], ['multi cluster environment', {mode: 'multi', n
   vi.mocked(request).mockReset()
   vi.mocked(request).mockImplementation(async path => (path === '/cluster-components' ? catalog : resource) as never)
   render(<ClusterMaintenance resource={{...resource, spec: {...resource.spec, ...mode, components: ['prometheus', 'headlamp']}}} runs={[]} session={session} />)
+  fireEvent.click(screen.getByRole('button', {name: 'Edit'}))
   fireEvent.click(screen.getByRole('button', {name: 'Components'}))
   const jaeger = await screen.findByRole('checkbox', {name: /Jaeger/})
   expect(jaeger).not.toBeChecked()
-  expect(screen.getByRole('button', {name: 'Save changes'})).toBeDisabled()
   fireEvent.click(jaeger)
+  fireEvent.click(screen.getByRole('button', {name: 'Review'}))
   fireEvent.click(screen.getByRole('button', {name: 'Save changes'}))
   await waitFor(() => expect(request).toHaveBeenCalledWith('/kubernetes-clusters/cluster/components', {method: 'POST', body: JSON.stringify({components: ['prometheus', 'headlamp', 'jaeger']})}, undefined))
   expect(await screen.findByText('Cluster maintenance queued')).toBeInTheDocument()
+})
+
+
+const scalingState={items:[],events:[],pools:[{member:'',pool:'edge',count:2,maximum:10}]}
+const scalingPolicy={id:'policy',name:'Pending pods',kind:'pending-pods',parameters:{}}
+function mockScaling(){
+ vi.mocked(request).mockReset()
+ vi.mocked(request).mockImplementation(async(path,options)=>{
+  if(path==='/catalog/cluster-autoscalers')return {items:[scalingPolicy]} as never
+  if(path==='/cluster-components')return {items:[],defaults:{flannel:[],cilium:[]}} as never
+  if(options?.method==='PUT')return {...scalingState,items:[{...JSON.parse(String(options.body)),revision:1}]} as never
+  return scalingState as never
+ })
+}
+function openPoolAutoscaling(){
+ fireEvent.click(screen.getByRole('button',{name:'Edit'}))
+ fireEvent.click(screen.getByRole('button',{name:'Node pools'}))
+ fireEvent.click(screen.getByRole('tab',{name:'Pools'}))
+ fireEvent.click(screen.getByRole('tab',{name:'Autoscaling'}))
+}
+it('edits autoscaling under the application pool, with one wizard save during experiments',async()=>{
+ mockScaling()
+ const {container}=render(<ClusterMaintenance resource={resource} runs={[{clusterResourceId:'cluster',status:'running'} as PipelineRun]} session={session}/>)
+ expect(screen.queryByRole('button',{name:'Components'})).not.toBeInTheDocument()
+ openPoolAutoscaling()
+ const checkbox=await screen.findByRole('checkbox',{name:'Autoscaling'})
+ expect(checkbox).toBeEnabled()
+ expect(container.querySelector('form form')).toBeNull()
+ expect(screen.queryByRole('tablist',{name:'Cluster edit sections'})).not.toBeInTheDocument()
+ fireEvent.click(checkbox)
+ fireEvent.change(screen.getByRole('combobox',{name:'Policy'}),{target:{value:'policy'}})
+ expect(vi.mocked(request).mock.calls.some(([,options])=>options?.method==='PUT')).toBe(false)
+ fireEvent.click(screen.getByRole('button',{name:'Review'}))
+ fireEvent.click(screen.getByRole('button',{name:'Save changes'}))
+ await waitFor(()=>expect(vi.mocked(request).mock.calls.some(([path,options])=>path==='/kubernetes-clusters/cluster/autoscaling'&&options?.method==='PUT')).toBe(true))
+ expect(vi.mocked(request).mock.calls.some(([path])=>path.endsWith('/reconfigure'))).toBe(false)
+})
+it('keeps unsaved pool changes when switching wizard steps',async()=>{
+ mockScaling()
+ render(<ClusterMaintenance resource={resource} runs={[]} session={session}/>)
+ fireEvent.click(screen.getByRole('button',{name:'Edit'}))
+ fireEvent.click(screen.getByRole('button',{name:'Node pools'}))
+ fireEvent.click(screen.getByRole('tab',{name:'Pools'}))
+ fireEvent.change(screen.getByLabelText('edge nodes'),{target:{value:'3'}})
+ fireEvent.click(screen.getByRole('button',{name:'Components'}))
+ fireEvent.click(screen.getByRole('button',{name:'Node pools'}))
+ expect(screen.getByLabelText('edge nodes')).toHaveValue(3)
+})
+it('shows Recreate cluster directly without a More menu',()=>{
+ const recreate=vi.fn()
+ render(<ClusterMaintenance resource={resource} runs={[]} session={session} recreate={{label:'Recreate cluster',disabled:false,run:recreate}}/>)
+ expect(screen.queryByText('More')).not.toBeInTheDocument()
+ fireEvent.click(screen.getByRole('button',{name:'Recreate cluster'}))
+ expect(recreate).toHaveBeenCalledOnce()
+})
+it('reveals invalid autoscaling bounds in the pool before saving',async()=>{
+ mockScaling()
+ render(<ClusterMaintenance resource={resource} runs={[]} session={session}/>)
+ openPoolAutoscaling()
+ fireEvent.click(await screen.findByRole('checkbox',{name:'Autoscaling'}))
+ fireEvent.change(screen.getByRole('spinbutton',{name:'Minimum nodes'}),{target:{value:'0'}})
+ fireEvent.click(screen.getByRole('button',{name:'Review'}))
+ fireEvent.click(screen.getByRole('button',{name:'Save changes'}))
+ expect(screen.getByRole('spinbutton',{name:/^Minimum nodes/})).toBeVisible()
+ expect((screen.getByRole('spinbutton',{name:/^Minimum nodes/}) as HTMLInputElement).validity.valid).toBe(false)
+ expect(vi.mocked(request).mock.calls.some(([,options])=>options?.method==='PUT')).toBe(false)
+})
+
+it('does not apply active-pool capacity bounds to a disabled autoscaling policy',async()=>{
+ mockScaling()
+ vi.mocked(request).mockImplementation(async path=>{
+  if(path==='/catalog/cluster-autoscalers')return {items:[scalingPolicy]} as never
+  if(path==='/cluster-components')return {items:[],defaults:{flannel:[],cilium:[]}} as never
+  return {...scalingState,pools:[{member:'',pool:'edge',count:2,maximum:3}],items:[{member:'',pool:'edge',enabled:false,policyId:'',minNodes:1,maxNodes:12,intervalSeconds:60,cooldownSeconds:300,parameters:{},revision:1}]} as never
+ })
+ render(<ClusterMaintenance resource={resource} runs={[]} session={session}/>)
+ openPoolAutoscaling()
+ const toggle=await screen.findByRole('checkbox',{name:'Autoscaling'})
+ expect(screen.queryByRole('spinbutton',{name:'Maximum nodes'})).not.toBeInTheDocument()
+ fireEvent.click(toggle)
+ expect((screen.getByRole('spinbutton',{name:'Maximum nodes'}) as HTMLInputElement).validity.valid).toBe(false)
+})
+
+it('offers Pending Pods (Default) without a catalog policy and keeps pools disabled until saved',async()=>{
+ mockScaling()
+ vi.mocked(request).mockImplementation(async(path,options)=>{
+  if(path==='/catalog/cluster-autoscalers')return {items:[]} as never
+  if(path==='/cluster-components')return {items:[],defaults:{flannel:[],cilium:[]}} as never
+  if(options?.method==='PUT')return {...scalingState,items:[{...JSON.parse(String(options.body)),revision:1}]} as never
+  return scalingState as never
+ })
+ render(<ClusterMaintenance resource={resource} runs={[]} session={session}/>)
+ openPoolAutoscaling()
+ const toggle=await screen.findByRole('checkbox',{name:'Autoscaling'})
+ expect(screen.queryByRole('combobox',{name:'Policy'})).not.toBeInTheDocument()
+ expect(toggle).not.toBeChecked()
+ fireEvent.click(toggle)
+ const policy=screen.getByRole('combobox',{name:'Policy'})
+ expect(policy).toHaveValue('pending-pods-default')
+ expect(screen.getByRole('option',{name:'Pending Pods (Default)'})).toBeInTheDocument()
+ expect(screen.queryByText('Current nodes')).not.toBeInTheDocument()
+ expect(screen.queryByText('Configured nodes')).not.toBeInTheDocument()
+ expect(vi.mocked(request).mock.calls.every(([,options])=>!options?.method)).toBe(true)
+ fireEvent.click(screen.getByRole('button',{name:'Review'}))
+ fireEvent.click(screen.getByRole('button',{name:'Save changes'}))
+ await waitFor(()=>expect(vi.mocked(request).mock.calls.some(([,options])=>options?.method==='PUT')).toBe(true))
+ const call=vi.mocked(request).mock.calls.find(([,options])=>options?.method==='PUT')!
+ expect(JSON.parse(String(call[1]!.body))).toMatchObject({pool:'edge',enabled:true,policyId:'pending-pods-default'})
+})
+
+it('keeps add, remove and resize available after enabling autoscaling in the draft',async()=>{
+ mockScaling()
+ render(<ClusterMaintenance resource={resource} runs={[]} session={session}/>)
+ openPoolAutoscaling()
+ fireEvent.click(await screen.findByRole('checkbox',{name:'Autoscaling'}))
+ expect(screen.getByRole('button',{name:'Add pool'})).toBeEnabled()
+ expect(screen.getByRole('button',{name:'Remove pool edge'})).toBeEnabled()
+ fireEvent.click(screen.getByRole('tab',{name:'Properties'}))
+ expect(screen.getByLabelText('edge nodes')).toBeEnabled()
+ fireEvent.change(screen.getByLabelText('edge nodes'),{target:{value:'3'}})
+ fireEvent.click(screen.getByRole('tab',{name:'Autoscaling'}))
+ expect(screen.getByRole('checkbox',{name:'Autoscaling'})).toBeEnabled()
+ fireEvent.change(screen.getByRole('spinbutton',{name:'Maximum nodes'}),{target:{value:'4'}})
+ fireEvent.click(screen.getByRole('button',{name:'VM placement'}))
+ fireEvent.change(screen.getByLabelText('First new VMID'),{target:{value:'200'}})
+ fireEvent.change(screen.getByLabelText('First new IPv4 address'),{target:{value:'192.0.2.20'}})
+ fireEvent.click(screen.getByRole('button',{name:'Review'}))
+ fireEvent.click(screen.getByRole('button',{name:'Save changes'}))
+ await waitFor(()=>expect(vi.mocked(request).mock.calls.some(([path,options])=>path.endsWith('/reconfigure')&&options?.method==='POST')).toBe(true))
+ const call=vi.mocked(request).mock.calls.find(([path,options])=>path.endsWith('/reconfigure')&&options?.method==='POST')!
+ expect(JSON.parse(String(call[1]!.body))).toMatchObject({applicationPools:[{name:'edge',count:3}],poolAutoscaling:[{pool:'edge',enabled:true,maxNodes:4}]})
+ expect(vi.mocked(request).mock.calls.some(([,options])=>options?.method==='PUT')).toBe(false)
+})
+
+it('does not validate hidden autoscaling options after it is disabled',async()=>{
+ mockScaling()
+ render(<ClusterMaintenance resource={resource} runs={[]} session={session}/>)
+ openPoolAutoscaling()
+ const toggle=await screen.findByRole('checkbox',{name:'Autoscaling'})
+ fireEvent.click(toggle)
+ fireEvent.change(screen.getByRole('spinbutton',{name:'Minimum nodes'}),{target:{value:'0'}})
+ fireEvent.click(toggle)
+ expect(screen.queryByRole('spinbutton',{name:/Minimum nodes/})).not.toBeInTheDocument()
+ expect(screen.queryByRole('combobox',{name:'Policy'})).not.toBeInTheDocument()
+ fireEvent.click(screen.getByRole('tab',{name:'Properties'}))
+ fireEvent.change(screen.getByLabelText('edge nodes'),{target:{value:'1'}})
+ fireEvent.click(screen.getByRole('button',{name:'Review'}))
+ fireEvent.click(screen.getByRole('checkbox',{name:/Confirm removal/}))
+ expect(screen.getByRole('button',{name:'Save changes'})).toBeEnabled()
 })

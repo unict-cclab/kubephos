@@ -71,7 +71,7 @@ describe('application navigation', () => {
 
     fireEvent.click(screen.getByRole('button', {name: 'Catalog'}))
     expect(screen.queryByText('Activity logs')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', {name: 'Open activity logs'})).toBeInTheDocument()
+    expect(await screen.findByRole('button', {name: 'Open activity logs'})).toBeInTheDocument()
   })
 
   it('shows configurations and experiments directly, without a separate suites menu', async () => {

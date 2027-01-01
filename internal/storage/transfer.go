@@ -19,8 +19,8 @@ import (
 
 // The order follows foreign keys. The run/cluster cycle is restored after
 // both records exist; suite membership is rebuilt by its trigger.
-var transferTables = []string{"workspaces", "credentials", "provider_connections", "catalog_applications", "catalog_models", "catalog_application_previews", "plugin_packages", "operations", "operation_steps", "artifacts", "pipelines", "pipeline_runs", "pipeline_run_stages", "managed_resources", "managed_resource_dependencies", "strategy_catalog", "infrastructure_resources", "plugin_runtime_profiles", "plugin_runtime_registries", "experiment_configurations", "audit_events"}
-var transferRoots = []string{"workspaces", "credentials", "provider_connections", "catalog_applications", "catalog_models", "catalog_application_previews", "plugin_packages", "managed_resources", "managed_resource_dependencies", "strategy_catalog", "infrastructure_resources", "plugin_runtime_profiles", "plugin_runtime_registries", "experiment_configurations"}
+var transferTables = []string{"workspaces", "credentials", "provider_connections", "catalog_applications", "catalog_models", "catalog_application_previews", "plugin_packages", "operations", "operation_steps", "artifacts", "pipelines", "pipeline_runs", "pipeline_run_stages", "managed_resources", "managed_resource_dependencies", "strategy_catalog", "infrastructure_resources", "plugin_runtime_profiles", "plugin_runtime_registries", "experiment_configurations", "cluster_autoscaler_policies", "pool_autoscalers", "audit_events"}
+var transferRoots = []string{"workspaces", "credentials", "provider_connections", "catalog_applications", "catalog_models", "catalog_application_previews", "plugin_packages", "managed_resources", "managed_resource_dependencies", "strategy_catalog", "infrastructure_resources", "plugin_runtime_profiles", "plugin_runtime_registries", "experiment_configurations", "cluster_autoscaler_policies", "pool_autoscalers"}
 var transferReference = regexp.MustCompile(`"((?:op|art|pipe|run)_[a-f0-9]{24})"`)
 var ErrTransferBusy = errors.New("finish queued or running experiments and infrastructure operations before transferring state")
 var ErrTransferTarget = errors.New("import requires a fresh installation without infrastructure, credentials, configurations or experiments")
@@ -105,7 +105,7 @@ func (s *Store) upgradeState(ctx context.Context, state *transfer.State) error {
 }
 func transferIdle(ctx context.Context, tx pgx.Tx) error {
 	var active bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM operations WHERE status IN ('queued','prechecking','running','verifying')) OR EXISTS(SELECT 1 FROM pipeline_runs WHERE status IN ('queued','running')) OR EXISTS(SELECT 1 FROM experiments WHERE status IN ('queued','initializing','initialized','running')) OR EXISTS(SELECT 1 FROM plugin_import_jobs WHERE status IN ('queued','inspecting','validating','activating'))`).Scan(&active)
+	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM operations WHERE status IN ('queued','prechecking','running','verifying')) OR EXISTS(SELECT 1 FROM pipeline_runs WHERE status IN ('queued','running')) OR EXISTS(SELECT 1 FROM experiments WHERE status IN ('queued','initializing','initialized','running')) OR EXISTS(SELECT 1 FROM plugin_import_jobs WHERE status IN ('queued','inspecting','validating','activating')) OR EXISTS(SELECT 1 FROM pool_autoscalers WHERE lease_until>now() OR cordoned_node<>'')`).Scan(&active)
 	if err != nil {
 		return err
 	}
@@ -280,6 +280,25 @@ func (s *Store) ExportState(ctx context.Context) (*transfer.State, error) {
 			}
 		}
 	}
+	for _, table := range []string{"cluster_autoscaler_policies", "pool_autoscalers"} {
+		for _, row := range state.Tables[table] {
+			if table == "cluster_autoscaler_policies" {
+				transfer.Set(row, "created_by", nil)
+			}
+			transfer.Set(row, "updated_by", nil)
+			if table == "pool_autoscalers" {
+				transfer.Set(row, "enabled", false)
+				transfer.Set(row, "lease_id", "")
+				transfer.Set(row, "cordoned_node", "")
+				transfer.Set(row, "cordoned_owner", "")
+				transfer.Set(row, "lease_until", nil)
+				transfer.Set(row, "status", "idle")
+				transfer.Set(row, "message", "")
+				transfer.Set(row, "last_scaled_at", nil)
+				transfer.Set(row, "empty_since", nil)
+			}
+		}
+	}
 	return state, tx.Commit(ctx)
 }
 func transferFresh(ctx context.Context, tx pgx.Tx) error {
@@ -287,7 +306,7 @@ func transferFresh(ctx context.Context, tx pgx.Tx) error {
 		return err
 	}
 	var exists bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM managed_resources) OR EXISTS(SELECT 1 FROM provider_connections) OR EXISTS(SELECT 1 FROM credentials) OR EXISTS(SELECT 1 FROM experiment_configurations) OR EXISTS(SELECT 1 FROM experiments) OR EXISTS(SELECT 1 FROM operations) OR EXISTS(SELECT 1 FROM pipelines) OR EXISTS(SELECT 1 FROM infrastructure_resources) OR EXISTS(SELECT 1 FROM artifacts) OR EXISTS(SELECT 1 FROM plugin_runtime_profiles) OR EXISTS(SELECT 1 FROM plugin_packages) OR EXISTS(SELECT 1 FROM plugin_import_jobs) OR EXISTS(SELECT 1 FROM catalog_applications WHERE origin<>'built-in') OR EXISTS(SELECT 1 FROM catalog_models WHERE origin='custom')`).Scan(&exists)
+	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM managed_resources) OR EXISTS(SELECT 1 FROM provider_connections) OR EXISTS(SELECT 1 FROM credentials) OR EXISTS(SELECT 1 FROM experiment_configurations) OR EXISTS(SELECT 1 FROM experiments) OR EXISTS(SELECT 1 FROM operations) OR EXISTS(SELECT 1 FROM pipelines) OR EXISTS(SELECT 1 FROM infrastructure_resources) OR EXISTS(SELECT 1 FROM artifacts) OR EXISTS(SELECT 1 FROM plugin_runtime_profiles) OR EXISTS(SELECT 1 FROM plugin_packages) OR EXISTS(SELECT 1 FROM plugin_import_jobs) OR EXISTS(SELECT 1 FROM catalog_applications WHERE origin<>'built-in') OR EXISTS(SELECT 1 FROM catalog_models WHERE origin='custom') OR EXISTS(SELECT 1 FROM cluster_autoscaler_policies)`).Scan(&exists)
 	if err != nil {
 		return err
 	}
@@ -495,6 +514,14 @@ func (s *Store) ImportState(ctx context.Context, state *transfer.State, ownerID 
 		}
 		names[strings.ToLower(name)] = true
 		transfer.Set(row, "name", name)
+	}
+	for _, table := range []string{"cluster_autoscaler_policies", "pool_autoscalers"} {
+		for _, row := range state.Tables[table] {
+			if table == "cluster_autoscaler_policies" {
+				transfer.Set(row, "created_by", ownerID)
+			}
+			transfer.Set(row, "updated_by", ownerID)
+		}
 	}
 	for _, row := range state.Tables["pipeline_runs"] {
 		transfer.Set(row, "owner_user_id", ownerID)

@@ -20,19 +20,25 @@ import (
 )
 
 type Worker struct {
-	applicationURL string
-	telegramClient telegram.Client
-	store          *storage.Store
-	registry       *plugins.Registry
-	artifacts      *artifacts.Client
-	vault          *secrets.Vault
-	instanceID     string
-	concurrency    int
-	poll           time.Duration
+	clusterAutoscaling func(context.Context)
+	applicationURL     string
+	telegramClient     telegram.Client
+	store              *storage.Store
+	registry           *plugins.Registry
+	artifacts          *artifacts.Client
+	vault              *secrets.Vault
+	instanceID         string
+	concurrency        int
+	poll               time.Duration
 }
 
 func NewWorker(store *storage.Store, registry *plugins.Registry, artifactStore *artifacts.Client, vault *secrets.Vault, instanceID string, concurrency int, poll time.Duration) *Worker {
 	return &Worker{store: store, registry: registry, artifacts: artifactStore, vault: vault, instanceID: instanceID, concurrency: concurrency, poll: poll}
+}
+
+func (w *Worker) WithClusterAutoscaling(run func(context.Context)) *Worker {
+	w.clusterAutoscaling = run
+	return w
 }
 
 func (w *Worker) Run(ctx context.Context) error {
@@ -40,6 +46,10 @@ func (w *Worker) Run(ctx context.Context) error {
 		return err
 	}
 	var group sync.WaitGroup
+	if w.clusterAutoscaling != nil {
+		group.Add(1)
+		go func() { defer group.Done(); w.clusterAutoscaling(ctx) }()
+	}
 	group.Add(2)
 	go func() { defer group.Done(); w.pollTelegram(ctx) }()
 	go func() { defer group.Done(); w.sendTelegram(ctx) }()

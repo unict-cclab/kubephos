@@ -117,3 +117,48 @@ it('tells a change that continues from a creation that starts over', () => {
   for (const name of ['Maintain fleet: add cloud', 'Maintain fleet', 'Recreate fleet']) expect(continuesFailedChange(failed, run(name))).toBe(false)
   expect(continuesFailedChange(fleet, run('Maintain fleet: change roma'))).toBe(false)
 })
+
+it('keeps autoscaling independent for identically named pools in different members',async()=>{
+ const state={items:[],events:[],pools:(fleet.spec.members as unknown as {name:string}[]).map(member=>({member:member.name,pool:'app',count:1,maximum:10}))}
+ vi.mocked(request).mockImplementation(async(path,options)=>{
+  if(path==='/catalog/cluster-autoscalers')return {items:[{id:'policy',name:'Pending pods',kind:'pending-pods',parameters:{}}]} as never
+  if(path==='/cluster-components')return {items:[],defaults:{flannel:[],cilium:[]}} as never
+  if(options?.method==='PUT')return {...state,items:[{...JSON.parse(String(options.body)),revision:1}]} as never
+  return state as never
+ })
+ render(<ClusterMaintenance resource={fleet} runs={[]} session={session}/>)
+ fireEvent.click(screen.getByRole('button',{name:'Edit'}))
+ fireEvent.click(screen.getByRole('button',{name:'Node pools'}))
+ fireEvent.click(screen.getByRole('tab',{name:'roma'}))
+ fireEvent.click(screen.getByRole('tab',{name:'Pools'}))
+ fireEvent.click(screen.getByRole('tab',{name:'Autoscaling'}))
+ fireEvent.click(await screen.findByRole('checkbox',{name:'Autoscaling'}))
+ fireEvent.change(screen.getByRole('combobox',{name:'Policy'}),{target:{value:'policy'}})
+ fireEvent.click(screen.getByRole('tab',{name:'milano'}))
+ fireEvent.click(screen.getByRole('tab',{name:'Pools'}))
+ fireEvent.click(screen.getByRole('tab',{name:'Autoscaling'}))
+ expect(screen.getByRole('checkbox',{name:'Autoscaling'})).not.toBeChecked()
+ fireEvent.click(screen.getByRole('button',{name:'Review'}))
+ expect(screen.getByRole('table',{name:'Autoscaling changes'})).toHaveTextContent('roma · app')
+ fireEvent.click(screen.getByRole('button',{name:'Save changes'}))
+ await waitFor(()=>expect(vi.mocked(request).mock.calls.filter(([,options])=>options?.method==='PUT')).toHaveLength(1))
+ const call=vi.mocked(request).mock.calls.find(([,options])=>options?.method==='PUT')!
+ expect(JSON.parse(String(call[1]!.body))).toMatchObject({member:'roma',pool:'app',enabled:true,policyId:'policy'})
+})
+
+it('allows adding and removing member pools with an autoscaling draft',async()=>{
+ const state={items:[],events:[],pools:(fleet.spec.members as unknown as {name:string}[]).map(member=>({member:member.name,pool:'app',count:1,maximum:10}))}
+ vi.mocked(request).mockImplementation(async path=>(path==='/catalog/cluster-autoscalers'?{items:[]}:path==='/cluster-components'?{items:[],defaults:{flannel:[],cilium:[]}}:state) as never)
+ render(<ClusterMaintenance resource={fleet} runs={[]} session={session}/>)
+ fireEvent.click(screen.getByRole('button',{name:'Edit'}))
+ fireEvent.click(screen.getByRole('button',{name:'Node pools'}))
+ fireEvent.click(screen.getByRole('tab',{name:'Pools'}))
+ fireEvent.click(screen.getByRole('tab',{name:'Autoscaling'}))
+ fireEvent.click(await screen.findByRole('checkbox',{name:'Autoscaling'}))
+ expect(screen.getByRole('button',{name:'Add pool'})).toBeEnabled()
+ expect(screen.getByRole('button',{name:'Remove pool app'})).toBeEnabled()
+ fireEvent.click(screen.getByRole('button',{name:'Add pool'}))
+ expect(screen.getByRole('tab',{name:'pool-2'})).toHaveAttribute('aria-selected','true')
+ fireEvent.click(screen.getByRole('button',{name:'Remove pool pool-2'}))
+ expect(screen.queryByRole('tab',{name:'pool-2'})).not.toBeInTheDocument()
+})

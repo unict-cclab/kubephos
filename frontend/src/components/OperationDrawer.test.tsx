@@ -102,3 +102,13 @@ it('shows process logs while strategy logs are still pending', async () => {
   expect(runtimeCall).toBeDefined()
   unmount()
 })
+
+it('shows operation progress before a slow log history finishes loading',async()=>{
+  const operation={id:'slow-logs',title:'Create template',status:'succeeded',plan:{steps:[]},steps:[],artifacts:[]}
+  vi.stubGlobal('fetch',vi.fn(async(input:RequestInfo|URL)=>String(input).includes('/logs?')?new Promise<Response>(()=>{}):new Response(JSON.stringify(operation),{status:200})))
+  const {unmount}=render(<OperationDrawer operationID="slow-logs" session={{authenticated:true}} plugins={[]} close={()=>{}} open={()=>{}} changed={async()=>{}} notify={vi.fn()}/> )
+  expect(await screen.findByRole('heading',{name:'Create template'})).toBeInTheDocument()
+  expect(screen.getByRole('heading',{name:'Progress'})).toBeInTheDocument()
+  expect(screen.getByRole('status')).toHaveTextContent('Loading logs…')
+  unmount()
+})

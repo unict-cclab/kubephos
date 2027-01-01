@@ -27,7 +27,7 @@ var sidebar = []page{
 	{name: "Infrastructure", description: "Proxmox connections, VM templates, standalone VMs, Harbor and NFS.", administrators: true},
 	{name: "Kubernetes", description: "provision infrastructure, create clusters and deploy applications."},
 	{name: "Deployments", description: "applications installed on clusters."},
-	{name: "Catalog", description: "applications, strategies (Schedulers, Deschedulers, Autoscalers) and AI models."},
+	{name: "Catalog", description: "applications, strategies (Schedulers, Deschedulers, Autoscalers), Cluster autoscalers and AI models."},
 	{name: "Configurations", description: "reusable experiment setups, a Single experiment or a Comparison of several; run them from here."},
 	{name: "Runs", description: "the experiments that ran or are running, with their Statistics, Plots and Export."},
 	{name: "Comparisons", description: "saved comparisons of results of experiments that already ran."},

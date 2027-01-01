@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"kubephos.dev/kubephos/internal/domain"
+	"kubephos.dev/kubephos/internal/id"
 )
 
 func (s *Store) CreateOperation(ctx context.Context, operation domain.Operation) (domain.Operation, error) {
@@ -487,6 +488,16 @@ func (s *Store) CreateManagedClusterMaintenance(ctx context.Context, resourceID,
 	return s.createManagedResourceRecreation(ctx, clusterKinds, resourceID, expectedRunID, desiredSpec, pipeline, run, false, []string{"storage", "observability", "platform"})
 }
 
+// Save pool policies and the planned topology in the same transaction. The worker
+// sees the queued lifecycle and waits for it before evaluating any policy.
+func (s *Store) CreateManagedClusterMaintenanceWithAutoscaling(ctx context.Context, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun, changes []PoolAutoscaler, actor string) error {
+	return s.recreateManagedResource(ctx, clusterKinds, resourceID, expectedRunID, desiredSpec, pipeline, run, false, sameStages([]string{"storage", "observability", "platform"}), nil, nil, nil, changes, actor)
+}
+
+func (s *Store) CreateManagedClusterMemberChangeWithAutoscaling(ctx context.Context, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun, reused []string, changes []PoolAutoscaler, actor string) error {
+	return s.recreateManagedResource(ctx, clusterKinds, resourceID, expectedRunID, desiredSpec, pipeline, run, false, sameStages(reused), nil, nil, nil, changes, actor)
+}
+
 // Reuse the machines, Kubernetes and services of a ready cluster while its platform components change.
 func (s *Store) CreateManagedClusterComponentChange(ctx context.Context, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun, reusedStages []string) error {
 	return s.createManagedResourceRecreation(ctx, clusterKinds, resourceID, expectedRunID, desiredSpec, pipeline, run, false, reusedStages)
@@ -570,7 +581,11 @@ func (s *Store) createManagedResourceRecreation(ctx context.Context, kinds []str
 	return s.createManagedResourceRecreationWithDependencies(ctx, kinds, resourceID, expectedRunID, desiredSpec, pipeline, run, reuseCompleted, sameStages(reusedStages), nil, nil)
 }
 
-func (s *Store) createManagedResourceRecreationWithDependencies(ctx context.Context, kinds []string, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun, reuseCompleted bool, reusedStages map[string]string, dependencies []domain.ManagedResourceDependency, onlyDependsOn []string) error {
+func (s *Store) createManagedResourceRecreationWithDependencies(ctx context.Context, kinds []string, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun, reuseCompleted bool, reusedStages map[string]string, dependencies []domain.ManagedResourceDependency, onlyDependsOn []string, scaling ...PoolScaleGuard) error {
+	return s.recreateManagedResource(ctx, kinds, resourceID, expectedRunID, desiredSpec, pipeline, run, reuseCompleted, reusedStages, dependencies, onlyDependsOn, scaling, nil, "")
+}
+
+func (s *Store) recreateManagedResource(ctx context.Context, kinds []string, resourceID, expectedRunID string, desiredSpec json.RawMessage, pipeline domain.Pipeline, run domain.PipelineRun, reuseCompleted bool, reusedStages map[string]string, dependencies []domain.ManagedResourceDependency, onlyDependsOn []string, scaling []PoolScaleGuard, changes []PoolAutoscaler, actor string) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -596,6 +611,16 @@ func (s *Store) createManagedResourceRecreationWithDependencies(ctx context.Cont
 	if err != nil {
 		return err
 	}
+	if len(scaling) > 0 {
+		a := scaling[0].Autoscaler
+		var valid bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pool_autoscalers a JOIN managed_resources r ON r.id=a.cluster_id WHERE a.id=$1 AND a.cluster_id=$2 AND a.revision=$3 AND a.enabled AND a.lease_id=$4 AND a.lease_until>now() AND r.spec=$5::jsonb AND $6 BETWEEN a.min_nodes AND a.max_nodes)`, a.ID, resourceID, a.Revision, a.LeaseID, scaling[0].ExpectedSpec, scaling[0].Desired).Scan(&valid); err != nil {
+			return err
+		}
+		if !valid {
+			return ErrConflict
+		}
+	}
 	currentRunID := creationRunID
 	if recreationRunID != "" {
 		currentRunID = recreationRunID
@@ -608,7 +633,11 @@ func (s *Store) createManagedResourceRecreationWithDependencies(ctx context.Cont
 		return ErrConflict
 	}
 	var active bool
-	if err := tx.QueryRow(ctx, clusterBusyQuery, resourceID, domain.OperationQueued, domain.OperationRunning).Scan(&active); err != nil {
+	busyQuery := clusterBusyQuery
+	if len(scaling) > 0 {
+		busyQuery = poolScalingBusyQuery
+	}
+	if err := tx.QueryRow(ctx, busyQuery, resourceID, domain.OperationQueued, domain.OperationRunning).Scan(&active); err != nil {
 		return err
 	}
 	if active {
@@ -698,6 +727,20 @@ func (s *Store) createManagedResourceRecreationWithDependencies(ctx context.Cont
 	}
 	if command.RowsAffected() != 1 {
 		return ErrNotFound
+	}
+	if kind == "kubernetes-cluster" {
+		if err := applyPoolMaintenance(ctx, tx, resourceID, desiredSpec, changes, actor); err != nil {
+			return err
+		}
+	}
+	if len(scaling) > 0 {
+		g := scaling[0]
+		if _, err := tx.Exec(ctx, `INSERT INTO pool_scaling_events(id,autoscaler_id,pipeline_run_id,previous_nodes,desired_nodes,reason) VALUES($1,$2,$3,$4,$5,$6)`, id.New("scale"), g.Autoscaler.ID, run.ID, g.Previous, g.Desired, g.Reason); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE pool_autoscalers SET last_scaled_at=now(),status='scaling',message=$2 WHERE id=$1`, g.Autoscaler.ID, g.Reason); err != nil {
+			return err
+		}
 	}
 	return tx.Commit(ctx)
 }

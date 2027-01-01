@@ -67,7 +67,7 @@ function PlatformApp() {
   const mobileNavigationButton = useRef<HTMLButtonElement>(null)
   const [serviceKind, setServiceKind] = useState<'harbor' | 'nfs' | 'vm'>('harbor')
 
-  const {data, connected, refreshing, ready, load} = usePlatformData(session, setSession, notify)
+  const {data, connected, refreshing, ready, load} = usePlatformData(session, setSession, notify, view)
 
   useEffect(() => {
     const controller = new AbortController()

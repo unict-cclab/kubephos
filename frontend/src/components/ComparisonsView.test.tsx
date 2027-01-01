@@ -132,3 +132,18 @@ it('keeps the frozen comparison and explains a refresh conflict', async () => {
  expect(await screen.findByRole('alert')).toHaveTextContent('can’t be refreshed')
  expect(screen.getByRole('region', {name: 'Comparison results'})).toBeInTheDocument()
 })
+
+it.each(['slow', 'failed'])('opens results independently of a %s comparison list', async state => {
+ window.location.hash = '#comparisons/comparison/frozen'
+ const view = {comparison: frozen, result: {...experiments[0], id: 'frozen', name: 'Frozen paper', kind: 'comparison'}, sources: experiments, artifacts: [], sourceConfigurations: {}, snapshot: {capturedAt: frozen.snapshotCapturedAt}, stale: false, staleReasons: [], compatibility: {compatible: true, differences: []}}
+ vi.mocked(request).mockImplementation((async (path: string) => {
+  if (path === '/comparisons') {
+   if (state === 'failed') throw new Error('List unavailable')
+   return new Promise(() => {})
+  }
+  return view
+ }) as never)
+ render(<ComparisonsView experiments={experiments} artifacts={[]} operations={[]} workspaces={[]} session={session} changed={async () => {}} openOperation={() => {}} />)
+ expect(await screen.findByRole('region', {name: 'Comparison results'})).toHaveTextContent('Frozen paper')
+ expect(screen.queryByText('List unavailable')).not.toBeInTheDocument()
+})

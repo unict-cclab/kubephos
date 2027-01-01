@@ -81,17 +81,23 @@ export function ComparisonsView(props: Props) {
   useEffect(() => {
     const controller = new AbortController()
     setLoading(true); setLoaded(undefined); setError('')
-    const load = async () => {
-      const response = await request<{items: ResultComparison[]; eligibleExperimentCount?: number}>('/comparisons', {}, undefined, controller.signal)
+    const list = request<{items: ResultComparison[]; eligibleExperimentCount?: number}>('/comparisons', {}, undefined, controller.signal).then(response => {
       if (controller.signal.aborted) return
       setItems(response.items)
       setSourceCount(response.eligibleExperimentCount)
-      if (detail.route?.kind === 'comparison') {
-        const view = await request<ComparisonView>(`/comparisons/${encodeURIComponent(detail.route.id)}`, {}, undefined, controller.signal)
-        if (!controller.signal.aborted) setLoaded(view)
-      }
-    }
-    void load().catch(cause => {if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Could not load comparisons.')}).finally(() => {if (!controller.signal.aborted) setLoading(false)})
+    })
+    const comparisonId = detail.route?.kind === 'comparison' ? detail.route.id : undefined
+    // Opening a comparison must not wait for the full list. Keep the list in
+    // parallel for editing and for actionable notices about unavailable sources.
+    const selected = comparisonId ? request<ComparisonView>(`/comparisons/${encodeURIComponent(comparisonId)}`, {}, undefined, controller.signal).then(view => {
+      if (!controller.signal.aborted) setLoaded(view)
+    }) : undefined
+    void Promise.allSettled(selected ? [list, selected] : [list]).then(outcomes => {
+      if (controller.signal.aborted) return
+      const outcome = outcomes[selected ? 1 : 0]
+      if (outcome?.status === 'rejected') setError(outcome.reason instanceof Error ? outcome.reason.message : 'Could not load comparisons.')
+      setLoading(false)
+    })
     return () => controller.abort()
   }, [detail.route?.id, revision, props.session.user?.id])
   const remove = async (item: ResultComparison) => {

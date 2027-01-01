@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	networkinjection "kubephos.dev/kubephos/plugins/network-injection/runtime"
 	"math"
 	"sort"
 	"strconv"
@@ -141,6 +142,30 @@ func armSharedStart(ctx context.Context, runner commandRunner, kubeconfig string
 	// Workers must hold the start before their first traffic instant.
 	firstUnix := strconv.FormatInt(profilingStart.Unix(), 10)
 	profileUnix := strconv.FormatInt(profileStart.Unix(), 10)
+	if network {
+		// Joining shapers use the same persistent clock as the original pods.
+		// Publish it before arming workers, including nodes joining concurrently.
+		name := networkinjection.ProfileStateName(deployment.Metadata.OwnershipMarker)
+		state, err := runner.Run(syncCtx, kubeconfig, nil, "get", "configmap", name, "-n", "chaos-mesh", "--ignore-not-found", "-o", "json")
+		if err != nil {
+			return sharedStart{}, fmt.Errorf("read network topology clock: %w", err)
+		}
+		if strings.TrimSpace(state) != "" {
+			patch, _ := json.Marshal(map[string]any{"data": map[string]string{"startUnix": profileUnix}})
+			if _, err = runner.Run(syncCtx, kubeconfig, nil, "patch", "configmap", name, "-n", "chaos-mesh", "--type=merge", "-p", string(patch)); err != nil {
+				return sharedStart{}, fmt.Errorf("publish network topology clock: %w", err)
+			}
+		}
+	}
+	if network {
+		// Clock publication precedes this fresh snapshot. A joining node either
+		// participates here or reads that published clock before its gate opens.
+		var err error
+		shapers, err = networkShapers(syncCtx, runner, kubeconfig, deployment.Metadata.OwnershipMarker, durationSeconds)
+		if err != nil {
+			return sharedStart{}, err
+		}
+	}
 	if network {
 		command := "now=$(date +%s); delta=$((" + profileUnix + " - now)); if test \"$delta\" -lt 2; then echo 'network clock synchronization is late' >&2; exit 1; fi; printf '%s' " + profileUnix + " > " + networkClockFile + ".tmp; mv " + networkClockFile + ".tmp " + networkClockFile + "; printf '%s\\n' \"$now\""
 		if err := parallelTimelinePods(syncCtx, shapers, func(ctx context.Context, pod timelinePod) error {

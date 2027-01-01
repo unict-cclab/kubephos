@@ -116,6 +116,7 @@
 }
 
 @layer components {
+
   .cluster-maintenance-modal .wizard-actions { position: sticky; bottom: 0; z-index: 1; margin: 0; background: var(--surface); }
   /* Live dashboard actions: the cluster card shares the link style. */
   button.dashboard-link { width: 100%; font: inherit; text-align: left; cursor: pointer; }

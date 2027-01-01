@@ -30,15 +30,38 @@ func TestRemovalBlocksLocalPersistentData(t *testing.T) {
 }
 
 type maintenanceRunner struct {
-	base      *fakeRunner
-	commands  []string
-	failDrain bool
-	version   string
+	base        *fakeRunner
+	commands    []string
+	failDrain   bool
+	version     string
+	lease       string
+	failNetwork bool
 }
 
 func (r *maintenanceRunner) Run(ctx context.Context, target machine, access machineAccess, command string) (string, error) {
 	r.commands = append(r.commands, command)
 	switch {
+	case strings.Contains(command, "'get' 'lease'"):
+		return r.lease, nil
+	case strings.Contains(command, `"kind":"Lease"`):
+		start := len("printf '%s' '")
+		end := strings.LastIndex(command, "' | sudo k3s kubectl")
+		if end < start {
+			return "", fmt.Errorf("invalid lease command")
+		}
+		r.lease = command[start:end]
+		return "", nil
+	case strings.Contains(command, "'get' 'daemonset'"):
+		return `{"items":[]}`, nil
+	case strings.Contains(command, "'get' 'configmap'"):
+		if r.failNetwork {
+			return "", errors.New("network profile could not be reconciled")
+		}
+		return `{"items":[]}`, nil
+	case strings.Contains(command, "KUBEPHOS_NODE_SETTINGS"):
+		return "", nil
+	case strings.Contains(command, "'taint' 'node'"):
+		return "", nil
 	case command == "sudo k3s --version":
 		if r.version != "" {
 			return r.version, nil
@@ -121,6 +144,15 @@ func TestMaintenanceDrainsBeforeRemovingApplicationNodes(t *testing.T) {
 }
 
 func TestMaintenanceKeepsLegacyReleaseWhenAddingNode(t *testing.T) {
+	testMaintenanceAddsNode(t, false, false)
+}
+func TestAutoscalingGatesJoinedNodeUntilNetworkReconciliation(t *testing.T) {
+	testMaintenanceAddsNode(t, true, false)
+}
+func TestAutoscalingKeepsJoinedNodeGatedAfterNetworkFailure(t *testing.T) {
+	testMaintenanceAddsNode(t, true, true)
+}
+func testMaintenanceAddsNode(t *testing.T, autoscaling, failNetwork bool) {
 	step := bootstrapStep(t, 1)
 	var old machineSet
 	_ = json.Unmarshal(step.ResolvedInputs["machines"].Value, &old)
@@ -139,9 +171,9 @@ func TestMaintenanceKeepsLegacyReleaseWhenAddingNode(t *testing.T) {
 	a.Value = raw
 	step.ResolvedInputs["machines"] = a
 	step.ResolvedInputs["previous-machines"] = domain.ResolvedArtifact{ID: "art_previous", Type: "MachineSet", Value: previous}
-	spec := Spec{MachineSetRef: "art_machines", MachineAccessRef: "art_access", ClusterName: "dev", ControlPlanes: 1, Reconcile: true, PreviousMachineSetRef: "art_previous"}
+	spec := Spec{Autoscaling: autoscaling, MachineSetRef: "art_machines", MachineAccessRef: "art_access", ClusterName: "dev", ControlPlanes: 1, Reconcile: true, PreviousMachineSetRef: "art_previous"}
 	step.Input, _ = json.Marshal(spec)
-	runner := &maintenanceRunner{version: "v1.36.0+k3s1", base: &fakeRunner{installed: map[string]string{}, nodeNames: map[string]string{}}}
+	runner := &maintenanceRunner{failNetwork: failNetwork, version: "v1.36.0+k3s1", base: &fakeRunner{installed: map[string]string{}, nodeNames: map[string]string{}}}
 	for i, m := range old.Spec.Machines {
 		role := "agent"
 		if i == 0 {
@@ -152,6 +184,20 @@ func TestMaintenanceKeepsLegacyReleaseWhenAddingNode(t *testing.T) {
 	}
 	plugin := Plugin{Runner: runner}
 	result, err := plugin.Execute(context.Background(), step, func(string, string) error { return nil })
+	if failNetwork {
+		if err == nil {
+			t.Fatal("network failure ignored")
+		}
+		if runner.base.installed[added.Name] != "agent" {
+			t.Fatal("joined VM was destroyed")
+		}
+		for _, c := range runner.commands {
+			if strings.Contains(c, "'taint' 'node'") {
+				t.Fatal("node activated before shaping readiness")
+			}
+		}
+		return
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,5 +221,20 @@ func TestMaintenanceKeepsLegacyReleaseWhenAddingNode(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("new node not installed")
+	}
+	network, activation := -1, -1
+	for i, c := range runner.commands {
+		if strings.Contains(c, "sh -s - agent") && strings.Contains(c, "kubephos.dev/autoscaling-pending:NoSchedule") != autoscaling {
+			t.Fatal("node scheduling gate mismatch", c)
+		}
+		if strings.Contains(c, "'get' 'configmap'") {
+			network = i
+		}
+		if strings.Contains(c, "'taint' 'node'") {
+			activation = i
+		}
+	}
+	if autoscaling && (network < 0 || activation < network) {
+		t.Fatal("node activated before network reconciliation", runner.commands)
 	}
 }

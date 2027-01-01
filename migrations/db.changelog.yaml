@@ -517,3 +517,11 @@ databaseChangeLog:
         - sqlFile:
             path: changes/072-requests-of-deleted-users.sql
             relativeToChangelogFile: true
+  - changeSet:
+      id: 073-node-autoscaling
+      author: kubephos
+      changes:
+        - sqlFile:
+            path: changes/073-node-autoscaling.sql
+            relativeToChangelogFile: true
+            splitStatements: false
