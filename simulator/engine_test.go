@@ -44,6 +44,45 @@ func TestASimulationReportsItsProgressThenItsResult(t *testing.T) {
 	}
 }
 
+func TestASimulationOfSchedulersOnManyClustersTellsWhereThePodsWere(t *testing.T) {
+	var request map[string]json.RawMessage
+	client := listen(t, func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&request)
+		_, _ = w.Write([]byte(`{"result":{"schedulers":[{"name":"Kubernetes","placement":{"imbalance":0.2,"milliseconds":12.5,"nodes":[{"name":"rome-node-1","cluster":"rome","pods":{"web":3}}]}}]}}` + "\n"))
+	})
+	result, err := client.Simulate(context.Background(), Request{
+		World:      World{Clusters: []Member{{Name: "rome"}, {Name: "milan"}}, Links: []Link{{Clusters: [2]string{"rome", "milan"}, RTTMilliseconds: 25}}},
+		Schedulers: []Scheduler{{Name: "Kubernetes", Scoring: "LeastAllocated"}},
+	}, func(float64, int) {})
+	if err != nil || len(result.Schedulers) != 1 {
+		t.Fatalf("%+v %v", result, err)
+	}
+	if placement := result.Schedulers[0].Placement; placement.Imbalance != 0.2 || placement.Milliseconds != 12.5 || placement.Nodes[0].Cluster != "rome" || placement.Nodes[0].Pods["web"] != 3 {
+		t.Fatalf("%+v", placement)
+	}
+	if string(request["links"]) != `[{"clusters":["rome","milan"],"rttMilliseconds":25}]` {
+		t.Fatalf("request %s", request)
+	}
+	if string(request["schedulers"]) != `[{"name":"Kubernetes","scoring":"LeastAllocated"}]` || request["autoscalers"] != nil {
+		t.Fatalf("request %s", request)
+	}
+}
+
+func TestDeschedulersAreComparedWithNone(t *testing.T) {
+	var request map[string]json.RawMessage
+	client := listen(t, func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&request)
+		_, _ = w.Write([]byte(`{"result":{"deschedulers":[{"name":"None"},{"name":"Duplicates","placement":{"evictions":4}}]}}` + "\n"))
+	})
+	result, err := client.Simulate(context.Background(), Request{Deschedulers: []Descheduler{{Name: "None"}, {Name: "Duplicates", Plugins: map[string]json.RawMessage{"RemoveDuplicates": json.RawMessage(`{}`)}, Interval: 60}}}, func(float64, int) {})
+	if err != nil || len(result.Deschedulers) != 2 || result.Deschedulers[1].Placement.Evictions != 4 {
+		t.Fatalf("%+v %v", result, err)
+	}
+	if string(request["deschedulers"]) != `[{"name":"None"},{"name":"Duplicates","plugins":{"RemoveDuplicates":{}},"interval":60}]` {
+		t.Fatalf("request %s", request)
+	}
+}
+
 func TestAFailedStoppedOrMissingSimulatorIsExplained(t *testing.T) {
 	failing := listen(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"error":"bandit stopped"}`)) })
 	if _, err := failing.Simulate(context.Background(), Request{}, func(float64, int) {}); err == nil || err.Error() != "bandit stopped" {

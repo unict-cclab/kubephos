@@ -41,7 +41,7 @@ def adapted(reference, cores, room_cores, room_memory, speed=1.0):
 
 
 def for_hardware(reference, hardware):
-    """The best guess for a cluster without runs: the reference on nodes of that size."""
+    """The best guess for a cluster without runs: the reference, or another profile, on nodes of that size."""
     nodes = reference['nodes']
     cores = float(hardware['cores'])
     return adapted(reference, cores, nodes['reservableCores'] * cores / nodes['cores'],

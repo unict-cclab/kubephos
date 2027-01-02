@@ -5,62 +5,54 @@
 package autoscalersource
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
 
-	"gopkg.in/yaml.v3"
-
 	"kubephos.dev/kubephos/internal/gitsource"
+	"kubephos.dev/kubephos/internal/strategysource"
 )
 
 // DescriptorPath is where the descriptor is read from in every commit.
 const DescriptorPath = "kubephos-autoscaler.yaml"
 
-const descriptorLimit = 64 << 10
-
 // Permissions are what an autoscaler may ask for in its descriptor. Each one is a group
 // of rules of the role the controller runs with, in the application namespace only.
 var Permissions = []string{"manage-hpas", "read-metrics", "resize-pods", "scale-workloads"}
 
-var nameExpression = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 var parameterExpression = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
-var pathExpression = regexp.MustCompile(`^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$`)
+
+// Kind is how autoscalers are built from a repository.
+var Kind = strategysource.Kind{
+	Name: "autoscaler", ArtifactName: "autoscaler-image", ArtifactType: "AutoscalerImage", Folder: "autoscalers", Permissions: Permissions,
+	Read: func(root string) (strategysource.Strategy, error) {
+		descriptor, err := Read(root)
+		if err != nil {
+			return strategysource.Strategy{}, err
+		}
+		return strategysource.Strategy{Name: descriptor.Metadata.Name, Build: descriptor.Spec.Build, Parameters: descriptor.ParameterDefaults(), Permissions: descriptor.Spec.Permissions}, nil
+	},
+}
 
 // Descriptor is the content of kubephos-autoscaler.yaml.
 type Descriptor struct {
-	APIVersion string   `yaml:"apiVersion" json:"apiVersion"`
-	Kind       string   `yaml:"kind" json:"kind"`
-	Metadata   Metadata `yaml:"metadata" json:"metadata"`
-	Spec       Spec     `yaml:"spec" json:"spec"`
-}
-
-type Metadata struct {
-	Name        string `yaml:"name" json:"name"`
-	Description string `yaml:"description" json:"description,omitempty"`
+	APIVersion string                  `yaml:"apiVersion" json:"apiVersion"`
+	Kind       string                  `yaml:"kind" json:"kind"`
+	Metadata   strategysource.Metadata `yaml:"metadata" json:"metadata"`
+	Spec       Spec                    `yaml:"spec" json:"spec"`
 }
 
 type Spec struct {
 	Runtime     string               `yaml:"runtime" json:"runtime"`
-	Build       Build                `yaml:"build" json:"build"`
+	Build       strategysource.Build `yaml:"build" json:"build"`
 	Defaults    Defaults             `yaml:"defaults" json:"defaults"`
 	Parameters  map[string]Parameter `yaml:"parameters" json:"parameters"`
 	Permissions []string             `yaml:"permissions" json:"permissions"`
-}
-
-// Build is the part of the repository the image is built from.
-type Build struct {
-	Context    string `yaml:"context" json:"context"`
-	Dockerfile string `yaml:"dockerfile" json:"dockerfile"`
 }
 
 // Defaults are the settings a new Catalog entry starts with. The replica bounds are
@@ -104,9 +96,7 @@ type Parameter struct {
 // Parse reads and validates a descriptor, filling in the defaults it leaves out.
 func Parse(raw []byte) (Descriptor, error) {
 	var descriptor Descriptor
-	decoder := yaml.NewDecoder(bytes.NewReader(raw))
-	decoder.KnownFields(true)
-	if err := decoder.Decode(&descriptor); err != nil {
+	if err := strategysource.Decode(raw, &descriptor); err != nil {
 		return Descriptor{}, fmt.Errorf("%s is not a valid descriptor: %w", DescriptorPath, err)
 	}
 	if err := descriptor.normalize(); err != nil {
@@ -117,20 +107,7 @@ func Parse(raw []byte) (Descriptor, error) {
 
 // Read reads the descriptor at the root of a checked-out commit.
 func Read(root string) (Descriptor, error) {
-	path := filepath.Join(root, DescriptorPath)
-	info, err := os.Lstat(path)
-	if err != nil {
-		return Descriptor{}, fmt.Errorf("the commit has no %s at the root of the repository", DescriptorPath)
-	}
-	if !info.Mode().IsRegular() || info.Size() > descriptorLimit {
-		return Descriptor{}, fmt.Errorf("%s must be a regular file of at most 64 KiB", DescriptorPath)
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return Descriptor{}, err
-	}
-	defer file.Close()
-	raw, err := io.ReadAll(io.LimitReader(file, descriptorLimit+1))
+	raw, err := strategysource.ReadFile(root, DescriptorPath)
 	if err != nil {
 		return Descriptor{}, err
 	}
@@ -139,15 +116,7 @@ func Read(root string) (Descriptor, error) {
 
 // Fetch reads the descriptor of a commit of the repository.
 func Fetch(ctx context.Context, repository gitsource.Repository, commit string) (Descriptor, error) {
-	directory, err := os.MkdirTemp("", "kubephos-descriptor-")
-	if err != nil {
-		return Descriptor{}, err
-	}
-	defer os.RemoveAll(directory)
-	if err := repository.Checkout(ctx, commit, directory); err != nil {
-		return Descriptor{}, err
-	}
-	return Read(directory)
+	return strategysource.Fetch(ctx, repository, commit, Read)
 }
 
 // ValidParameterName reports whether name can be passed as a parameter: an environment
@@ -166,42 +135,15 @@ func (d Descriptor) ParameterDefaults() string {
 	return string(raw)
 }
 
-// MissingPermissions returns the permissions the descriptor asks for beyond approved.
-func (d Descriptor) MissingPermissions(approved []string) []string {
-	return missingPermissions(d.Spec.Permissions, approved)
-}
-
-func missingPermissions(requested, approved []string) []string {
-	missing := []string{}
-	for _, permission := range requested {
-		if !slices.Contains(approved, permission) {
-			missing = append(missing, permission)
-		}
-	}
-	return missing
-}
-
 func (d *Descriptor) normalize() error {
-	if d.APIVersion != "kubephos.dev/v1alpha1" || d.Kind != "Autoscaler" {
-		return errors.New("apiVersion must be kubephos.dev/v1alpha1 and kind Autoscaler")
-	}
-	if !nameExpression.MatchString(d.Metadata.Name) {
-		return errors.New("metadata.name must be lowercase letters, digits and dashes, up to 63 characters")
-	}
-	if len(d.Metadata.Description) > 280 {
-		return errors.New("metadata.description must not exceed 280 characters")
+	if err := strategysource.ValidateHeader(d.APIVersion, d.Kind, "Autoscaler", d.Metadata); err != nil {
+		return err
 	}
 	if d.Spec.Runtime != "controller" {
 		return errors.New("spec.runtime must be controller")
 	}
-	if d.Spec.Build.Context == "" {
-		d.Spec.Build.Context = "."
-	}
-	if d.Spec.Build.Dockerfile == "" {
-		d.Spec.Build.Dockerfile = "Dockerfile"
-	}
-	if d.Spec.Build.Context != "." && !safePath(d.Spec.Build.Context) || !safePath(d.Spec.Build.Dockerfile) {
-		return errors.New("spec.build.context and spec.build.dockerfile must be relative paths inside the repository")
+	if err := d.Spec.Build.Normalize(); err != nil {
+		return err
 	}
 	defaults := &d.Spec.Defaults
 	if defaults.IntervalSeconds == 0 {
@@ -245,16 +187,4 @@ func (d *Descriptor) normalize() error {
 	}
 	sort.Strings(d.Spec.Permissions)
 	return nil
-}
-
-func safePath(value string) bool {
-	if len(value) > 256 || !pathExpression.MatchString(value) {
-		return false
-	}
-	for _, segment := range strings.Split(value, "/") {
-		if segment == "." || segment == ".." {
-			return false
-		}
-	}
-	return true
 }

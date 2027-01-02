@@ -1,4 +1,4 @@
-package autoscalerbuild
+package strategybuild
 
 import (
 	"context"
@@ -13,6 +13,8 @@ import (
 	"kubephos.dev/kubephos/internal/domain"
 	"kubephos.dev/kubephos/internal/gitsource"
 	"kubephos.dev/kubephos/internal/plugins"
+	"kubephos.dev/kubephos/internal/schedulersource"
+	"kubephos.dev/kubephos/internal/sourcebuild"
 	ocibuild "kubephos.dev/kubephos/plugins/oci-build/runtime"
 )
 
@@ -40,6 +42,8 @@ type fakeBuild struct {
 	retained   int
 	retainErr  error
 	repository gitsource.Repository
+	// descriptors are the files at the root of the repository; without any, an autoscaler.
+	descriptors map[string]string
 }
 
 func (f *fakeBuild) Ready(context.Context, domain.PlanStep) error { return nil }
@@ -61,12 +65,12 @@ func (f *fakeBuild) Publish(_ context.Context, _ domain.PlanStep, root string, s
 
 func (f *fakeBuild) Verify(context.Context, domain.PlanStep, ocibuild.Image) error { return nil }
 
-func (f *fakeBuild) Retain(context.Context, domain.PlanStep) error {
+func (f *fakeBuild) Retain(context.Context, domain.PlanStep, string) error {
 	f.retained++
 	return f.retainErr
 }
 
-func (f *fakeBuild) Repository(repository gitsource.Repository) source {
+func (f *fakeBuild) Repository(repository gitsource.Repository) sourcebuild.Repository {
 	f.repository = repository
 	return f
 }
@@ -85,7 +89,16 @@ func (f *fakeBuild) Checkout(_ context.Context, _ string, directory string) erro
 	if err := os.WriteFile(filepath.Join(directory, "autoscaler", "Dockerfile"), []byte("FROM scratch\n"), 0o600); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(directory, autoscalersource.DescriptorPath), []byte(descriptor), 0o600)
+	files := f.descriptors
+	if files == nil {
+		files = map[string]string{autoscalersource.DescriptorPath: descriptor}
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(directory, name), []byte(content), 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func image(name, tag string) ocibuild.Image {
@@ -117,7 +130,7 @@ func TestEachRunBuildsTheLatestCommitOnceAndReusesItAfterwards(t *testing.T) {
 	if err := json.Unmarshal(raw, &value); err != nil {
 		t.Fatal(err)
 	}
-	if err := value.Image.Validate(); err != nil {
+	if err := value.Image.Validate(autoscalersource.Kind); err != nil {
 		t.Fatal(err)
 	}
 	if value.Image.Spec.Source.Commit != head || value.Image.Spec.Reused || len(fake.published) != 1 || fake.published[0] != "autoscalers/example-autoscaler:git-"+head[:12] {
@@ -186,11 +199,11 @@ func TestATokenIsUsedOnlyForTheRepositoryItWasSavedWith(t *testing.T) {
 	spec.TokenRef = "cred_token"
 	fake := &fakeBuild{}
 	plugin := Plugin{Builder: fake}
-	other, _ := json.Marshal(Token{RepositoryURL: "https://github.com/example/other", Token: "secret"})
+	other, _ := json.Marshal(sourcebuild.Token{RepositoryURL: "https://github.com/example/other", Token: "secret"})
 	if _, err := plugin.Execute(context.Background(), step(t, spec), map[string]json.RawMessage{"cred_token": other}, func(string, string) error { return nil }); err == nil {
 		t.Fatal("a token saved for another repository was used")
 	}
-	own, _ := json.Marshal(Token{RepositoryURL: repositoryURL, Token: "secret"})
+	own, _ := json.Marshal(sourcebuild.Token{RepositoryURL: repositoryURL, Token: "secret"})
 	if _, err := plugin.Execute(context.Background(), step(t, spec), map[string]json.RawMessage{"cred_token": own}, func(string, string) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
@@ -210,5 +223,40 @@ func TestAPinnedCommitIsBuiltInsteadOfTheBranch(t *testing.T) {
 	_ = json.Unmarshal(raw, &value)
 	if value.Image.Spec.Source.Commit != spec.Commit {
 		t.Fatalf("commit = %s", value.Image.Spec.Source.Commit)
+	}
+}
+
+func TestSchedulersAreNotOfferedYet(t *testing.T) {
+	spec := validSpec()
+	spec.Kind, spec.Permissions = "scheduler", nil
+	raw, _ := json.Marshal(spec)
+	if report := (Plugin{}).Validate(context.Background(), Invocation{Input: raw}); report.Valid {
+		t.Fatal("a scheduler was accepted")
+	}
+}
+
+// Offering the schedulers takes only their kind in the list: the build is the same.
+func TestTheSameBuildServesTheSchedulers(t *testing.T) {
+	offered := kinds
+	defer func() { kinds = offered }()
+	kinds = append(kinds[:len(kinds):len(kinds)], schedulersource.Kind)
+	spec := validSpec()
+	spec.Kind, spec.Permissions = "scheduler", []string{}
+	fake := &fakeBuild{descriptors: map[string]string{schedulersource.DescriptorPath: "apiVersion: kubephos.dev/v1alpha1\nkind: Scheduler\nmetadata: {name: example}\nspec:\n  build: {context: autoscaler}\n"}}
+	silent := func(string, string) error { return nil }
+	build := step(t, spec)
+	raw, err := Plugin{Builder: fake}.Execute(context.Background(), build, nil, silent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if output := build.Outputs[0]; output.Name != "scheduler-image" || output.Type != "SchedulerImage" || fake.published[0] != "schedulers/example-autoscaler:git-"+head[:12] {
+		t.Fatalf("output = %+v, published %v", output, fake.published)
+	}
+	if health, err := (Plugin{Builder: fake}).Verify(context.Background(), build, raw, silent); err != nil || health.Status != domain.HealthHealthy {
+		t.Fatalf("verify = %+v, %v", health, err)
+	}
+	spec.Kind, spec.Permissions = "autoscaler", validSpec().Permissions
+	if _, err := (Plugin{Builder: fake}).Execute(context.Background(), step(t, spec), nil, silent); err == nil {
+		t.Fatal("the repository of a scheduler was built as an autoscaler")
 	}
 }

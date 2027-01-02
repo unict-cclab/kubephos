@@ -12,7 +12,8 @@ import (
 	"kubephos.dev/kubephos/internal/domain"
 	"kubephos.dev/kubephos/internal/gitsource"
 	"kubephos.dev/kubephos/internal/id"
-	autoscalerbuild "kubephos.dev/kubephos/plugins/autoscaler-build/runtime"
+	"kubephos.dev/kubephos/internal/sourcebuild"
+	strategybuild "kubephos.dev/kubephos/plugins/strategy-build/runtime"
 )
 
 // strategySourceInput connects a Catalog autoscaler to a Git repository. Token is the
@@ -128,20 +129,20 @@ func (s *Server) saveStrategySourceToken(ctx context.Context, user domain.User, 
 		}
 		return s.store.SetCatalogStrategyToken(ctx, strategy.ID, nil)
 	}
-	value, _ := json.Marshal(autoscalerbuild.Token{RepositoryURL: strategy.Source.RepositoryURL, Token: token})
+	value, _ := json.Marshal(sourcebuild.Token{RepositoryURL: strategy.Source.RepositoryURL, Token: token})
 	nonce, ciphertext, fingerprint, err := s.vault.Encrypt(value)
 	if err != nil {
 		return err
 	}
 	credentialID := id.New("cred")
 	return s.store.SetCatalogStrategyToken(ctx, strategy.ID, &domain.EncryptedCredential{
-		Credential: domain.Credential{ID: credentialID, Name: "repository-token-" + credentialID, Kind: autoscalerbuild.TokenKind, Fingerprint: fingerprint, OwnerUserID: user.ID},
+		Credential: domain.Credential{ID: credentialID, Name: "repository-token-" + credentialID, Kind: sourcebuild.TokenKind, Fingerprint: fingerprint, OwnerUserID: user.ID},
 		Nonce:      nonce, Ciphertext: ciphertext,
 	})
 }
 
-func (s *Server) strategySourceToken(ctx context.Context, strategy domain.CatalogStrategy) (autoscalerbuild.Token, error) {
-	var token autoscalerbuild.Token
+func (s *Server) strategySourceToken(ctx context.Context, strategy domain.CatalogStrategy) (sourcebuild.Token, error) {
+	var token sourcebuild.Token
 	credential, err := s.store.GetEncryptedCredential(ctx, strategy.SourceTokenID)
 	if err != nil {
 		return token, err
@@ -169,7 +170,7 @@ func describeStrategySource(strategy *domain.CatalogStrategy, user domain.User) 
 	strategy.SourceTokenOwned = strategy.SourcePrivate && strategy.SourceTokenOwnerID == user.ID
 }
 
-// strategyBuildStage builds a Catalog autoscaler kept in a repository when the run reaches
+// strategyBuildStage builds a Catalog strategy kept in a repository when the run reaches
 // it, in a temporary pod of the cluster of the run that pushes to the managed registry of
 // the cluster. It returns no stage for other entries.
 func (s *Server) strategyBuildStage(ctx context.Context, strategyID string, cluster domain.ManagedResource, clusterConnectionID string, index int) (*domain.PipelineStage, *managedOperationFailure) {
@@ -180,7 +181,7 @@ func (s *Server) strategyBuildStage(ctx context.Context, strategyID string, clus
 	if strategy.Source == nil {
 		return nil, nil
 	}
-	plugin, err := s.pluginForCapability("", "autoscaler.source.build")
+	plugin, err := s.pluginForCapability("", "strategy.source.build")
 	if err != nil {
 		return nil, &managedOperationFailure{status: http.StatusConflict, code: "capability_unavailable", message: err.Error()}
 	}
@@ -188,12 +189,13 @@ func (s *Server) strategyBuildStage(ctx context.Context, strategyID string, clus
 	if failure != nil {
 		return nil, failure
 	}
-	spec := autoscalerbuild.Spec{
+	spec := strategybuild.Spec{
+		Kind:                 strategy.Kind,
 		ClusterConnectionRef: clusterConnectionID, RegistryEndpointRef: registry.endpoint, RegistryCredentialRef: registry.push, RegistryManagementCredentialRef: registry.management,
 		RepositoryURL: strategy.Source.RepositoryURL, Branch: strategy.Source.Branch, Commit: strategy.Source.Commit,
 		TokenRef: strategy.SourceTokenID, Permissions: strategy.Source.Permissions,
 	}
-	return &domain.PipelineStage{ID: fmt.Sprintf("autoscaler-build-%d", index+1), PluginID: plugin.Manifest().ID, Title: "Build " + strategy.Name + " from its repository", Spec: marshalRaw(spec)}, nil
+	return &domain.PipelineStage{ID: fmt.Sprintf("strategy-build-%d", index+1), PluginID: plugin.Manifest().ID, Title: "Build " + strategy.Name + " from its repository", Spec: marshalRaw(spec)}, nil
 }
 
 // managedRegistry is the managed Harbor of a cluster: its endpoint, the push credential of

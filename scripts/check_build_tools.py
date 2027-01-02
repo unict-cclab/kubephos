@@ -1,7 +1,7 @@
 """Report when a tool KubePhos builds autoscaler images with needs a security update.
 
 Two tools build the images of repositories, both pinned in the code:
-- BuildKit, the image moby/buildkit in plugins/autoscaler-build/runtime/buildkit.go;
+- BuildKit, the image moby/buildkit in internal/sourcebuild/buildkit.go;
 - gVisor, the release that isolates the build, in plugins/k3s/runtime/image_builds.go.
 
 A pinned version needs an update when a GitHub advisory affects it, or when a newer
@@ -52,9 +52,9 @@ class Tool:
 
 
 TOOLS = [
-    Tool('buildkit', 'BuildKit', 'moby/buildkit', 'plugins/autoscaler-build/runtime/buildkit.go',
+    Tool('buildkit', 'BuildKit', 'moby/buildkit', 'internal/sourcebuild/buildkit.go',
          r'"moby/buildkit:(v[0-9]+\.[0-9]+\.[0-9]+)-rootless(?:@sha256:[0-9a-f]{64})?"', r'v([0-9]+)\.([0-9]+)\.([0-9]+)',
-         'Set `buildkitImage` in `plugins/autoscaler-build/runtime/buildkit.go` to `moby/buildkit:{target}-rootless@<digest>`, '
+         'Set `buildkitImage` in `internal/sourcebuild/buildkit.go` to `moby/buildkit:{target}-rootless@<digest>`, '
          'with the digest of that tag on Docker Hub.'),
     Tool('gvisor', 'gVisor', 'gvisor/gvisor', 'plugins/k3s/runtime/image_builds.go',
          r'gvisorRelease\s*=\s*"(release-[0-9]{8}\.[0-9]+)"', r'release-([0-9]{8})\.([0-9]+)',

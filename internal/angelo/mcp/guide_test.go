@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -25,6 +26,67 @@ func TestLongSectionsAreCutBetweenParagraphs(t *testing.T) {
 	parts := paragraphsUpTo(paragraph+"\n\n"+paragraph+"\n\n"+strings.Repeat("x", 2000), passageLength)
 	if len(parts) != 3 || len(parts[0]) != len(strings.TrimSpace(paragraph)) || len(parts[2]) > passageLength {
 		t.Fatalf("parts: %d %d %d", len(parts), len(parts[0]), len(parts[2]))
+	}
+}
+
+func TestLongListsAreCutBetweenItems(t *testing.T) {
+	item := "- " + strings.TrimSpace(strings.Repeat("word ", 180))
+	if parts := paragraphsUpTo(strings.Join([]string{item, item, item}, "\n"), passageLength); len(parts) != 3 || parts[2] != item {
+		t.Fatalf("parts: %q", parts)
+	}
+}
+
+// People ask in Italian too, while the guide is in English.
+func TestQuestionsAboutAnAutoscalerOfOnesOwnFindTheirSection(t *testing.T) {
+	for question, section := range map[string]string{
+		"Come aggiungo un autoscaler custom da GitHub?":        "Add one to the Catalog",
+		"Cosa devo scrivere in kubephos-autoscaler.yaml?":      "The descriptor, kubephos-autoscaler.yaml",
+		"Quali permessi può chiedere un autoscaler?":           "Permissions of the autoscaler",
+		"Which permissions can my autoscaler ask for?":         "Permissions of the autoscaler",
+		"Dove creo il token GitHub per un repository privato?": "Private repositories and their access token",
+		"How do I create the token of a private repository?":   "Private repositories and their access token",
+		"La build dell'autoscaler è fallita, perché?":          "When the build fails",
+		"Why did the build of my autoscaler fail?":             "When the build fails",
+		"Come è isolata la build?":                             "How the build is isolated",
+		"Quali variabili riceve il mio autoscaler?":            "What it receives",
+	} {
+		found := searchGuide(guideFor(false), question)
+		if !slices.ContainsFunc(found, func(item passage) bool { return strings.HasSuffix(item.Title, section) }) {
+			t.Errorf("%s: %+v", question, found)
+		}
+	}
+}
+
+// A paragraph over the limit loses its end, so the guides keep them shorter.
+func TestNoParagraphOfTheGuidesIsCut(t *testing.T) {
+	for _, item := range guide {
+		if strings.HasSuffix(item.Text, "…") {
+			t.Errorf("%s: %s", item.Title, item.Text[len(item.Text)-80:])
+		}
+	}
+}
+
+// The simulator is explained in its own README, and only administrators have it.
+func TestQuestionsAboutTheSimulatorFindItsGuide(t *testing.T) {
+	const meaning = "take over half a second"
+	for question, answer := range map[string]string{
+		`Che vuol dire "slow requests" nel simulatore?`:         meaning,
+		"What does slow requests mean in the simulator?":        meaning,
+		"Cosa sono i crowded nodes nel simulatore?":             "waits for a CPU",
+		"Come si calcola il cloud cost del simulatore?":         "one core worth 8 GiB",
+		"Come faccio la calibrazione del simulatore?":           "**Calibrate**",
+		"How long can a simulation last in the simulator?":      "30 days",
+		"Che vuol dire slow requests nei risultati di una run?": "slower than the SLO",
+	} {
+		if text := WithGuide(question, true, false); !strings.Contains(strings.Join(strings.Fields(text), " "), answer) {
+			t.Errorf("%s: %s", question, text)
+		}
+	}
+	if text := WithGuide(`Che vuol dire "slow requests" nel simulatore?`, false, false); strings.Contains(text, "Reading a result") {
+		t.Errorf("a user read the guide of the simulator: %s", text)
+	}
+	if text := WithGuide("Quante slow requests ci sono state?", true, true); strings.Contains(text, "Simulator") {
+		t.Errorf("a question about a run brought the simulator along: %s", text)
 	}
 }
 

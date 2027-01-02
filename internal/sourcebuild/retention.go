@@ -1,4 +1,4 @@
-package autoscalerbuild
+package sourcebuild
 
 import (
 	"context"
@@ -15,16 +15,14 @@ import (
 	ocibuild "kubephos.dev/kubephos/plugins/oci-build/runtime"
 )
 
-// The managed registry keeps the latest images of each autoscaler repository: a retention
+// The managed registry keeps the latest images of each repository: a retention
 // rule of the registry project deletes the older ones every week, and the garbage
 // collection that follows frees their space. Every build sets both up through the Harbor
 // API, so registries installed before get them too, and removes the staging projects
 // that builds interrupted by a restart of KubePhos left behind.
 const (
-	// keptImages is how many of the latest pushed images each repository keeps.
-	keptImages = 3
-	// retentionPattern selects the repositories of the autoscaler images, in the project.
-	retentionPattern = "autoscalers/**"
+	// KeptImages is how many of the latest pushed images each repository keeps.
+	KeptImages = 3
 	// Harbor cron expressions, with seconds: Sundays at 02:00, then at 03:00.
 	retentionCron  = "0 0 2 * * 0"
 	collectionCron = "0 0 3 * * 0"
@@ -73,7 +71,8 @@ type collectionSchedule struct {
 	} `json:"schedule"`
 }
 
-func (clusterBuilder) Retain(ctx context.Context, step domain.PlanStep) error {
+// Retain keeps the latest images of the repositories in the folder of the registry project.
+func (Cluster) Retain(ctx context.Context, step domain.PlanStep, folder string) error {
 	target, err := ocibuild.ResolveTarget(step)
 	if err != nil {
 		return err
@@ -82,7 +81,7 @@ func (clusterBuilder) Retain(ctx context.Context, step domain.PlanStep) error {
 	if err != nil {
 		return err
 	}
-	if err := api.keepLatestImages(ctx, target.Access().Project); err != nil {
+	if err := api.keepLatestImages(ctx, target.Access().Project, folder); err != nil {
 		return err
 	}
 	if err := api.removeLeftoverBuilds(ctx, time.Now()); err != nil {
@@ -145,9 +144,9 @@ func (api harborAPI) deleteProjectWithImages(ctx context.Context, project string
 	}
 }
 
-// keepLatestImages adds the autoscaler rule to the retention policy of the project, or
+// keepLatestImages adds the rule of the folder to the retention policy of the project, or
 // creates the policy. Rules for other repositories are kept as they are.
-func (api harborAPI) keepLatestImages(ctx context.Context, project string) error {
+func (api harborAPI) keepLatestImages(ctx context.Context, project, folder string) error {
 	var details struct {
 		ProjectID int64 `json:"project_id"`
 		Metadata  struct {
@@ -161,7 +160,7 @@ func (api harborAPI) keepLatestImages(ctx context.Context, project string) error
 		return fmt.Errorf("registry project %s is unavailable", project)
 	}
 	if details.Metadata.RetentionID == "" {
-		policy := retentionPolicy{Algorithm: "or", Rules: []retentionRule{autoscalerRule()}, Trigger: weeklyTrigger(), Scope: retentionScope{Level: "project", Ref: details.ProjectID}}
+		policy := retentionPolicy{Algorithm: "or", Rules: []retentionRule{folderRule(folder)}, Trigger: weeklyTrigger(), Scope: retentionScope{Level: "project", Ref: details.ProjectID}}
 		return api.call(ctx, http.MethodPost, "/retentions", policy, nil, http.StatusCreated)
 	}
 	if _, err := strconv.ParseInt(details.Metadata.RetentionID, 10, 64); err != nil {
@@ -171,30 +170,30 @@ func (api harborAPI) keepLatestImages(ctx context.Context, project string) error
 	if err := api.call(ctx, http.MethodGet, "/retentions/"+details.Metadata.RetentionID, nil, &policy, http.StatusOK); err != nil {
 		return err
 	}
-	if !mergeAutoscalerRule(&policy) {
+	if !mergeFolderRule(&policy, folder) {
 		return nil
 	}
 	return api.call(ctx, http.MethodPut, "/retentions/"+details.Metadata.RetentionID, policy, nil, http.StatusOK)
 }
 
-// mergeAutoscalerRule puts the autoscaler rule in the policy and a weekly schedule when
+// mergeFolderRule puts the rule of the folder in the policy and a weekly schedule when
 // it has none. It reports whether the policy changed.
-func mergeAutoscalerRule(policy *retentionPolicy) bool {
+func mergeFolderRule(policy *retentionPolicy, folder string) bool {
 	rules := make([]retentionRule, 0, len(policy.Rules)+1)
 	current := false
 	for _, rule := range policy.Rules {
-		if !isAutoscalerRule(rule) {
+		if !isFolderRule(rule, folder) {
 			rules = append(rules, rule)
 			continue
 		}
-		current = !rule.Disabled && rule.Action == "retain" && rule.Template == "latestPushedK" && fmt.Sprint(rule.Params["latestPushedK"]) == strconv.Itoa(keptImages)
+		current = !rule.Disabled && rule.Action == "retain" && rule.Template == "latestPushedK" && fmt.Sprint(rule.Params["latestPushedK"]) == strconv.Itoa(KeptImages)
 	}
 	cron, _ := policy.Trigger.Settings["cron"].(string)
 	scheduled := policy.Trigger.Kind == "Schedule" && cron != ""
 	if current && scheduled {
 		return false
 	}
-	policy.Rules = append(rules, autoscalerRule())
+	policy.Rules = append(rules, folderRule(folder))
 	if policy.Algorithm == "" {
 		policy.Algorithm = "or"
 	}
@@ -204,21 +203,26 @@ func mergeAutoscalerRule(policy *retentionPolicy) bool {
 	return true
 }
 
-func isAutoscalerRule(rule retentionRule) bool {
+func isFolderRule(rule retentionRule, folder string) bool {
 	for _, selector := range rule.ScopeSelectors["repository"] {
-		if selector.Pattern == retentionPattern {
+		if selector.Pattern == folderPattern(folder) {
 			return true
 		}
 	}
 	return false
 }
 
-// autoscalerRule keeps the latest pushed images of each autoscaler repository, tagged or not.
-func autoscalerRule() retentionRule {
+// folderPattern selects the repositories of a folder of the registry project.
+func folderPattern(folder string) string {
+	return folder + "/**"
+}
+
+// folderRule keeps the latest pushed images of each repository of the folder, tagged or not.
+func folderRule(folder string) retentionRule {
 	return retentionRule{
-		Action: "retain", Template: "latestPushedK", Params: map[string]any{"latestPushedK": keptImages},
+		Action: "retain", Template: "latestPushedK", Params: map[string]any{"latestPushedK": KeptImages},
 		TagSelectors:   []retentionSelector{{Kind: "doublestar", Decoration: "matches", Pattern: "**", Extras: `{"untagged":true}`}},
-		ScopeSelectors: map[string][]retentionSelector{"repository": {{Kind: "doublestar", Decoration: "repoMatches", Pattern: retentionPattern}}},
+		ScopeSelectors: map[string][]retentionSelector{"repository": {{Kind: "doublestar", Decoration: "repoMatches", Pattern: folderPattern(folder)}}},
 	}
 }
 

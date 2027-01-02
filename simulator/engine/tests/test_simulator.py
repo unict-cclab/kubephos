@@ -13,6 +13,8 @@ import numpy as np
 
 import calibrate
 import cluster
+import deschedulers
+import placement
 import server
 from tests import recorder
 
@@ -119,6 +121,147 @@ class ClusterTests(unittest.TestCase):
         job = {'seed': 1, 'hours': 2, 'hpa': HPA}
         self.assertEqual(cluster.simulate({**job, 'load': WAVE})['unknown'], {'load': 0, 'nodes': 0, 'newPods': 0, 'services': {}})
         self.assertGreater(cluster.simulate({**job, 'load': {**WAVE, 'high': 500}})['unknown']['load'], .3)
+
+
+class SchedulerTests(unittest.TestCase):
+    JOB = {'seed': 1, 'hours': 2, 'load': WAVE, 'hpa': HPA}
+    FIRST = "def choose(pod, nodes):\n    assert nodes['node-1']['free_cores'] >= pod['cpu_request']\n    return 'node-1'"
+
+    def run_with(self, scoring, **changes):
+        return placement.simulate({**self.JOB, **changes, 'scheduler': {'scoring': scoring}})
+
+    def test_spread_pods_wait_less_than_those_packed_on_a_node(self):
+        spread, packed = self.run_with('LeastAllocated'), self.run_with('MostAllocated')
+        self.assertEqual(spread, self.run_with('LeastAllocated'))
+        self.assertLess(spread['placement']['imbalance'], .1)
+        self.assertLessEqual(spread['placement']['imbalance'], packed['placement']['imbalance'])
+        for run in (spread, packed):
+            on_nodes = sum(sum(node['pods'].values()) for node in run['placement']['nodes'])
+            self.assertAlmostEqual(on_nodes, sum(service['pods'] for service in run['services']), delta=.1)
+            self.assertTrue(all(0 < node['use'] < 1 and 0 < node['reserved'] <= 1.01 for node in run['placement']['nodes']))
+
+    def test_even_nodes_give_about_the_result_of_the_model_without_them(self):
+        one, nodes = cluster.simulate(self.JOB), self.run_with('LeastAllocated')
+        self.assertNotIn('placement', one)
+        self.assertLess(abs(nodes['slow'] - one['slow']), .01)
+        self.assertLess(abs(nodes['pods'] / one['pods'] - 1), .05)
+
+    def test_a_repository_scheduler_runs_beside_that_of_kubernetes(self):
+        asked = request()
+        del asked['autoscalers']
+        result = server.simulate({**asked, 'schedulers': [{'name': 'Kubernetes', 'scoring': 'LeastAllocated'}, {'name': 'mine', 'files': {'kubephos_scheduling.py': self.FIRST}}]}, lambda *_: None)
+        kubernetes, mine = result['schedulers']
+        self.assertGreater(mine['placement']['imbalance'], kubernetes['placement']['imbalance'] + .1)
+        self.assertGreater(np.mean([trial['slow'] for trial in mine['trials']]), np.mean([trial['slow'] for trial in kubernetes['trials']]))
+        self.assertGreater(mine['placement']['together'], .9)
+
+    def test_a_node_that_does_not_exist_is_refused(self):
+        asked = {**request(), 'schedulers': [{'name': 'mine', 'files': {'kubephos_scheduling.py': "def choose(pod, nodes): return 'moon'"}}]}
+        with self.assertRaisesRegex(server.Failure, 'without room'):
+            server.simulate(asked, lambda *_: None)
+
+
+class DeschedulerTests(unittest.TestCase):
+    LOW = {'LowNodeUtilization': {'thresholds': {'cpu': 20}, 'targetThresholds': {'cpu': 40}}}
+
+    @staticmethod
+    def nodes(**reserved):
+        return {name: {'cluster': 'one', 'cores': 10, 'free_cores': 10 - cores, 'memory': 100, 'free_memory': 50} for name, cores in reserved.items()}
+
+    @staticmethod
+    def pods(*placed):
+        return {f'{service}-{index}': {'service': service, 'node': node, 'cpu_request': 1, 'memory_request': 1} for index, (service, node) in enumerate(placed)}
+
+    def test_the_plugins_of_kubernetes_choose_what_to_evict(self):
+        evict = lambda plugins, *args: deschedulers.KubernetesDescheduler(plugins).evict(*args)
+        crowded = self.pods(*[('web', 'a')] * 4, ('cart', 'a'))
+        self.assertEqual(evict({'RemoveDuplicates': None}, crowded, self.nodes(a=5, b=0)), ['web-2', 'web-3'])
+        self.assertEqual(evict(self.LOW, crowded, self.nodes(a=5, b=0)), ['web-0'])       # down to 40%
+        self.assertEqual(evict(self.LOW, crowded, self.nodes(a=5, b=3)), [])              # no node is below 20%
+        self.assertEqual(evict({**self.LOW, 'RemoveDuplicates': {}}, crowded, self.nodes(a=5, b=0)), ['web-2', 'web-3', 'web-0'])
+        with self.assertRaisesRegex(ValueError, 'does not have the descheduler plugin PodLifeTime'):
+            deschedulers.KubernetesDescheduler({'PodLifeTime': {}})
+
+    def test_a_descheduler_evens_out_the_nodes_a_scheduler_filled(self):
+        job = {**SchedulerTests.JOB, 'scheduler': {'scoring': 'LeastAllocated'}}
+        first = placement.scheduler_of
+        placement.scheduler_of = lambda _: Uneven()
+        try:
+            alone = placement.simulate(job)['placement']
+            helped = placement.simulate({**job, 'descheduler': {'plugins': {'RemoveDuplicates': {}}, 'interval': 60}})['placement']
+        finally:
+            placement.scheduler_of = first
+        self.assertEqual(alone['evictions'], 0)
+        self.assertGreater(helped['evictions'], 0)
+        self.assertLess(helped['together'], alone['together'])
+
+    def test_a_repository_descheduler_is_compared_with_none(self):
+        code = "def evict(pods, nodes):\n    return [name for name, pod in pods.items() if pod['seconds'] > 1800][:1]"
+        asked = {**request(), 'deschedulers': [{'name': 'None'}, {'name': 'mine', 'files': {'kubephos_descheduling.py': code}, 'interval': 300}]}
+        none, mine = server.simulate(asked, lambda *_: None)['deschedulers']
+        self.assertEqual(none['placement']['evictions'], 0)
+        self.assertGreater(mine['placement']['evictions'], 5)
+        self.assertGreater(np.mean([trial['born'] for trial in mine['trials']]), np.mean([trial['born'] for trial in none['trials']]))
+        asked['deschedulers'][1]['files'] = {'kubephos_descheduling.py': "def evict(pods, nodes): return ['ghost']"}
+        with self.assertRaisesRegex(server.Failure, 'does not exist: ghost'):
+            server.simulate(asked, lambda *_: None)
+
+
+class Uneven:
+    """A scheduler that prefers the first node, two times out of three."""
+
+    def __init__(self):
+        self.nodes = []
+
+    def choose(self, pod, nodes):
+        self.nodes.append(1)
+        return min(nodes) if len(self.nodes) % 3 else max(nodes)
+
+
+def many(rtt, *sizes):
+    return {'clusters': [{'name': name, 'hardware': {'nodes': nodes, 'cores': 8 * nodes, 'memoryGiB': 16 * nodes}} for name, nodes in zip(('rome', 'milan'), sizes)],
+            'links': [{'clusters': ['rome', 'milan'], 'rttMilliseconds': rtt}]}
+
+
+class ClustersTests(unittest.TestCase):
+    NEAR = """def choose(pod, nodes):
+    return max(nodes, key=lambda n: (nodes[n]['cluster'] == 'rome', nodes[n]['free_cores'], -nodes[n]['milliseconds_to']['milan']))"""
+
+    def run_with(self, rtt, *sizes, **changes):
+        return server.simulate({**request(), **many(rtt, *sizes), **changes}, lambda *_: None)
+
+    def test_the_hpa_runs_on_many_clusters_and_pays_the_distance(self):
+        near, far = (self.run_with(rtt, 1, 1)['autoscalers'][0] for rtt in (0, 200))
+        self.assertEqual({node['cluster'] for node in near['placement']['nodes']}, {'rome', 'milan'})
+        self.assertEqual(near['placement']['milliseconds'], 0)
+        self.assertAlmostEqual(near['placement']['crossing'], .5, delta=.1)
+        self.assertGreater(far['placement']['milliseconds'], 100)
+        self.assertGreater(np.mean([trial['slow'] for trial in far['trials']]), np.mean([trial['slow'] for trial in near['trials']]) + .05)
+
+    def test_a_scheduler_that_keeps_the_calls_in_a_cluster_wins_on_a_slow_link(self):
+        result = self.run_with(250, 2, 1, schedulers=[{'name': 'Kubernetes', 'scoring': 'LeastAllocated'}, {'name': 'near', 'files': {'kubephos_scheduling.py': self.NEAR}}])
+        kubernetes, near = result['schedulers']
+        self.assertEqual(near['placement']['milliseconds'], 0)
+        self.assertLess(np.mean([trial['slow'] for trial in near['trials']]), np.mean([trial['slow'] for trial in kubernetes['trials']]))
+
+    def test_the_distance_adds_up_call_by_call(self):
+        network = placement.Network(cluster.application(), np.array([[0, 300], [300, 0]]))
+        k = cluster.SERVICES.index('cartservice')
+        network.reached = np.zeros(cluster.N)
+        network.reached[[network.first, k]] = 1, .5
+        pods = np.ones((2, cluster.N)) * [[1], [0]]
+        self.assertEqual(network.cost(pods.copy()), (0, 0, 0))
+        pods[:, k] = 0, 1   # half of the requests cross, once: 300 ms are not enough to be slow
+        self.assertEqual(network.cost(pods.copy()), (150, 1, 0))
+        network.known.clear()
+        network.rtt = network.rtt * 2
+        self.assertEqual(network.cost(pods.copy()), (300, 1, .5))
+
+    def test_wrong_clusters_are_refused(self):
+        for changes in ({'links': [{'clusters': ['rome', 'paris'], 'rttMilliseconds': 1}]}, {'links': many(1, 1, 1)['links'] * 2},
+                        {'clusters': many(1, 1, 1)['clusters'][:1] * 2, 'links': []}):
+            with self.assertRaises(server.Failure):
+                server.simulate({**request(), **many(1, 1, 1), **changes}, lambda *_: None)
 
 
 class CalibrationTests(unittest.TestCase):

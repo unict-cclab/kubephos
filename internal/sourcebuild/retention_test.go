@@ -1,4 +1,4 @@
-package autoscalerbuild
+package sourcebuild
 
 import (
 	"context"
@@ -62,7 +62,7 @@ func harborFor(t *testing.T, fake *fakeHarbor) harborAPI {
 
 func setUp(t *testing.T, api harborAPI) {
 	t.Helper()
-	if err := api.keepLatestImages(context.Background(), "development"); err != nil {
+	if err := api.keepLatestImages(context.Background(), "development", "autoscalers"); err != nil {
 		t.Fatal(err)
 	}
 	if err := api.scheduleCollection(context.Background()); err != nil {
@@ -101,7 +101,7 @@ func TestTheRulesAndScheduleOfOtherRepositoriesAreKept(t *testing.T) {
 	if err := json.Unmarshal([]byte(fake.writes["PUT /retentions/4"]), &policy); err != nil {
 		t.Fatalf("writes = %v", fake.writes)
 	}
-	if len(policy.Rules) != 2 || !strings.Contains(fake.writes["PUT /retentions/4"], `"tools/**"`) || !isAutoscalerRule(policy.Rules[1]) || policy.Trigger.Settings["cron"] != "0 0 5 * * *" {
+	if len(policy.Rules) != 2 || !strings.Contains(fake.writes["PUT /retentions/4"], `"tools/**"`) || !isFolderRule(policy.Rules[1], "autoscalers") || policy.Trigger.Settings["cron"] != "0 0 5 * * *" {
 		t.Fatalf("policy = %+v", policy)
 	}
 	if _, changed := fake.writes["PUT /system/gc/schedule"]; changed || fake.writes["POST /system/gc/schedule"] != "" {
@@ -126,7 +126,7 @@ func TestAnUnscheduledCollectionIsScheduled(t *testing.T) {
 func TestHarborErrorsAreReported(t *testing.T) {
 	api := harborFor(t, &fakeHarbor{})
 	api.password = "wrong"
-	if err := api.keepLatestImages(context.Background(), "development"); err == nil || !strings.Contains(err.Error(), "401") {
+	if err := api.keepLatestImages(context.Background(), "development", "autoscalers"); err == nil || !strings.Contains(err.Error(), "401") {
 		t.Fatalf("error = %v", err)
 	}
 }

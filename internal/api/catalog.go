@@ -28,6 +28,7 @@ import (
 	"kubephos.dev/kubephos/internal/schema"
 
 	"kubephos.dev/kubephos/internal/storage"
+	"kubephos.dev/kubephos/internal/strategysource"
 )
 
 func (s *Server) listCatalogApplications(response http.ResponseWriter, request *http.Request) {
@@ -449,7 +450,7 @@ func (s *Server) importCatalogStrategy(response http.ResponseWriter, request *ht
 	var connected *connectedSource
 	switch {
 	case input.Source != nil:
-		if input.SourceImage != "" || !manifestNeedsArtifact(strategyPlugin.Manifest(), autoscalersource.ArtifactType, autoscalersource.ArtifactVersion) {
+		if input.SourceImage != "" || !manifestNeedsArtifact(strategyPlugin.Manifest(), autoscalersource.Kind.ArtifactType, strategysource.ArtifactVersion) {
 			writeError(response, http.StatusUnprocessableEntity, "invalid_strategy", "This strategy type cannot be built from a repository.")
 			return
 		}

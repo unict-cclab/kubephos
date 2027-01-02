@@ -2,9 +2,9 @@ apiVersion: plugins.kubephos.io/v1alpha1
 kind: Plugin
 metadata:
   id: io.kubephos.build.autoscaler
-  name: Autoscaler build from Git
-  version: 0.1.0
-  description: Builds the latest commit of an autoscaler repository, or a pinned one, as described by its kubephos-autoscaler.yaml, in a temporary pod of the cluster, and publishes it to the managed registry.
+  name: Strategy build from Git
+  version: 0.2.0
+  description: Builds the latest commit of a strategy repository, or a pinned one, as described by its descriptor, in a temporary pod of the cluster, and publishes it to the managed registry.
 spec:
   protocol: v1alpha1
   commands: [describe, validate, plan, precheck, execute, verify, status, cancel, cleanup]
@@ -13,6 +13,7 @@ spec:
     additionalProperties: false
     required: [clusterConnectionRef, registryEndpointRef, registryCredentialRef, registryManagementCredentialRef, repositoryURL, branch, permissions]
     properties:
+      kind: {type: string, title: Strategy, enum: [autoscaler], default: autoscaler}
       clusterConnectionRef: {type: string, title: Build cluster, format: kubephos-artifact-ref, x-kubephos-artifact-type: ClusterConnection, x-kubephos-artifact-version: v1alpha1}
       registryEndpointRef: {type: string, title: Target registry, format: kubephos-artifact-ref, x-kubephos-artifact-type: RegistryEndpoint, x-kubephos-artifact-version: v1alpha1}
       registryCredentialRef: {type: string, title: Push credential, format: kubephos-artifact-ref, x-kubephos-artifact-type: RegistryCredential, x-kubephos-artifact-version: v1alpha1}
@@ -26,7 +27,7 @@ spec:
         title: Approved permissions
         maxItems: 4
         items: {type: string, enum: [manage-hpas, read-metrics, resize-pods, scale-workloads]}
-  runtime: {executable: autoscaler-build-plugin, timeout: 1h}
+  runtime: {executable: strategy-build-plugin, timeout: 1h}
   artifacts:
     inputs:
       - {type: ClusterConnection, version: v1alpha1}
@@ -34,5 +35,5 @@ spec:
       - {type: RegistryCredential, version: v1alpha1}
     outputs:
       - {type: AutoscalerImage, version: v1alpha1}
-  capabilities: [autoscaler.source.build]
+  capabilities: [strategy.source.build]
   permissions: [network.git.read, registry.push, registry.manage, cluster.admin, "secrets.read:git-access-token"]

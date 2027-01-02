@@ -38,12 +38,13 @@ class Trials:
         self.lock, self.running, self.stopped = threading.Lock(), set(), False
 
     def run(self, name, job, environment):
+        script = 'placement.py' if 'scheduler' in job or 'descheduler' in job or job.get('clusters') else 'cluster.py'
         limit = TRIAL_TIMEOUT + TRIAL_TIMEOUT_PER_HOUR * job['hours']
         with self.lock:
             if self.stopped:
                 return None
             process = subprocess.Popen(
-                [sys.executable, '-B', '-W', 'ignore', os.path.join(HERE, 'cluster.py')], text=True, encoding='utf-8',
+                [sys.executable, '-B', '-W', 'ignore', os.path.join(HERE, script)], text=True, encoding='utf-8',
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
                 env={'PATH': os.environ.get('PATH', ''), 'HOME': '/tmp', **environment, 'OPENBLAS_NUM_THREADS': '1'})
             self.running.add(process)
@@ -95,29 +96,55 @@ def write_files(folder, files):
             file.write(content)
 
 
+def check_clusters(clusters, links):
+    names = [item['name'] for item in clusters]
+    if not all(names) or len(set(names)) < len(names):
+        raise Failure('Every cluster needs a name of its own.')
+    if any(item['hardware'][key] <= 0 for item in clusters for key in ('nodes', 'cores', 'memoryGiB')):
+        raise Failure('Every cluster needs nodes, cores and memory.')
+    pairs = [frozenset(link['clusters']) for link in links]
+    if any(len(pair) != 2 or not pair <= set(names) for pair in pairs) or len(set(pairs)) < len(pairs):
+        raise Failure('Each latency needs two different clusters of the simulation, once.')
+    if any(link['rttMilliseconds'] < 0 for link in links):
+        raise Failure('A latency cannot be negative.')
+
+
 def simulate(request, progress):
-    """Runs every autoscaler on the same loads. progress(done, total) raises when nobody listens any more."""
+    """Runs every autoscaler, scheduler or descheduler on the same loads. progress(done, total) raises when nobody listens
+    any more."""
+    kind = next((kind for kind in ('schedulers', 'deschedulers') if request.get(kind)), 'autoscalers')
+    strategies = request[kind]
     profile = request.get('profile') or cluster.REFERENCE
-    if request.get('hardware'):
-        profile = calibrate.for_hardware(cluster.REFERENCE, request['hardware'])
+    clusters = request.get('clusters') or []
+    check_clusters(clusters, request.get('links') or [])
+    if clusters:   # the profile, on nodes as large as all of them
+        profile = calibrate.for_hardware(profile, {key: sum(item['hardware'][key] for item in clusters) for key in ('cores', 'memoryGiB')})
+    elif request.get('hardware'):
+        profile = calibrate.for_hardware(profile, request['hardware'])
     services = list(profile['services'])
     trials = Trials()
     with tempfile.TemporaryDirectory(prefix='simulation-') as folder, ThreadPoolExecutor(WORKERS) as pool:
         jobs = {}
-        for index, autoscaler in enumerate(request['autoscalers']):
-            job = {'profile': profile, 'hpa': autoscaler.get('hpa') or request['hpa']}
-            environment = {}
-            if 'files' in autoscaler:
-                job.update(folder=os.path.join(folder, str(index)), interval=autoscaler['interval'])
-                write_files(job['folder'], autoscaler['files'])
-                environment = {**autoscaler.get('environment', {}), 'KUBEPHOS_TARGETS': ','.join(services),
-                               'KUBEPHOS_INTERVAL_SECONDS': str(autoscaler['interval'])}
+        for index, strategy in enumerate(strategies):
+            job = {'profile': profile, 'hpa': strategy.get('hpa') or request['hpa']}
+            environment, code = {}, os.path.join(folder, str(index))
+            if 'files' in strategy:
+                write_files(code, strategy['files'])
+                environment = {**strategy.get('environment', {}), 'KUBEPHOS_TARGETS': ','.join(services)}
+            if kind == 'schedulers':
+                job['scheduler'] = {'folder': code} if 'files' in strategy else {'scoring': strategy['scoring']}
+            elif kind == 'deschedulers':   # one without files and plugins evicts nothing: the others are compared with it
+                settings = {'folder': code} if 'files' in strategy else {'plugins': strategy['plugins']} if strategy.get('plugins') else None
+                job['descheduler'] = settings and {**settings, 'interval': strategy['interval']}
+            elif 'files' in strategy:
+                job.update(folder=code, interval=strategy['interval'])
+                environment['KUBEPHOS_INTERVAL_SECONDS'] = str(strategy['interval'])
             for trial in range(request['trials']):
                 job = {**job, 'progress': os.path.join(folder, f'progress-{index}-{trial}'), 'seed': 100 + trial, 'app': trial if request.get('otherApps') else None,
                        'hours': request['hours'] + cluster.SETTLING / 3600,
-                       **{key: request.get(key) for key in ('load', 'resources', 'appChanges', 'sharedNodes')}}
-                jobs[pool.submit(trials.run, autoscaler['name'], job, environment)] = (index, trial, job['progress'])
-        runs = [[None] * request['trials'] for _ in request['autoscalers']]
+                       **{key: request.get(key) for key in ('load', 'resources', 'appChanges', 'sharedNodes', 'clusters', 'links')}}
+                jobs[pool.submit(trials.run, strategy['name'], job, environment)] = (index, trial, job['progress'])
+        runs = [[None] * request['trials'] for _ in strategies]
         waiting = set(jobs)
         try:
             progress(0, len(jobs))
@@ -134,7 +161,7 @@ def simulate(request, progress):
     return {
         'pointMinutes': runs[0][0]['pointMinutes'],
         'load': np.round(np.median([run['series']['load'] for run in runs[0]], axis=0), 1).tolist(),
-        'autoscalers': [{'name': autoscaler['name'], **summary(runs[index], services)} for index, autoscaler in enumerate(request['autoscalers'])],
+        kind: [{'name': strategy['name'], **summary(runs[index], services)} for index, strategy in enumerate(strategies)],
     }
 
 
@@ -150,6 +177,18 @@ def summary(runs, services):
         # the share of the time spent beyond what the profile has seen
         'unknown': {**{key: share(lambda unknown: unknown[key]) for key in ('load', 'nodes', 'newPods')},
                     'services': {name: value for name in services if (value := share(lambda unknown: unknown['services'].get(name, 0))) > 0.01}},
+        **({'placement': placement([run['placement'] for run in runs])} if 'placement' in runs[0] else {}),
+    }
+
+
+def placement(runs):
+    """The means of where the pods were."""
+    average = lambda pick: round(float(np.mean([pick(run) for run in runs])), 4)
+    return {
+        **{key: average(lambda run: run[key]) for key in ('imbalance', 'pending', 'evictions', 'together', 'milliseconds', 'crossing')},
+        'nodes': [{'name': node['name'], 'cluster': node['cluster'], **{key: average(lambda run: run['nodes'][n][key]) for key in ('use', 'reserved')},
+                   'pods': {service: average(lambda run: run['nodes'][n]['pods'][service]) for service in node['pods']}}
+                  for n, node in enumerate(runs[0]['nodes'])],
     }
 
 

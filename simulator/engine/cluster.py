@@ -169,18 +169,50 @@ class Cluster:
     def ready(self):
         return np.array([max(1, sum(ready <= self.t for _, ready in pods)) for pods in self.pods])
 
-    def scale(self, k, replicas):
-        pods = self.pods[k]
-        new = max(0, replicas - len(pods))
-        # pods that do not fit on the nodes stay out, pending
+    def room(self, k):
+        """How many more pods fit on the nodes: the others stay out, pending."""
         count = self.count()
         cpu = NODES['reservableCores'] - float((count * self.request).sum())
         memory = NODES['reservableMemoryGiB'] * 1024 - float((count * self.memory_request).sum())
-        new = min(new, max(0, int(min(cpu / self.request[k], memory / self.memory_request[k]) + 1e-6)))
-        times = PROFILE['services'][SERVICES[k]]['startSeconds']
-        for _ in range(new):   # many pods together start more slowly
-            wait = self.app['boot'][k] * float(self.rng.choice(times)) * (1 + 0.01 * max(0, new - 5))
-            pods.append((self.t, self.t + max(4.0, wait)))
+        return max(0, int(min(cpu / self.request[k], memory / self.memory_request[k]) + 1e-6))
+
+    def start(self, k, born, ready):
+        self.pods[k].append((born, ready))
+
+    def boot(self, k, together):
+        """The seconds a pod takes to start: more when many start together."""
+        wait = self.app['boot'][k] * float(self.rng.choice(PROFILE['services'][SERVICES[k]]['startSeconds']))
+        return max(4.0, wait * (1 + 0.01 * max(0, together - 5)))
+
+    def start_cpu(self, k, born):
+        """The CPU a pod younger than three minutes uses to start."""
+        return min(self.app['cpu_start'][k][int((self.t - born) // 30)], self.limit[k])
+
+    def crowd(self, used, ready, starting, outside, newborn):
+        """How full the nodes are, from 0 to 1, and so how long everything waits for a CPU. placement.py tells the
+        nodes apart here."""
+        busy = min(0.95, (float((used * ready).sum()) + starting + outside + self.neighbours) / NODES['cores'])
+        return busy, self.queue(busy, newborn)
+
+    def queue(self, busy, newborn):
+        a, b, b2, c, d = PROFILE['nodeWaiting']
+        some = min(newborn, 25)
+        return min(0.9, math.exp(a + b * busy + b2 * busy ** 2 + c * some + d * busy * some
+                                 + self.noise_node * max(0.35, 1.9 - 2.8 * busy)))   # full nodes vary less
+
+    def slowed(self, node_waiting):
+        """The share of requests that full nodes slow down."""
+        return float(np.interp(node_waiting, PROFILE['slow']['waiting'], PROFILE['slow']['share']))
+
+    def placement(self):
+        """Where the pods were, for placement.py: here the nodes are one."""
+        return {}
+
+    def scale(self, k, replicas):
+        pods = self.pods[k]
+        new = min(max(0, replicas - len(pods)), self.room(k))
+        for _ in range(new):
+            self.start(k, self.t, self.t + self.boot(k, new))
         pods.sort(key=lambda pod: pod[1])
         del pods[replicas:]
 
@@ -205,25 +237,20 @@ class Cluster:
         starting = 0.0
         for k, pods in enumerate(self.pods):
             for born, _ in pods:
-                age = self.t - born
-                if age < 180:
-                    starting += min(app['cpu_start'][k][int(age // 30)], self.limit[k])
+                if self.t - born < 180:
+                    starting += self.start_cpu(k, born)
 
-        # how full the nodes are, and so how long everything waits for a CPU
         base, per_rps, per_pod, per_newborn = app['outside']
         outside = max(0.3, base + per_rps * 100 * x + per_pod * count.sum() + per_newborn * newborn)
-        self.busy = busy = min(0.95, (float((used * ready).sum()) + starting + outside + self.neighbours) / NODES['cores'])
-        a, b, b2, c, d = PROFILE['nodeWaiting']
-        some = min(newborn, 25)
-        node_waiting = min(0.9, math.exp(a + b * busy + b2 * busy ** 2 + c * some + d * busy * some
-                                         + self.noise_node * max(0.35, 1.9 - 2.8 * busy)))   # full nodes vary less
+        busy, node_waiting = self.crowd(used, ready, starting, outside, newborn)
+        self.busy = busy
         by_use, by_busy, by_request = PROFILE['serviceWaiting']
         waiting = np.exp(app['waiting'] + by_use * np.log(used) + by_busy * busy + by_request * np.log(used / self.request)
                          + 5 * np.maximum(0, np.minimum(wanted / self.limit, 1.2) - 0.5) + self.noise_wait)
         waiting = np.minimum(0.95, waiting)
 
         # requests over half a second: full nodes, overloaded pods, pods just born, too few pods
-        slow = float(np.interp(node_waiting, PROFILE['slow']['waiting'], PROFILE['slow']['share']))
+        slow = self.slowed(node_waiting)
         young = np.array([sum(self.t - born < 120 for born, _ in pods) for pods in self.pods])
         mean = slow_share(app['overload'], used / (0.7 * app['request']), node_waiting, young, young.sum() - young)
         slow_calls = np.zeros(N)   # they come in bursts: half a point of spread within a minute, as in the real runs
@@ -342,8 +369,8 @@ def positive(value, key, service):
     return value
 
 
-def simulate(job, progress=lambda: None):
-    """The result of a job. It calls progress at every simulated hour."""
+def simulate(job, progress=lambda: None, world=Cluster):
+    """The result of a job. It calls progress at every simulated hour. world makes the cluster."""
     if job.get('profile'):
         use(job['profile'])
     seed = job['seed']
@@ -352,7 +379,7 @@ def simulate(job, progress=lambda: None):
     app = application() if job.get('app') is None else random_app(job['app'])
     end = int(job['hours'] * 3600)
     resources = job.get('resources') if job.get('app') is None else None   # an invented application has its own
-    cluster = Cluster(app, make_load(job['load'], job['hours'], rng), rng, resources)
+    cluster = world(app, make_load(job['load'], job['hours'], rng), rng, resources)
     if 'folder' in job:
         autoscaler = RepositoryAutoscaler(job['folder'], job['interval'], HPA(job['hpa']))
     else:
@@ -388,10 +415,11 @@ def simulate(job, progress=lambda: None):
     unknown = cluster.unknown * STEP / (end - SETTLING)
     result['unknown'] = {'load': float(unknown[0]), 'nodes': float(unknown[1]), 'newPods': float(unknown[2]),
                          'services': {name: float(share) for name, share in zip(SERVICES, unknown[3:]) if share > 0}}
-    return result
+    return {**result, **cluster.placement()}
 
 
-if __name__ == '__main__':
+def main(simulate):
+    """Runs the job on standard input."""
     output, sys.stdout = sys.stdout, sys.stderr   # what the autoscaler prints is not the result
     job = json.load(sys.stdin)
 
@@ -400,3 +428,7 @@ if __name__ == '__main__':
             file.write(b'.')
 
     json.dump(simulate(job, progress), output, allow_nan=False)
+
+
+if __name__ == '__main__':
+    main(simulate)

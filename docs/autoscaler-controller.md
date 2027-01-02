@@ -42,56 +42,22 @@ In a configuration, under **Scheduling and scaling settings → Autoscaler**, ch
 
 ## Building from a repository
 
-When a run reaches this step, it first resolves the latest commit of the branch,
-reads `kubephos-autoscaler.yaml` from that commit, and builds the image in the cluster of
-the run. KubePhos sends the code of the build context to a temporary pod of
-[BuildKit](https://github.com/moby/buildkit), the builder of Docker, in its rootless mode.
-The pod runs on a management node in [gVisor](https://gvisor.dev): what the code of the
-repository asks of the kernel is answered by the kernel gVisor implements, never by the
-kernel of the node, which receives only the few, plain requests of gVisor itself. Inside
-gVisor, BuildKit runs as an unprivileged user (UID 1000) and builds inside a user
-namespace of its own. gVisor makes a build slower, about twice for a Python image, only
-for the first build of a commit. It pulls base images through the
-Harbor caches and pushes the image to a staging project of Harbor made for that build
-alone, with a robot that can reach only that project: a build can neither read the code
-of other builds nor replace their images. BuildKit itself is pinned by digest, and the
-pod stops on its own 50 minutes after it starts, even if KubePhos could not remove it. It reaches only the cluster DNS, Harbor and public Internet addresses:
-not the cluster, nor private networks. KubePhos then copies the image, unchanged, to the
-project clusters pull from; the pod, its namespace, the robot and the staging project
-are removed. The build context and the Dockerfile must be real folders and files of the
-repository: a symbolic link on their path stops the build, so that a repository can never
-make KubePhos send files of its own server to the build. The first build of a commit takes a few minutes, as long as the `RUN` steps of
-its Dockerfile need, and they may download packages from the Internet. A commit built
-once is reused by the next runs, which then start at once. The result of the run
-records the commit, so every result names the code that produced it. If the build
-fails, the run stops: it never falls back to an older commit. For final results, enter a
-**Pinned commit**: every run then builds that commit instead of the branch.
+When a run reaches this step, it resolves the latest commit of the branch, reads
+`kubephos-autoscaler.yaml` from that commit, and builds the image in the cluster of the
+run. The first build of a commit takes a few minutes, as long as the `RUN` steps of its
+Dockerfile need, and they may download packages from the Internet. A commit built once is
+reused by the next runs, which then start at once.
 
-**What the management nodes need.** When KubePhos creates a cluster, it installs gVisor
-on the management nodes from its GitHub release, verified by its SHA-256, adds its
-runtime `runsc` to the containerd of K3s, and labels the nodes
-`kubephos.dev/image-builds=gvisor`; the build pod asks for the runtime class
-`kubephos-gvisor`. Ubuntu 24.04 also lets a program create a user namespace only when its
-AppArmor profile allows it: KubePhos loads the profile `kubephos-buildkit`, which only
-build pods use, so the restriction stays in force for every other process. The build pod
-runs without the default seccomp profile, which forbids user namespaces, inside gVisor,
-so its namespace allows the `privileged` pod security level; the pod itself is not
-privileged. Clusters created before builds ran in gVisor lack it: their runs stop before
-the build and ask to recreate the cluster.
+The result of the run records the commit, so every result names the code that produced it.
+For final results, enter a **Pinned commit**: every run then builds that commit instead of
+the branch.
 
-Builds never run without gVisor: the build pod asks for its runtime, and Kubernetes does
-not start it otherwise. A build runs only on the nodes whose container runtime still
-offers gVisor; if someone removed it from every node, the run stops before the build and
-names the nodes, and if the pod cannot start in gVisor anyway, the build stops within a
-few seconds with the reason, instead of waiting for the pod.
+**Try it first.** With a small `kubephos_simulation.py` in the build context, [the simulator](../simulator/README.md)
+simulates the autoscaler in seconds, before a run takes a cluster.
 
-Harbor keeps the 3 latest images of each repository. Every Sunday it deletes older ones
-at 02:00 and frees their space at 03:00; a run of an older commit builds it again. Every
-build also removes the staging projects that builds interrupted by a restart of KubePhos
-left behind, once they are older than 90 minutes, and the `kubephos-builds` project that
-all builds shared before each had its own.
+### The descriptor, kubephos-autoscaler.yaml
 
-The descriptor travels with the code, so code and instructions always match:
+It travels with the code, so code and instructions always match:
 
 ```yaml
 apiVersion: kubephos.dev/v1alpha1
@@ -117,7 +83,9 @@ spec:
 The paths stay inside the repository. The parameters of the descriptor are the defaults
 of each run; those set in the Catalog or in a configuration override them.
 
-`permissions` lists what the code may do, and it gets nothing else:
+### Permissions of the autoscaler
+
+`permissions` in the descriptor lists what the code may do, and it gets nothing else:
 
 | Permission | Lets it |
 | --- | --- |
@@ -130,22 +98,85 @@ Saving the Catalog entry approves the permissions the descriptor asks for at tha
 moment. A later commit that asks for more stops its run, until the entry is saved again
 and the new permissions approved.
 
-**Try it first.** With a small `kubephos_simulation.py` in the build context, [the simulator](../simulator/README.md)
-simulates the autoscaler in seconds, before a run takes a cluster.
+### Private repositories and their access token
 
-**Private repositories.** Create a token on GitHub: **Settings → Developer settings →
-Personal access tokens → Fine-grained tokens → Generate new token**. Under **Repository
-access** choose **Only select repositories** and the repository; under **Permissions**
-give **Contents** read-only access. Paste it in **Access token**. KubePhos stores it
-encrypted, uses it only for that repository and never shows it again; it never reaches
-the cluster, since KubePhos fetches the code itself. Only the person
-who added it can replace or remove it, or change the repository and branch of the entry;
-the others see that the repository is private and can still use the entry and change its
+Create a token on GitHub: **Settings → Developer settings → Personal access tokens →
+Fine-grained tokens → Generate new token**. Under **Repository access** choose **Only
+select repositories** and the repository; under **Permissions** give **Contents**
+read-only access. Paste it in **Access token**.
+
+KubePhos stores it encrypted, uses it only for that repository and never shows it again; it
+never reaches the cluster, since KubePhos fetches the code itself. Only the person who
+added it can replace or remove it, or change the repository and branch of the entry; the
+others see that the repository is private and can still use the entry and change its
 default settings.
 
-The image is built from the code of the repository and runs in the cluster, so connect
-only repositories you trust. The build runs in its own namespace of the cluster, not on
-the KubePhos server, and the controller pod runs confined as described below.
+### When the build fails
+
+The run stops: it never falls back to an older commit. In **Runs**, the log of the build
+step shows the reason. The usual ones:
+
+- the commit has no `kubephos-autoscaler.yaml` at the root of the repository, or the
+  descriptor is not valid;
+- a step of the Dockerfile failed: the log holds the output of the build;
+- the build context or the Dockerfile is not a real folder or file of the repository. A
+  symbolic link on their path stops the build, so that a repository can never make
+  KubePhos send files of its own server to it;
+- the commit asks for permissions not approved yet: save the Catalog entry again;
+- the access token expired or no longer reaches the repository;
+- the cluster has no gVisor: see below.
+
+### How the build is isolated
+
+KubePhos sends the code of the build context to a temporary pod of
+[BuildKit](https://github.com/moby/buildkit), the builder of Docker, in its rootless mode.
+The pod runs on a management node in [gVisor](https://gvisor.dev): what the code of the
+repository asks of the kernel is answered by the kernel gVisor implements, never by the
+kernel of the node, which receives only the few, plain requests of gVisor itself. Inside
+gVisor, BuildKit runs as an unprivileged user (UID 1000) and builds inside a user
+namespace of its own. gVisor makes a build slower, about twice for a Python image.
+
+The pod reaches only the cluster DNS, Harbor and public Internet addresses: not the
+cluster, nor private networks. It pulls base images through the Harbor caches and pushes
+the image to a staging project of Harbor made for that build alone, with a robot that can
+reach only that project: a build can neither read the code of other builds nor replace
+their images. KubePhos then copies the image, unchanged, to the project clusters pull
+from; the pod, its namespace, the robot and the staging project are removed.
+
+BuildKit itself is pinned by digest, and the pod stops on its own 50 minutes after it
+starts, even if KubePhos could not remove it.
+
+The image runs in the cluster, so connect only repositories you trust. The build runs in
+its own namespace of the cluster, not on the KubePhos server, and the controller pod runs
+confined as described below.
+
+### gVisor on the clusters
+
+Builds never run without gVisor. When KubePhos creates a cluster, it installs gVisor on
+the management nodes from its GitHub release, verified by its SHA-256, adds its runtime
+`runsc` to the containerd of K3s, and labels the nodes
+`kubephos.dev/image-builds=gvisor`; the build pod asks for the runtime class
+`kubephos-gvisor`. Clusters created before builds ran in gVisor lack it: their runs stop
+before the build and ask to recreate the cluster.
+
+A build runs only on the nodes whose container runtime still offers gVisor. If someone
+removed it from every node, the run stops before the build and names the nodes; if the pod
+cannot start in gVisor anyway, the build stops within a few seconds with the reason,
+instead of waiting for the pod.
+
+Ubuntu 24.04 lets a program create a user namespace only when its AppArmor profile allows
+it: KubePhos loads the profile `kubephos-buildkit`, which only build pods use, so the
+restriction stays in force for every other process. The build pod runs without the default
+seccomp profile, which forbids user namespaces, inside gVisor, so its namespace allows the
+`privileged` pod security level; the pod itself is not privileged.
+
+### Images kept in Harbor
+
+Harbor keeps the 3 latest images of each repository. Every Sunday it deletes older ones
+at 02:00 and frees their space at 03:00; a run of an older commit builds it again. Every
+build also removes the staging projects that builds interrupted by a restart of KubePhos
+left behind, once they are older than 90 minutes, and the `kubephos-builds` project that
+all builds shared before each had its own.
 
 ## What it receives
 

@@ -1,17 +1,15 @@
-package autoscalersource
+package strategysource
 
 import (
-	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 
 	"kubephos.dev/kubephos/internal/gitsource"
 )
 
-// ArtifactType and ArtifactVersion name the artifact a build from a repository hands to
-// the autoscaler controller.
 const (
-	ArtifactType    = "AutoscalerImage"
+	// ArtifactVersion is the version of the artifact of every kind.
 	ArtifactVersion = "v1alpha1"
 	artifactAPI     = "artifacts.kubephos.dev/v1alpha1"
 )
@@ -49,35 +47,35 @@ type Source struct {
 	Commit        string `json:"commit"`
 }
 
-// NewArtifact describes the image built from the commit of a descriptor.
-func NewArtifact(descriptor Descriptor, image string, source Source, reused bool) Artifact {
+// NewArtifact describes the image of the kind built from the commit of source.
+func NewArtifact(kind Kind, strategy Strategy, image string, source Source, reused bool) Artifact {
 	return Artifact{
-		APIVersion: artifactAPI, Kind: ArtifactType,
-		Metadata: ArtifactMetadata{Name: descriptor.Metadata.Name, Version: source.Commit[:12]},
-		Spec:     ArtifactSpec{Image: image, Reused: reused, Source: source, Parameters: descriptor.ParameterDefaults(), Permissions: descriptor.Spec.Permissions},
+		APIVersion: artifactAPI, Kind: kind.ArtifactType,
+		Metadata: ArtifactMetadata{Name: strategy.Name, Version: source.Commit[:12]},
+		Spec:     ArtifactSpec{Image: image, Reused: reused, Source: source, Parameters: strategy.Parameters, Permissions: strategy.Permissions},
 	}
 }
 
 // MissingPermissions returns the permissions the image asks for beyond approved.
 func (a Artifact) MissingPermissions(approved []string) []string {
-	return missingPermissions(a.Spec.Permissions, approved)
+	return MissingPermissions(a.Spec.Permissions, approved)
 }
 
-// Validate checks that the artifact names an image by digest, an exact commit and only
+// Validate checks that the artifact is of the kind and names an image by digest, an exact commit and only
 // known permissions.
-func (a Artifact) Validate() error {
-	if a.APIVersion != artifactAPI || a.Kind != ArtifactType || !nameExpression.MatchString(a.Metadata.Name) {
-		return errors.New("the autoscaler image artifact is invalid")
+func (a Artifact) Validate(kind Kind) error {
+	if a.APIVersion != artifactAPI || a.Kind != kind.ArtifactType || !ValidName(a.Metadata.Name) {
+		return fmt.Errorf("the %s image artifact is invalid", kind.Name)
 	}
 	if !imageExpression.MatchString(a.Spec.Image) {
-		return errors.New("the autoscaler image must be referenced by digest")
+		return fmt.Errorf("the %s image must be referenced by digest", kind.Name)
 	}
 	if gitsource.ValidateURL(a.Spec.Source.RepositoryURL) != nil || !gitsource.ValidCommit(a.Spec.Source.Commit) || a.Metadata.Version != a.Spec.Source.Commit[:12] {
-		return errors.New("the autoscaler image does not name the commit it was built from")
+		return fmt.Errorf("the %s image does not name the commit it was built from", kind.Name)
 	}
 	for _, permission := range a.Spec.Permissions {
-		if !slices.Contains(Permissions, permission) {
-			return errors.New("the autoscaler image asks for an unknown permission")
+		if !slices.Contains(kind.Permissions, permission) {
+			return fmt.Errorf("the %s image asks for an unknown permission", kind.Name)
 		}
 	}
 	return nil

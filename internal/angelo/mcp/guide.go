@@ -1,12 +1,15 @@
 package mcp
 
 import (
+	"cmp"
 	"io/fs"
+	"math"
 	"slices"
 	"strings"
 	"unicode"
 
 	"kubephos.dev/kubephos/docs"
+	"kubephos.dev/kubephos/simulator"
 )
 
 // A guide passage is one section of a guide, or a part of a long one, with the headings
@@ -27,8 +30,9 @@ const (
 // administrators do; the other guides are for everyone.
 var administratorGuides = map[string]bool{"installation.md": true, "architecture.md": true}
 
-// guide is every passage of the embedded guides, read once.
-var guide = readGuides(docs.Guides)
+// guide is every passage of the embedded guides, read once. Only administrators have the
+// simulator.
+var guide = append(readGuides(docs.Guides), passagesOf(simulator.Guide(), true)...)
 
 func readGuides(files fs.FS) []passage {
 	names, _ := fs.Glob(files, "*.md")
@@ -38,10 +42,15 @@ func readGuides(files fs.FS) []passage {
 		if err != nil {
 			continue
 		}
-		for _, item := range splitGuide(string(content)) {
-			item.administrators = administratorGuides[name]
-			passages = append(passages, item)
-		}
+		passages = append(passages, passagesOf(string(content), administratorGuides[name])...)
+	}
+	return passages
+}
+
+func passagesOf(content string, administrators bool) []passage {
+	passages := splitGuide(content)
+	for index := range passages {
+		passages[index].administrators = administrators
 	}
 	return passages
 }
@@ -84,12 +93,19 @@ func splitGuide(content string) []passage {
 	return passages
 }
 
-// paragraphsUpTo groups paragraphs into parts of at most limit bytes; a longer paragraph is
-// a part of its own, cut at the limit.
+// paragraphsUpTo groups paragraphs into parts of at most limit bytes. A longer list is taken
+// item by item; any other longer paragraph is a part of its own, cut at the limit.
 func paragraphsUpTo(text string, limit int) []string {
 	parts := []string{}
 	var part strings.Builder
+	paragraphs := []string{}
 	for _, paragraph := range strings.Split(text, "\n\n") {
+		if len(paragraph) > limit {
+			paragraph = strings.ReplaceAll(paragraph, "\n- ", "\n\n- ")
+		}
+		paragraphs = append(paragraphs, strings.Split(paragraph, "\n\n")...)
+	}
+	for _, paragraph := range paragraphs {
 		if paragraph = strings.TrimSpace(paragraph); paragraph == "" {
 			continue
 		}
@@ -111,26 +127,40 @@ func paragraphsUpTo(text string, limit int) []string {
 	return parts
 }
 
-// searchGuide returns the passages that match the most words of the query, best first; a
-// word in a heading counts more than one in the text.
+// searchGuide returns the passages that best match the words of the query, best first. A word
+// in a heading counts more than one in the text, and a word few passages have more than one
+// found everywhere: "simulator" is in the whole guide of the simulator, "crowded" is not.
+// A word repeated in the text adds less and less, up to twice as much as a single one.
 func searchGuide(passages []passage, query string) []passage {
-	terms := stems(query)
 	type scored struct {
 		passage
-		score int
+		title, text []string
+		score       float64
 	}
-	found := []scored{}
-	for _, item := range passages {
-		score := 0
-		title, text := stems(item.Title), stems(item.Text)
-		for _, term := range terms {
-			score += 3*count(title, term) + min(count(text, term), 5)
+	items := make([]scored, len(passages))
+	for index, item := range passages {
+		items[index] = scored{passage: item, title: stems(item.Title), text: stems(item.Text)}
+	}
+	terms := stems(query)
+	slices.Sort(terms)
+	for _, term := range slices.Compact(terms) {
+		has := func(item scored) bool { return slices.Contains(item.title, term) || slices.Contains(item.text, term) }
+		holders := 0
+		for _, item := range items {
+			if has(item) {
+				holders++
+			}
 		}
-		if score > 0 {
-			found = append(found, scored{item, score})
+		for index, item := range items {
+			if has(item) {
+				rarity := math.Log(1 + float64(len(items))/float64(holders))
+				repeated := float64(count(item.text, term))
+				items[index].score += rarity * (3*float64(count(item.title, term)) + 2*repeated/(repeated+1))
+			}
 		}
 	}
-	slices.SortStableFunc(found, func(a, b scored) int { return b.score - a.score })
+	found := slices.DeleteFunc(items, func(item scored) bool { return item.score == 0 })
+	slices.SortStableFunc(found, func(a, b scored) int { return cmp.Compare(b.score, a.score) })
 	result := []passage{}
 	for _, item := range found[:min(len(found), guideResults)] {
 		result = append(result, item.passage)
@@ -180,6 +210,9 @@ func stems(text string) []string {
 		if len(word) > 6 {
 			word = word[:6]
 		}
+		if english, ok := italianStems[word]; ok {
+			word = english
+		}
 		result = append(result, word)
 	}
 	return result
@@ -193,6 +226,14 @@ func count(words []string, term string) int {
 		}
 	}
 	return total
+}
+
+// italianStems are the first letters of the Italian words people ask with whose English,
+// in the guides, starts otherwise.
+var italianStems = map[string]string{
+	"aggior": "update", "avviso": "alert", "carico": "load", "condiv": "sharin", "costru": "build", "esperi": "experi",
+	"fallis": "fails", "fallit": "fails", "nodi": "nodes", "permes": "permis",
+	"richie": "reques",
 }
 
 var stopWords = map[string]bool{"the": true, "and": true, "for": true, "are": true, "with": true, "how": true, "what": true, "can": true, "does": true, "this": true, "that": true, "from": true, "into": true, "when": true, "which": true, "your": true, "you": true, "use": true, "kubephos": true, "run": true,
