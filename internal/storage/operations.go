@@ -614,7 +614,9 @@ func (s *Store) recreateManagedResource(ctx context.Context, kinds []string, res
 	if len(scaling) > 0 {
 		a := scaling[0].Autoscaler
 		var valid bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pool_autoscalers a JOIN managed_resources r ON r.id=a.cluster_id WHERE a.id=$1 AND a.cluster_id=$2 AND a.revision=$3 AND a.enabled AND a.lease_id=$4 AND a.lease_until>now() AND r.spec=$5::jsonb AND $6 BETWEEN a.min_nodes AND a.max_nodes)`, a.ID, resourceID, a.Revision, a.LeaseID, scaling[0].ExpectedSpec, scaling[0].Desired).Scan(&valid); err != nil {
+		// A pool below its minimum may take intermediate one-node steps toward it.
+		// Other out-of-bounds decisions remain invalid.
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pool_autoscalers a JOIN managed_resources r ON r.id=a.cluster_id WHERE a.id=$1 AND a.cluster_id=$2 AND a.revision=$3 AND a.enabled AND a.lease_id=$4 AND a.lease_until>now() AND r.spec=$5::jsonb AND $6<=a.max_nodes AND ($6>=a.min_nodes OR ($7<a.min_nodes AND $6=$7+1)))`, a.ID, resourceID, a.Revision, a.LeaseID, scaling[0].ExpectedSpec, scaling[0].Desired, scaling[0].Previous).Scan(&valid); err != nil {
 			return err
 		}
 		if !valid {

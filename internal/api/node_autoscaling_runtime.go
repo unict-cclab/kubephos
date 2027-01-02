@@ -171,7 +171,7 @@ func (s *Server) evaluatePoolAutoscaling(ctx context.Context, a storage.PoolAuto
 	}
 	snapshot.Parameters, _ = json.Marshal(params)
 	decision := nodeautoscaling.PendingDecision(snapshot)
-	if policy.Kind == "custom-image" {
+	if policy.Kind == "custom-image" && snapshot.CurrentNodes >= snapshot.MinNodes {
 		decision, err = runCustomNodePolicy(ctx, connection.Kubeconfig, policy, snapshot)
 		if err != nil {
 			return "error", err.Error()

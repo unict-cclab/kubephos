@@ -20,8 +20,10 @@ multi cluster member has independent pools.
 The cluster detail's **Autoscaling** tab shows settings, status and activity in
 read-only mode. Installed components are changed under the **Components** step of **Edit**.
 
-The pool's existing node count must be between its minimum and maximum. The
-minimum is at least one node. The combined pool maxima and fixed system nodes
+The maximum must be at least the pool's existing node count. The minimum may be
+higher: KubePhos brings the pool to that minimum one node at a time, even without
+pending pods, before consulting a custom policy. The minimum is at least one node.
+The combined pool maxima and fixed system nodes
 must fit the current provider limit of 12 nodes per cluster member.
 
 The check interval is 30–3600 seconds. The cooldown is 60–86400 seconds and limits

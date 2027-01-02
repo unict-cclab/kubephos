@@ -24,11 +24,24 @@ func TestPoliciesAndBounds(t *testing.T) {
 	if err := base.Validate(2); err != nil {
 		t.Fatal(err)
 	}
-	for _, change := range []func(*Settings){func(s *Settings) { s.MinNodes = 0 }, func(s *Settings) { s.MaxNodes = 13 }, func(s *Settings) { s.MinNodes = 3 }, func(s *Settings) { s.IntervalSeconds = 0 }, func(s *Settings) { s.CooldownSeconds = 0 }, func(s *Settings) { s.PolicyID = "" }, func(s *Settings) { s.Parameters = json.RawMessage(`null`) }} {
+	for _, change := range []func(*Settings){func(s *Settings) { s.MinNodes = 0 }, func(s *Settings) { s.MaxNodes = 13 }, func(s *Settings) { s.MinNodes = 5 }, func(s *Settings) { s.MaxNodes = 1 }, func(s *Settings) { s.IntervalSeconds = 0 }, func(s *Settings) { s.CooldownSeconds = 0 }, func(s *Settings) { s.PolicyID = "" }, func(s *Settings) { s.Parameters = json.RawMessage(`null`) }} {
 		s := base
 		change(&s)
 		if s.Validate(2) == nil {
 			t.Fatalf("invalid settings accepted: %+v", s)
+		}
+	}
+}
+func TestMinimumAboveCurrentSizeDoesNotRequirePendingPods(t *testing.T) {
+	settings := Settings{Pool: "apps", Enabled: true, PolicyID: DefaultPolicyID, MinNodes: 4, MaxNodes: 5, IntervalSeconds: 60, CooldownSeconds: 300, Parameters: json.RawMessage(`{}`)}
+	for _, current := range []int{1, 2, 3} {
+		if err := settings.Validate(current); err != nil {
+			t.Fatal(current, err)
+		}
+		snapshot := Snapshot{Pool: "apps", CurrentNodes: current, MinNodes: 4, MaxNodes: 5}
+		decision := PendingDecision(snapshot)
+		if decision.DesiredNodes != 4 {
+			t.Fatal("minimum was not enforced without demand", decision)
 		}
 	}
 }

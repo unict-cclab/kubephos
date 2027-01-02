@@ -211,6 +211,37 @@ func TestPoolScalingPausesDuringUnrelatedClusterLifecycle(t *testing.T) {
 	}
 }
 
+func TestPoolScalingCanReachAHigherMinimumInOneNodeSteps(t *testing.T) {
+	ctx, store, exec, makeRun := reuseFixture(t)
+	exec(`INSERT INTO users(id,username,role) VALUES('admin','admin','admin')`)
+	exec(`UPDATE managed_resources SET spec=$1 WHERE id='cluster'`, json.RawMessage(nodeScalingFixtureSpec))
+	a := PoolAutoscaler{ClusterID: "cluster", Settings: nodeautoscaling.Settings{Pool: "cloud", Enabled: true, PolicyID: nodeautoscaling.DefaultPolicyID, MinNodes: 4, MaxNodes: 5, IntervalSeconds: 60, CooldownSeconds: 300, Parameters: json.RawMessage(`{}`)}}
+	if err := store.SavePoolAutoscaler(ctx, a, "admin"); err != nil {
+		t.Fatal("could not raise minimum above current size", err)
+	}
+	a, err := store.ClaimPoolAutoscaler(ctx, "lease")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, r := makeRun("reach-minimum")
+	guard := PoolScaleGuard{Autoscaler: a, Previous: 2, Desired: 3, Reason: "Below minimum", ExpectedSpec: json.RawMessage(nodeScalingFixtureSpec)}
+	desired := json.RawMessage(`{"name":"demo","controlPlanes":1,"managementPool":{"name":"management","count":1},"applicationPools":[{"name":"cloud","count":3},{"name":"edge","count":1}]}`)
+	for _, count := range []int{1, 4, 6} {
+		invalid := guard
+		invalid.Desired = count
+		if err = store.CreatePoolScaling(ctx, "cluster", "provision", desired, p, r, []string{"storage", "observability", "platform"}, invalid); !errors.Is(err, ErrConflict) {
+			t.Fatal("unsafe step accepted", count, err)
+		}
+	}
+	if err = store.CreatePoolScaling(ctx, "cluster", "provision", desired, p, r, []string{"storage", "observability", "platform"}, guard); err != nil {
+		t.Fatal("intermediate step below the minimum rejected", err)
+	}
+	history, err := store.PoolScalingHistory(ctx, "cluster")
+	if err != nil || len(history) != 1 || history[0].DesiredNodes != 3 {
+		t.Fatal(history, err)
+	}
+}
+
 func TestDisabledPolicyRecoversReservedNode(t *testing.T) {
 	store, a := nodeScalingFixture(t)
 	ctx := t.Context()

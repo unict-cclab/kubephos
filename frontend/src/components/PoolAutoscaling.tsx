@@ -54,7 +54,7 @@ function PoolAutoscalingForm({initial,pool,policies,disabled,session,path,saved,
  let parsed:Record<string,unknown>={};let parameterError=''
  try{const result=JSON.parse(parameters);if(!result||Array.isArray(result)||typeof result!=='object')throw new Error();parsed=result}catch{parameterError='Use a JSON object.'}
  const custom=policies.find(p=>p.id===value.policyId)?.kind==='custom-image'
- const boundsError=value.maxNodes>(pool.maximum??12)?`Maximum nodes: ${pool.maximum??12}.`:value.enabled&&(pool.count<value.minNodes||pool.count>value.maxNodes)?'Current nodes must be within the selected bounds.':''
+ const boundsError=value.maxNodes>(pool.maximum??12)?`Maximum nodes: ${pool.maximum??12}.`:value.enabled&&pool.count>value.maxNodes?'Maximum nodes must be at least the current node count.':''
  const change=(patch:Partial<Settings>)=>setValue(current=>({...current,...patch}))
  const submit=async(event:FormEvent)=>{
   event.preventDefault();if(pending||parameterError||boundsError)return;setPending(true);setError('')
@@ -63,7 +63,7 @@ function PoolAutoscalingForm({initial,pool,policies,disabled,session,path,saved,
  }
  return <form className="form-stack pool-autoscaling-form" onSubmit={submit} aria-busy={pending}><fieldset disabled={pending||disabled} className="form-stack">
   <div className="field-row"><label className="checkbox-field"><input type="checkbox" checked={value.enabled} onChange={e=>change({enabled:e.target.checked})}/>Autoscaling</label><label>Policy<select required={value.enabled} value={value.policyId} onChange={e=>{change({policyId:e.target.value});setParameters('{}')}}><option hidden value="">Select a policy</option>{policies.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label></div>
-  <div className="field-row"><label>Minimum nodes<ValidatedInput type="number" min={1} max={value.maxNodes} step={1} required value={value.minNodes} onChange={e=>change({minNodes:Number(e.target.value)})}/></label><label>Maximum nodes<ValidatedInput type="number" min={value.minNodes} max={pool.maximum??12} step={1} required value={value.maxNodes} onChange={e=>change({maxNodes:Number(e.target.value)})}/></label></div>
+  <div className="field-row"><label>Minimum nodes<ValidatedInput type="number" min={1} max={pool.maximum??12} step={1} required value={value.minNodes} onChange={e=>{const minNodes=Number(e.target.value);change({minNodes,maxNodes:Math.max(value.maxNodes,minNodes)})}}/></label><label>Maximum nodes<ValidatedInput type="number" min={Math.max(value.minNodes,pool.count)} max={pool.maximum??12} step={1} required value={value.maxNodes} onChange={e=>change({maxNodes:Number(e.target.value)})}/></label></div>
   {boundsError&&<p className="field-validation-error">{boundsError}</p>}
   <div className="field-row"><label>Check interval (s)<ValidatedInput type="number" min={30} max={3600} step={1} required value={value.intervalSeconds} onChange={e=>change({intervalSeconds:Number(e.target.value)})}/></label><label>Cooldown (s)<ValidatedInput type="number" min={60} max={86400} step={1} required value={value.cooldownSeconds} onChange={e=>change({cooldownSeconds:Number(e.target.value)})}/></label></div>
   {custom&&<label>Parameters<textarea rows={4} value={parameters} maxLength={16384} aria-invalid={!!parameterError} onChange={e=>setParameters(e.target.value)}/>{parameterError&&<span className="field-validation-error">{parameterError}</span>}</label>}

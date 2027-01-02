@@ -88,8 +88,8 @@ func (s Settings) Validate(count int) error {
 	if s.MinNodes < 1 || s.MaxNodes < s.MinNodes || s.MaxNodes > 12 {
 		return errors.New("Node bounds must satisfy 1 ≤ minimum ≤ maximum ≤ 12.")
 	}
-	if s.Enabled && (count < s.MinNodes || count > s.MaxNodes) {
-		return errors.New("Current node count must be within the selected bounds.")
+	if s.Enabled && count > s.MaxNodes {
+		return errors.New("Maximum nodes must be at least the current node count.")
 	}
 	if s.Enabled && s.PolicyID == "" {
 		return errors.New("Select a cluster autoscaler.")
@@ -148,6 +148,9 @@ func DecodeDecision(raw []byte, snapshot Snapshot) (Decision, error) {
 // pool. It never interprets unrelated pending pods as a demand for more machines.
 // Empty-node removal is shared by every policy in the infrastructure adapter.
 func PendingDecision(s Snapshot) Decision {
+	if s.CurrentNodes < s.MinNodes {
+		return Decision{s.MinNodes, "Pool is below its minimum size."}
+	}
 	for _, pod := range s.PendingPods {
 		if !pod.Unschedulable || pod.NodeSelector["kubephos.dev/pool"] != s.Pool {
 			continue
